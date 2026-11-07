@@ -32,6 +32,11 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`4.0.25`
+* Verified on Foundry 14.370 (`compatibility.verified` "14.370"). Before, the launcher listed the system as an unverified build there. No code changes were needed for 14.370: every actor and item sheet, Active Effects, dice pools and roll cards, Apply Damage, and the initiative slots all work on it. That includes removing the active slot, which core 14.370 now advances itself (#14912).
+* Fixes:
+  * The Cinematic Cut-ins and Monk's Combat Details shims no longer report that they failed. Both were applied, but their closing log line called a logger method that did not exist, so the console showed "Failed to apply the ... shim" every time the world loaded. The system logger now has `info`.
+
 `4.0.24`
 * Fixes:
   * Buying a signature ability upgrade charges its cost again. The cost shown in the box is worked out from the upgrade's row, but the buy button read a stored cost that the importer never writes and only a save from the ability's sheet fills in. So the first upgrade bought on a newly added ability (up arrow or drag and drop) was learned for 0 XP and logged as "for xp". The cost is now derived when the item is prepared, as specialization talent costs already were, and the button uses the same value as the box. Upgrades learned this way can be refunded (for 0 XP, since nothing was paid) and bought again.

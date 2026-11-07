@@ -3,6 +3,9 @@ export default class Helpers {
     log: (...args) => {
       console.log(`${CONFIG.module} | `, ...args);
     },
+    info: (...args) => {
+      console.info(`${CONFIG.module} | `, ...args);
+    },
     debug: (...args) => {
       if (game.settings.get("starwarsffg", "enableDebug")) {
         console.debug(`${CONFIG.module} | `, ...args);

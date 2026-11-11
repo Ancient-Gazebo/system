@@ -87,7 +87,8 @@ function turnTracker() {
     /**
      * @param {Combat} combat
      * @param {object} changed
-     * @returns {?{starts: ?Combatant, endsId: ?string}} null when the update starts and ends nothing
+     * @returns {?{starts: ?Combatant, endsId: ?string, at: object}} null when the update starts and
+     *   ends nothing; `at` is where the encounter stood when it was decided
      */
     decide(combat, changed) {
       const now = standing(combat);
@@ -111,7 +112,7 @@ function turnTracker() {
       }
       // a released or repeated claim inside the same turn neither ends nor starts anything
       if (!turnMoved && !starts) return null;
-      return { starts, endsId: turnMoved ? before.actingId : null };
+      return { starts, endsId: turnMoved ? before.actingId : null, at: now };
     },
   };
 }
@@ -119,14 +120,23 @@ function turnTracker() {
 /**
  * The Combat as the module should see it for one update.
  * @param {Combat} combat
- * @param {{starts: ?Combatant, endsId: ?string}} turn
+ * @param {{starts: ?Combatant, endsId: ?string, at: object}} turn
  * @returns {Combat}
  */
-function viewOf(combat, { starts, endsId }) {
+function viewOf(combat, { starts, endsId, at }) {
   const previous = { ...(combat.previous ?? {}), combatantId: endsId };
+  // `combatant` is the unit whose turn this update starts, for as long as the encounter stays put.
+  // From 3.0 the module can wait mid-handler (the GM picking a Versus cast at combat start) and then
+  // reads `combatant` again to see whether the turn moved meanwhile; once it has, that is whoever
+  // acts now, so the module skips the stale Turn Start as it intends.
+  const combatant = () => {
+    const now = standing(combat);
+    if (now.round === at.round && now.slotId === at.slotId && now.actingId === at.actingId) return starts;
+    return now.actingId ? combat.combatants.get(now.actingId) ?? null : null;
+  };
   return new Proxy(combat, {
     get(target, key) {
-      if (key === "combatant") return starts;
+      if (key === "combatant") return combatant();
       if (key === "previous") return previous;
       const value = Reflect.get(target, key, target);
       // methods run against the real document (private fields do not survive a Proxy receiver)

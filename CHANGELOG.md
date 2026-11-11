@@ -32,6 +32,11 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`4.0.26`
+* Checked against Cinematic Cut-ins 3.0.1. The system's turn fix still applies to it: an adversary's entrance cut-in plays once, when its initiative slot is claimed, and does not replay on slot claims, flag changes, un-claiming and re-claiming, stepping back and forward, or a new round.
+* Fixes:
+  * Cinematic Cut-ins 3.0 can show the GM a Versus cast picker when combat starts, and it holds the first turn's cut-in until the GM chooses. If the GM moved to the next turn while the picker was open, the first unit's entrance would have played late, after its turn was already over. It is now skipped, as the module intends.
+
 `4.0.25`
 * Verified on Foundry 14.370 (`compatibility.verified` "14.370"). Before, the launcher listed the system as an unverified build there. No code changes were needed for 14.370: every actor and item sheet, Active Effects, dice pools and roll cards, Apply Damage, and the initiative slots all work on it. That includes removing the active slot, which core 14.370 now advances itself (#14912).
 * Fixes:

@@ -32,6 +32,11 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`4.0.27`
+* Checked against Stylish Shop 2.2.0 and Stylish Relationship Tracker 1.6.0. The shop's item quantity path still needs the system's seeding, and Relationship Web, its archive launcher and Bond Invocations still read the tracker through the same API.
+* Fixes:
+  * Relationship Web: a bond on the tracker's new Shared party progress could be missing from what players see under "Everyone Sees Bonds Involving Player Characters". The tracker can unlock such a bond through the shared progress while its saved record still says locked, and the web checked the saved record. It now goes by the tracker's own lock filter.
+
 `4.0.26`
 * Checked against Cinematic Cut-ins 3.0.1. The system's turn fix still applies to it: an adversary's entrance cut-in plays once, when its initiative slot is claimed, and does not replay on slot claims, flag changes, un-claiming and re-claiming, stepping back and forward, or a new round.
 * Fixes:

@@ -252,7 +252,10 @@ export function sharedPlayerCharacterBonds() {
     for (const entry of Array.isArray(progress) ? progress : []) {
       if (!entry?.relationshipId || entry.entryType === "organization") continue;
       const record = records.get(entry.relationshipId) ?? {};
-      if ((record.visibility || "players") !== "players" || record.locked) continue;
+      // Lock state comes from the progress entry, which the tracker has already filtered: a bond on
+      // shared party progress (tracker 1.6.0) can be unlocked by that progress while its stored record
+      // still says locked.
+      if ((record.visibility || "players") !== "players") continue;
       if (!ownerIsPC && !targetsPC({ targetUuid: entry.targetUuid, customName: record.customName })) continue;
       shared.push({ ...entry, ownerActorUuid: owner.uuid });
     }

@@ -1957,3 +1957,118 @@ body > .ffg-combat-carousel {
   left: 2px;
   right: auto;
 }
+
+/* -------------------------------------------- */
+/*  4.0.29: Force points, fear, hazards,        */
+/*  talent uses, Force duels                    */
+/* -------------------------------------------- */
+
+/* Force points strip on a roll card */
+.ffg-force-strip .ffg-force-used {
+  opacity: 0.75;
+  font-size: 0.9em;
+}
+.ffg-force-strip .ffg-force-use {
+  flex: 0 0 auto;
+  width: auto;
+  height: 24px;
+  line-height: 22px;
+  padding: 0 8px;
+  font-size: 0.95em;
+}
+.ffg-force-dialog .ffg-force-cost {
+  margin-top: 6px;
+}
+
+/* Fear Check and Hazards windows */
+.ffg-fear-check .window-content,
+.ffg-hazards .window-content {
+  padding: 8px;
+}
+.ffg-fear-body,
+.ffg-hazards-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ffg-fear-section h3,
+.ffg-hazards-section h3 {
+  margin: 0 0 4px;
+  font-size: 1em;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+}
+.ffg-fear-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.ffg-fear-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ffg-fear-row img {
+  width: 26px;
+  height: 26px;
+  border: none;
+  object-fit: cover;
+}
+.ffg-fear-row span {
+  flex: 1;
+}
+.ffg-fear-row small {
+  opacity: 0.7;
+  max-width: 45%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ffg-fear-row.immune {
+  opacity: 0.55;
+}
+.ffg-fear-footer,
+.ffg-hazards-footer {
+  display: flex;
+  gap: 6px;
+}
+.ffg-hazards-who {
+  margin: 0;
+  padding-left: 18px;
+}
+.ffg-fear-card .ffg-fear-results {
+  margin: 2px 0;
+  padding-left: 18px;
+  font-size: 0.9em;
+}
+
+/* Talent Use buttons on the talent list */
+.talent-list .ffg-talent-use {
+  color: #d9a400;
+}
+.talent-list .ffg-talent-use.used {
+  color: inherit;
+  opacity: 0.45;
+}
+.ffg-talent-use-card .ffg-talent-use-text {
+  font-size: 0.85em;
+}
+
+/* Force duel card */
+.ffg-duel-card .ffg-duel-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 0;
+  border-top: 1px dashed color-mix(in srgb, currentColor 25%, transparent);
+}
+.ffg-duel-card .ffg-duel-meta {
+  font-size: 0.85em;
+  opacity: 0.8;
+}
+.ffg-duel-card .ffg-duel-log {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  font-size: 0.85em;
+}

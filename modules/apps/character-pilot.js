@@ -30,6 +30,10 @@
  * "Whose turn is it" follows the initiative slots: a character's turn starts when it claims the
  * current slot, not when a slot it happened to roll comes up (see helpers/combat-turns.js).
  *
+ * Opened on a ship or vehicle it shows the Vehicle Pilot instead (apps/vehicle-pilot.js): speed, the
+ * Pilot Only maneuvers, Angle Deflector Shields, Gain the Advantage and Damage Control. Talents that can
+ * only be used once per session, encounter or round have a Use button each (helpers/talent-uses.js).
+ *
  * Recovery puts Recover Strain and Medicine one click away (Medicine is the character's action in a
  * fight). Range shows the band to each target and drives this user's range rings
  * (helpers/range-bands.js). The GM can end a narrative encounter from here
@@ -40,6 +44,8 @@ import EncounterRecovery from "../helpers/encounter-recovery.js";
 import Medicine from "../helpers/medicine.js";
 import RangeBands from "../helpers/range-bands.js";
 import StrainRecovery from "../helpers/strain-recovery.js";
+import TalentUses from "../helpers/talent-uses.js";
+import VehiclePilot from "./vehicle-pilot.js";
 import { applyToTargetActor } from "../helpers/gm-bridge.js";
 import {
   ATTACK_UPGRADE,
@@ -78,6 +84,7 @@ const NEXT_CHECK_BUTTONS = [
 ];
 
 function canPilot(actor) {
+  if (actor?.type === "vehicle") return VehiclePilot.canPilot(actor);
   return !!actor && ["character", "nemesis", "rival", "minion"].includes(actor.type) && (game.user.isGM || actor.isOwner);
 }
 
@@ -292,6 +299,24 @@ export default class CharacterPilot extends ApplicationV2 {
       return root;
     }
 
+    const actors = pilotableActors();
+    const actorOptions = actors
+      .map((entry) => `<option value="${escapeHTML(entry.actor.uuid)}" ${entry.actor.uuid === actor.uuid ? "selected" : ""}>${escapeHTML(entry.name)}</option>`)
+      .join("");
+    const header = `
+      <header class="ffg-pilot-header">
+        <img src="${escapeHTML(actor.token?.texture?.src ?? actor.img ?? "icons/svg/mystery-man.svg")}" alt="" />
+        <div class="ffg-pilot-heading">
+          <select data-pilot-actor>${actorOptions}</select>
+        </div>
+        <button type="button" data-pilot="sheet" data-tooltip="${loc("SWFFG.Pilot.OpenSheet")}"><i class="fa-solid fa-address-card"></i></button>
+      </header>`;
+    // a ship or vehicle gets the starship maneuvers and actions instead
+    if (actor.type === "vehicle") {
+      root.innerHTML = header + VehiclePilot.body(actor);
+      return root;
+    }
+
     const combat = activeCombat();
     const ownTurn = isActorsTurn(actor, combat);
     const state = CharacterPilot.turnState(actor);
@@ -308,11 +333,6 @@ export default class CharacterPilot extends ApplicationV2 {
     const button = (action, label, icon, { disabled = false, active = false, data = "" } = {}) =>
       `<button type="button" data-pilot="${action}" ${data} class="${active ? "active" : ""}" ${disabled ? "disabled" : ""}><i class="${icon}"></i><span>${escapeHTML(label)}</span></button>`;
     const t = (key, data) => (data ? game.i18n.format(`SWFFG.Pilot.${key}`, data) : game.i18n.localize(`SWFFG.Pilot.${key}`));
-
-    const actors = pilotableActors();
-    const actorOptions = actors
-      .map((entry) => `<option value="${escapeHTML(entry.actor.uuid)}" ${entry.actor.uuid === actor.uuid ? "selected" : ""}>${escapeHTML(entry.name)}</option>`)
-      .join("");
 
     // turn banner, with the claim shortcut when the open slot is this character's to take
     let banner;
@@ -435,6 +455,26 @@ export default class CharacterPilot extends ApplicationV2 {
       </section>`
       : "";
 
+    // Talents limited to once per session, encounter or round
+    let talentSection = "";
+    if (TalentUses.enabled) {
+      const limited = TalentUses.limited(actor);
+      if (limited.length) {
+        talentSection = `
+      <section class="ffg-pilot-section">
+        <h3><i class="fa-solid fa-star"></i> ${loc("SWFFG.Pilot.Sections.Talents")}</h3>
+        <div class="ffg-pilot-grid">${limited
+          .map((entry) =>
+            button("use-talent", entry.used ? `${entry.name} (${t("Talents.Used")})` : entry.name, entry.used ? "fa-solid fa-hourglass-end" : "fa-solid fa-star", {
+              active: !entry.used,
+              data: `data-talent="${escapeHTML(entry.name)}" data-tooltip="${loc(`SWFFG.TalentUses.Limit.${entry.kind}`)}"`,
+            })
+          )
+          .join("")}</div>
+      </section>`;
+      }
+    }
+
     const gmTools = game.user.isGM
       ? `
       <section class="ffg-pilot-section">
@@ -454,14 +494,7 @@ export default class CharacterPilot extends ApplicationV2 {
       </section>`
       : "";
 
-    root.innerHTML = `
-      <header class="ffg-pilot-header">
-        <img src="${escapeHTML(actor.token?.texture?.src ?? actor.img ?? "icons/svg/mystery-man.svg")}" alt="" />
-        <div class="ffg-pilot-heading">
-          <select data-pilot-actor>${actorOptions}</select>
-        </div>
-        <button type="button" data-pilot="sheet" data-tooltip="${loc("SWFFG.Pilot.OpenSheet")}"><i class="fa-solid fa-address-card"></i></button>
-      </header>
+    root.innerHTML = `${header}
 
       <div class="ffg-pilot-banner${blocked ? " blocked" : ""}">${banner}</div>
       ${limits.sources.length ? `<div class="ffg-pilot-banner ffg-pilot-crits"><i class="fa-solid fa-user-injured"></i> ${escapeHTML(limits.sources.join(", "))}</div>` : ""}
@@ -515,6 +548,7 @@ export default class CharacterPilot extends ApplicationV2 {
         </div>
       </section>
       ${recoverySection}
+      ${talentSection}
 
       ${combat ? `<section class="ffg-pilot-section"><div class="ffg-pilot-grid">${button("end-turn", t("Turn.End"), "fa-solid fa-forward-step", { disabled: !ownTurn })}</div></section>` : ""}
 
@@ -578,6 +612,8 @@ export default class CharacterPilot extends ApplicationV2 {
     const actor = this.actor;
     if (!actor) return;
     const Pilot = CharacterPilot;
+    if (action.startsWith("vehicle-")) return VehiclePilot.onAction(action, data, actor);
+    if (action === "use-talent") return TalentUses.use(actor, data.talent);
 
     switch (action) {
       case "sheet":
@@ -886,6 +922,7 @@ export default class CharacterPilot extends ApplicationV2 {
       if (RangeBands.enabled && ("x" in changes || "y" in changes || "elevation" in changes)) refresh();
     });
     Hooks.on("ffgRangeBandsChanged", refresh);
+    Hooks.on("ffgTalentUsesChanged", refresh);
     // a new encounter clears the "already recovered" notes
     for (const hook of ["createSetting", "updateSetting"]) {
       Hooks.on(hook, (setting) => {

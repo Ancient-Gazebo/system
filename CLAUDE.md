@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `4.0.28`, compatibility minimum 13 /
+(`system.json`: id `starwarsffg`, version `4.0.29`, compatibility minimum 13 /
 verified `"14.370"` — it runs on **both V13 and V14**). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -83,6 +83,16 @@ on purpose — they are not build output to be regenerated.
     (edge-to-edge distance in scene units, per-scene band sizes as a scene flag set
     in Scene Config, the range rings, and the measured difficulty `rollSkill` /
     `rollItem` open weapon attacks at; ship weapons are left alone).
+    From the rulebooks (4.0.29): `helpers/attack-modifiers.js` (engaged / prone / Concealed /
+    silhouette modifiers on personal attacks, and ship weapon difficulty by silhouette, folded into
+    the range check's notice), `helpers/force-points.js` (Use Force Points on roll cards: strain and
+    Conflict, no Destiny flip - house rule), `apps/fear-check.js` (fear checks through roll requests;
+    penalties are encounter markers swept when the Encounter Recovery counter moves),
+    `helpers/hazards.js` (falls, fire/acid/corrosive, suffocation, vacuum, drowning; turn-start ticks
+    on the active GM), `helpers/talent-uses.js` (once per session/encounter/round talents, stamped
+    by period on `flags.starwarsffg.talentUses`), `apps/vehicle-pilot.js` (the Character Pilot's
+    vehicle mode; its Evasive Maneuvers / Stay on Target / Gained the Advantage statuses are read by
+    `DiceHelpers.vehicleManeuvers`) and `apps/force-duel.js` (a duel kept on a GM chat card).
     They share `helpers/status-effects.js` (stacking "next check" statuses,
     statuses with a lifetime, and the stacking Upgrade Incoming Attacks statuses
     that `DiceHelpers.getDefenseUpgrades` reads off an attack's targets) and `helpers/combat-turns.js` (whose turn it is,
@@ -223,6 +233,11 @@ npx eslint modules
   (`resyncImportedEffects`), passing `ffgImport` so `ItemFFG#_onUpdate` stays out
   of it. Check a change here by importing in place and then clean, and comparing
   the two (data, effects) item by item.
+- **A localization key must never be the prefix of another.** `lang/en.json` uses flat dotted keys,
+  which Foundry expands into nested objects. Adding `SWFFG.Fear.Title` next to the existing
+  `SWFFG.Fear` string (or `X.Tick` next to `X.Tick.Breath`) makes the expansion fail, and the WHOLE
+  file is dropped silently: every `SWFFG.*` string shows as its raw key. Check new keys against the
+  file for prefix clashes before merging them.
 - **Never edit `lib/`.** It's vendored and shipped; fixes belong in `modules/`,
   not in third-party code.
 

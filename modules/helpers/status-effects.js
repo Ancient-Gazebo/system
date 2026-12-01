@@ -54,6 +54,20 @@ export const ATTACK_UPGRADE = Object.freeze({
 });
 
 /**
+ * The starship maneuvers and actions the Vehicle Pilot applies (apps/vehicle-pilot.js), read when a
+ * ship or vehicle attacks or is attacked (DiceHelpers.getDefenseUpgrades / getAbilityUpgrades):
+ *   evasive          attacks at the vehicle AND by it: difficulty upgraded once
+ *   stayOnTarget     attacks by the vehicle AND at it: ability upgraded once
+ *   gainedAdvantage  the vehicle ignores Evasive Maneuvers, its own and that of the vehicle named in
+ *                    the effect's `flags.starwarsffg.advantageOver` (a uuid)
+ */
+export const VEHICLE_STATUS = Object.freeze({
+  evasive: "starwarsffg-evasive-maneuvers",
+  stayOnTarget: "starwarsffg-stay-on-target",
+  gainedAdvantage: "starwarsffg-gained-advantage",
+});
+
+/**
  * Conditions that are not registered statuses but free-form markers identified by their `tool` key
  * (see {@link applyStatusLocal}). Staggered is one: Concussive applies it, and so do the critical
  * injuries that stagger (helpers/crit-automation.js), all onto the same marker.

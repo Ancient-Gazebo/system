@@ -91,6 +91,12 @@ import { registerToolControls } from "./helpers/tool-controls.js";
 import EncounterRecovery from "./helpers/encounter-recovery.js";
 import Medicine from "./helpers/medicine.js";
 import RangeBands from "./helpers/range-bands.js";
+import AttackModifiers from "./helpers/attack-modifiers.js";
+import ForcePoints from "./helpers/force-points.js";
+import FearCheck from "./apps/fear-check.js";
+import Hazards from "./helpers/hazards.js";
+import TalentUses from "./helpers/talent-uses.js";
+import ForceDuel from "./apps/force-duel.js";
 import StrainRecovery from "./helpers/strain-recovery.js";
 
 import { GuardedDialogV2 as DialogV2 } from "./helpers/dialog-helpers.js";
@@ -196,6 +202,14 @@ Hooks.once("init", async function () {
     EncounterRecovery,
     // `game.ffg.RangeBands.measure(tokenA, tokenB)` gives the band between two tokens.
     RangeBands,
+    // `game.ffg.FearCheck.start([actor], {level: 3, upgrades: 1, label})`, `game.ffg.Hazards.apply(actor,
+    // {kind: "fire", rating: 4})`, `game.ffg.ForceDuel.start()` (two tokens selected or targeted).
+    FearCheck,
+    Hazards,
+    ForceDuel,
+    ForcePoints,
+    TalentUses,
+    AttackModifiers,
     // Critical item and table repairs (run by the 4.0.7 / 4.0.8 migrations; safe to run again).
     repairCriticalItems,
     repairCriticalTables,
@@ -1125,6 +1139,15 @@ Hooks.once("init", async function () {
         },
       ],
     });
+    // Concealment (darkness, smoke, tall grass): each stack is a setback die on ranged attacks at the
+    // character (read off the target by helpers/attack-modifiers.js) and a boost on its own Stealth.
+    CONFIG.statusEffects.push({
+      id: "starwarsffg-concealed",
+      img: "icons/svg/cowled.svg",
+      name: "SWFFG.Status.Concealed",
+      changes: AttackModifiers.concealedChanges(CONFIG.FFG.skills, AE_MODES.ADD),
+      flags: { starwarsffg: { stackable: true } },
+    });
     // Guarded Stance: +1 melee defence, and a setback on the character's own combat checks.
     CONFIG.statusEffects.push({
       id: "starwarsffg-guarded-stance",
@@ -1170,6 +1193,26 @@ Hooks.once("init", async function () {
       name: "SWFFG.Status.UpgradeAttacks.All",
       changes: [],
       flags: { starwarsffg: { stackable: true } },
+    });
+    // Starship maneuvers and actions (apps/vehicle-pilot.js). No changes: the roll builder reads them
+    // off the attacking and the attacked vehicle (DiceHelpers.getDefenseUpgrades / getAbilityUpgrades).
+    CONFIG.statusEffects.push({
+      id: "starwarsffg-evasive-maneuvers",
+      img: "icons/svg/wingfoot.svg",
+      name: "SWFFG.Status.EvasiveManeuvers",
+      changes: [],
+    });
+    CONFIG.statusEffects.push({
+      id: "starwarsffg-stay-on-target",
+      img: "icons/svg/target.svg",
+      name: "SWFFG.Status.StayOnTarget",
+      changes: [],
+    });
+    CONFIG.statusEffects.push({
+      id: "starwarsffg-gained-advantage",
+      img: "icons/svg/upgrade.svg",
+      name: "SWFFG.Status.GainedAdvantage",
+      changes: [],
     });
     CONFIG.statusEffects.push({
       id: "starwarsffg-defeated",
@@ -1547,6 +1590,7 @@ Hooks.on("renderChatMessageHTML", async (app, html, messageData) => {
     DestinyReroll.bindChatMessage(app, html);
     ImprovisedDetonation.bindChatMessage(app, html);
     SpendResults.bindChatMessage(app, html);
+    ForcePoints.bindChatMessage(app, html);
     bindCritAutomationCard(app, html);
     EncounterRecovery.bindCard(app, html);
   } catch (err) {
@@ -2161,6 +2205,11 @@ Hooks.once("ready", async () => {
   registerChatFollow();
   EncounterRecovery.register({ onRecover: (actor) => StrainRecovery.open(actor) });
   RangeBands.register();
+  ForcePoints.register();
+  FearCheck.register();
+  Hazards.register();
+  TalentUses.register();
+  ForceDuel.register();
 
   if (game.settings.get("starwarsffg", "useGenericSlots")) {
 

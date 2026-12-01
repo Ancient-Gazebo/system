@@ -1,11 +1,14 @@
 /**
- * Scene-control entry points for the table tools: Request a Roll (GM), the Character Pilot, the
- * Relationship Web, and the Range Bands toggle (each user's own rings).
+ * Scene-control entry points for the table tools: Request a Roll (GM), Fear Check, Hazards and Force
+ * Duel (GM), the Character Pilot, the Relationship Web, and the Range Bands toggle (each user's own rings).
  */
 import RollRequestApp from "../apps/roll-request.js";
 import CharacterPilot from "../apps/character-pilot.js";
 import RelationshipWeb from "../apps/relationship-web.js";
 import RangeBands from "./range-bands.js";
+import FearCheck from "../apps/fear-check.js";
+import Hazards from "./hazards.js";
+import ForceDuel from "../apps/force-duel.js";
 
 /**
  * Add the tool buttons to the Token scene controls.
@@ -47,6 +50,26 @@ export function registerToolControls() {
         button: true,
         onChange: (event, active) => {
           if (active) RollRequestApp.open();
+        },
+      });
+    }
+
+    // GM tools for the scene: fear, environmental hazards, Force duels
+    const gmTools = [
+      ["enableFearChecks", "ffgFearCheck", 105, "SWFFG.FearCheck.Title", "fa-solid fa-ghost", () => FearCheck.open()],
+      ["enableHazards", "ffgHazards", 106, "SWFFG.Hazards.Title", "fa-solid fa-radiation", () => Hazards.open()],
+      ["enableForceDuels", "ffgForceDuel", 107, "SWFFG.ForceDuel.Title", "fa-solid fa-hand-sparkles", () => ForceDuel.start()],
+    ];
+    for (const [setting, name, order, title, icon, open] of gmTools) {
+      if (!game.user.isGM || !enabled(setting)) continue;
+      add({
+        name,
+        order,
+        title,
+        icon,
+        button: true,
+        onChange: (event, active) => {
+          if (active) open();
         },
       });
     }

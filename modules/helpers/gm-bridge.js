@@ -16,7 +16,7 @@
  */
 
 import { destroyShip, killMinion } from "./minions.js";
-import { applyNextCheckLocal, applyStatusLocal } from "./status-effects.js";
+import { applyNextCheckLocal, applyStatusLocal, removeStatusLocal } from "./status-effects.js";
 
 const FFG_SOCKET = "system.starwarsffg";
 const APPLY_EVENT = "ffgApplyToTarget";
@@ -49,6 +49,10 @@ const APPLY_EVENT = "ffgApplyToTarget";
  * @param {string} [op.kind]    For "next-check": boost / setback / upgradeAbility / upgradeDifficulty.
  * @param {number} [op.amount]  For "next-check": how many stacks to add.
  * @param {object} [op.status]  For "status": the spec handed to applyStatusLocal.
+ * @param {string} [op.statusId] For "remove-status": a registered status to take off (statuses only, so
+ *   nothing else on the actor can be deleted this way).
+ * @param {object} [op.state]   For "vehicle-pilot": a vehicle's turn record (`flags.starwarsffg.vehiclePilot`,
+ *   apps/vehicle-pilot.js). Ignored for anything but a vehicle.
  * @returns {Promise<void>}
  */
 async function performApply(actor, op) {
@@ -96,6 +100,10 @@ async function performApply(actor, op) {
     await applyNextCheckLocal(actor, op.kind, op.amount);
   } else if (op.type === "status") {
     await applyStatusLocal(actor, op.status);
+  } else if (op.type === "remove-status") {
+    if (op.statusId) await removeStatusLocal(actor, op.statusId);
+  } else if (op.type === "vehicle-pilot") {
+    if (actor.type === "vehicle" && op.state && typeof op.state === "object") await actor.setFlag("starwarsffg", "vehiclePilot", op.state);
   }
 }
 

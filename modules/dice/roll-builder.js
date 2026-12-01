@@ -3,6 +3,7 @@ import { DicePoolFFG } from "./pool.js";
 import RollProfiles from "../helpers/roll-profiles.js";
 import WeaponQualities from "../helpers/weapon-qualities.js";
 import RangeBands from "../helpers/range-bands.js";
+import AttackModifiers from "../helpers/attack-modifiers.js";
 import { adjustRollPool, chargeActionStrain } from "../helpers/crit-automation.js";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
@@ -71,6 +72,8 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
      * RangeBands.attack), shown above the pool. null when nothing was measured.
      */
     this.rangeNotice = rollOptions?.rangeNotice ?? null;
+    /** Talent tick boxes for the attack (Dynamic Fire, It's Personal; helpers/attack-modifiers.js). */
+    this.attackOptions = rollOptions?.attackOptions ?? [];
     /** Whether Auto-fire has been declared for this attack (see WeaponQualities.decorateRollBuilder). */
     this._autoFire = false;
     this.adversaryRanks = RollBuilderFFG._computeAdversaryRanks();
@@ -282,6 +285,7 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
 
     this._activateProfileControls(html);
     RangeBands.decorateRollBuilder(this, html);
+    AttackModifiers.decorateRollBuilder(this, html);
     WeaponQualities.decorateRollBuilder(this, html);
 
     this._refreshAdversary(html);
@@ -493,6 +497,12 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
             CONFIG.logger.warn("A roll callback failed", error);
           }
         }
+        // the strain of a talent ticked in the dialog (Dynamic Fire, It's Personal)
+        try {
+          await AttackModifiers.afterRoll(this, message);
+        } catch (error) {
+          CONFIG.logger.warn("Charging an attack option's strain failed", error);
+        }
 
         await this.close();
         return roll;
@@ -553,6 +563,8 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       // Declared Auto-fire is a choice made in this dialog, not part of the assembled pool, so the
       // rebuild has just dropped its difficulty die.
       if (this._autoFire) this.dicePool.difficulty += 1;
+      // so are the talents ticked for this attack
+      AttackModifiers.reapply(this);
       // Keep the chat card honest: the flavor line names the skill that was actually rolled.
       this.roll.skillName = rolled.label ?? this.roll.skillName;
       // The "(default - X)" characteristic option depends on the selected skill, so it is relabelled

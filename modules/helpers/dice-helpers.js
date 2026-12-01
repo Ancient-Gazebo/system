@@ -7,7 +7,8 @@ import { getGroupSkillRank, isVehicleGroup } from "../helpers/minions.js";
 import { additionalDefenseKind } from "../settings/defense-skills-settings.js";
 import WeaponQualities from "./weapon-qualities.js";
 import RangeBands from "./range-bands.js";
-import { attackUpgradesAgainst } from "./status-effects.js";
+import AttackModifiers from "./attack-modifiers.js";
+import { VEHICLE_STATUS, attackUpgradesAgainst, findStatusEffect } from "./status-effects.js";
 
 export default class DiceHelpers {
   /**
@@ -110,6 +111,7 @@ export default class DiceHelpers {
     overrides = null,
     baseDifficulty = 0,
     extraSetback = 0,
+    extraBoost = 0,
     extraDifficulty = 0,
     upgradeType = null,
     incoming = null,
@@ -137,6 +139,9 @@ export default class DiceHelpers {
       consumeUpgrades,
     });
 
+    // boost from the situation (a prone target, see helpers/attack-modifiers.js)
+    if (extraBoost) dicePool.boost += extraBoost;
+
     if (upgradeType === "ability") {
       dicePool.upgrade();
     } else if (upgradeType === "difficulty") {
@@ -147,6 +152,8 @@ export default class DiceHelpers {
     // The target's attack-upgrade statuses, once every difficulty die is in. Kept on the weapon's
     // own skill for the same reason as defence.
     dicePool.upgradeDifficulty(this.getDefenseUpgrades({ value: profile.baseSkill ?? profile.skill }, itemData));
+    // a vehicle that is Staying on Target makes its attacks, and draws the attacks at it, with an upgrade
+    dicePool.upgrade(this.getAbilityUpgrades({ value: profile.baseSkill ?? profile.skill }, itemData));
 
     return { dicePool, profile, skill, characteristic, label: skill.label };
   }
@@ -236,6 +243,11 @@ export default class DiceHelpers {
     // A weapon attack with a target set starts at the difficulty of the range measured to it (the
     // sheet's own actor: a token actor for an unlinked token); otherwise Average.
     const range = RangeBands.attack(obj.actor ?? actor, item);
+    // What the map says about the attack beyond range (engaged, prone, concealment, size), and a ship
+    // weapon fired without a crew member set up: its difficulty from the silhouettes.
+    const ship = item?.type === "shipweapon" ? AttackModifiers.ship(obj.actor ?? actor) : null;
+    const situation = AttackModifiers.personal(obj.actor ?? actor, item, { base: ship?.difficulty ?? range?.difficulty ?? 2 });
+    const startDifficulty = Math.max(0, (ship?.difficulty ?? range?.difficulty ?? 2) + (situation?.difficulty ?? 0));
 
     // Re-assembled from scratch whenever the roll dialog's skill/characteristic dropdowns change, so
     // the dice shown are always the dice that pair would really roll rather than a patched-up delta.
@@ -245,9 +257,10 @@ export default class DiceHelpers {
         item,
         baseSkillKey: skillName,
         overrides,
-        baseDifficulty: range?.difficulty ?? 2, // default average
+        baseDifficulty: startDifficulty, // default average
         extraDifficulty: status.difficulty,
-        extraSetback: status.setback,
+        extraSetback: status.setback + (situation?.setback ?? 0),
+        extraBoost: situation?.boost ?? 0,
         upgradeType: type,
       });
 
@@ -262,7 +275,7 @@ export default class DiceHelpers {
       itemData,
       flavorText,
       sound,
-      { profile: this.buildProfileOptions(data.data, item, rolled, assemble), rangeNotice: range }
+      { profile: this.buildProfileOptions(data.data, item, rolled, assemble), rangeNotice: AttackModifiers.mergeNotices(range, ship, situation), attackOptions: situation?.options ?? [] }
     );
   }
 
@@ -371,7 +384,53 @@ export default class DiceHelpers {
     for (const target of game.user.targets ?? []) {
       upgrades = Math.max(upgrades, attackUpgradesAgainst(target?.actor, kind));
     }
-    return upgrades;
+    return upgrades + this.vehicleManeuvers(itemData).difficulty;
+  }
+
+  /**
+   * Ability upgrades an attack gets from starship maneuvers (Stay on Target, by the attacking vehicle
+   * or by the vehicle attacked).
+   * @returns {number}
+   */
+  static getAbilityUpgrades(skill, itemData) {
+    if (!this.attackKind(skill, itemData)) return 0;
+    return this.vehicleManeuvers(itemData).ability;
+  }
+
+  /**
+   * What the starship maneuvers of the attacking vehicle and of the targets do to an attack (Vehicle
+   * Pilot, apps/vehicle-pilot.js):
+   *   Evasive Maneuvers  upgrades the difficulty of attacks at the vehicle and of its own attacks once;
+   *   Stay on Target     upgrades the ability of attacks at the vehicle and of its own attacks once;
+   *   Gained the Advantage: the attacking vehicle ignores its own Evasive Maneuvers and its opponent's.
+   * @param {?object} itemData  the weapon; its owner is the attacker
+   * @returns {{difficulty: number, ability: number}}
+   */
+  static vehicleManeuvers(itemData) {
+    const out = { difficulty: 0, ability: 0 };
+    try {
+      const attacker = itemData?.actor ?? (itemData?.parent instanceof Actor ? itemData.parent : null);
+      const advantage = attacker ? findStatusEffect(attacker, VEHICLE_STATUS.gainedAdvantage) : null;
+      const over = advantage?.flags?.starwarsffg?.advantageOver ?? null;
+      if (attacker?.type === "vehicle") {
+        if (findStatusEffect(attacker, VEHICLE_STATUS.evasive) && !advantage) out.difficulty += 1;
+        if (findStatusEffect(attacker, VEHICLE_STATUS.stayOnTarget)) out.ability += 1;
+      }
+      let evasive = 0;
+      let stay = 0;
+      for (const target of game.user.targets ?? []) {
+        const actor = target?.actor;
+        if (!actor || actor === attacker) continue;
+        const ignored = !!advantage && (!over || over === actor.uuid || over === target.document?.uuid);
+        if (findStatusEffect(actor, VEHICLE_STATUS.evasive) && !ignored) evasive = 1;
+        if (findStatusEffect(actor, VEHICLE_STATUS.stayOnTarget)) stay = 1;
+      }
+      out.difficulty += evasive;
+      out.ability += stay;
+    } catch (err) {
+      CONFIG.logger?.warn?.("Could not read starship maneuvers for an attack", err);
+    }
+    return out;
   }
 
   static async displayRollDialog(data, dicePool, description, skillName, item, flavorText, sound, options = {}) {
@@ -428,15 +487,17 @@ export default class DiceHelpers {
 
     // the measured range's difficulty when a target is set (see rollSkill)
     const range = RangeBands.attack(actor, item);
+    const situation = AttackModifiers.personal(actor, item, { base: range?.difficulty ?? 2 });
 
     const assemble = async (overrides) =>
       this.assemblePool({
         actorData: actor.system,
         item,
         overrides,
-        baseDifficulty: range?.difficulty ?? 2, // default average
+        baseDifficulty: Math.max(0, (range?.difficulty ?? 2) + (situation?.difficulty ?? 0)), // default average
         extraDifficulty: status.difficulty,
-        extraSetback: status.setback,
+        extraSetback: status.setback + (situation?.setback ?? 0),
+        extraBoost: situation?.boost ?? 0,
       });
 
     const rolled = await assemble(null);
@@ -449,7 +510,7 @@ export default class DiceHelpers {
       item,
       flavorText,
       sound,
-      { profile: this.buildProfileOptions(actor.system, item, rolled, assemble), rangeNotice: range }
+      { profile: this.buildProfileOptions(actor.system, item, rolled, assemble), rangeNotice: AttackModifiers.mergeNotices(range, situation), attackOptions: situation?.options ?? [] }
     );
   }
 

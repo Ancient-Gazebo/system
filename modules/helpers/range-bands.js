@@ -239,7 +239,10 @@ export default class RangeBands {
         else if (!melee && band === "beyond") warnings.push(game.i18n.format("SWFFG.RangeBands.Roll.Beyond", { target: target.name }));
         else if (!melee && reach && BANDS.indexOf(band) > BANDS.indexOf(reach)) {
           warnings.push(game.i18n.format("SWFFG.RangeBands.Roll.OutOfRange", { target: target.name, weapon: item.name, reach: this.bandLabel(reach) }));
-        } else if (!melee && band === "engaged") warnings.push(game.i18n.format("SWFFG.RangeBands.Roll.EngagedRanged", { target: target.name }));
+        } else if (!melee && band === "engaged" && !game.settings.get("starwarsffg", "enableAttackModifiers")) {
+          // with Situational Attack Modifiers on, the exact engaged penalty is listed instead
+          warnings.push(game.i18n.format("SWFFG.RangeBands.Roll.EngagedRanged", { target: target.name }));
+        }
       }
       return { difficulty: worst.difficulty, band: worst.band, lines, warnings };
     } catch (err) {

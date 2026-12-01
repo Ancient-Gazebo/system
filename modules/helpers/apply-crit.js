@@ -171,8 +171,9 @@ export class ApplyCrit {
    * @param {?string} [options.sourceMessageId]     the attack the crit comes from
    * @param {?boolean} [options.isLinked]           whether the actor is a linked token's (decides
    *   where Durable is read from); worked out from the actor when omitted
+   * @param {number} [options.bonus=0]              a flat addition to the roll (a long fall's +50)
    */
-  static async openRoller(realActor, { viciousRanks = 0, extraActivations = 0, sourceMessageId = null, isLinked = null } = {}) {
+  static async openRoller(realActor, { viciousRanks = 0, extraActivations = 0, sourceMessageId = null, isLinked = null, bonus = 0 } = {}) {
     const type = realActor?.type;
     if (!["character", "nemesis", "rival", "vehicle"].includes(type)) {
       ui.notifications.warn(game.i18n.localize("SWFFG.ApplyCrit.UnsupportedActor"));
@@ -221,7 +222,7 @@ export class ApplyCrit {
           existing: existingCrits,
           durable: durableRanks,
           critrating: extraActivations,
-          other: viciousRanks * 10,
+          other: viciousRanks * 10 + (Number(bonus) || 0),
         },
       },
     }).render(true);

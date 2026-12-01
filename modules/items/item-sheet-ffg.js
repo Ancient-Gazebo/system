@@ -762,6 +762,18 @@ export class ItemSheetFFG extends FFGDocumentSheet {
         });
       }
       if (this.object.type === "weapon") {
+        // how much firing it while engaged adds (helpers/attack-modifiers.js)
+        this.sheetoptions.register("engagedPenalty", {
+          name: game.i18n.localize("SWFFG.SheetOptions2.engagedPenalty.Name"),
+          hint: game.i18n.localize("SWFFG.SheetOptions2.engagedPenalty.Hint"),
+          type: "Array",
+          default: 0,
+          options: {
+            0: game.i18n.localize("SWFFG.SheetOptions2.engagedPenalty.Normal"),
+            1: game.i18n.localize("SWFFG.SheetOptions2.engagedPenalty.Reduced"),
+            2: game.i18n.localize("SWFFG.SheetOptions2.engagedPenalty.None"),
+          },
+        });
         this.sheetoptions.register("enableAmmo", {
           name: game.i18n.localize("SWFFG.SheetOptions2.enableAmmo.Name"),
           hint: game.i18n.localize("SWFFG.SheetOptions2.enableAmmo.Hint"),

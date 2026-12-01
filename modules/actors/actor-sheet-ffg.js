@@ -22,6 +22,7 @@ import ArmorOrganization from "../helpers/armor-organization.js";
 import RollProfiles from "../helpers/roll-profiles.js";
 import StrainRecovery from "../helpers/strain-recovery.js";
 import Medicine from "../helpers/medicine.js";
+import AttackModifiers from "../helpers/attack-modifiers.js";
 import {
   change_role,
   deregister_crew,
@@ -2705,8 +2706,10 @@ export class ActorSheetFFG extends FFGActorSheet {
     // status dice have to be applied here rather than inheriting from that shared path.
     const weaponStatus = DiceHelpers.getWeaponStatus(weapon);
     if (!weaponStatus) return; // too damaged to use; notification already shown
-    const starting_pool = {'difficulty': 2};
     const ship = this.actor;
+    // the silhouettes set the difficulty when a target is set (helpers/attack-modifiers.js); else Average
+    const silhouettes = AttackModifiers.ship(ship);
+    const starting_pool = {'difficulty': silhouettes?.difficulty ?? 2};
     const crewSheet = game.actors.get(selectedGunner.actor_id)?.sheet;
     // create chat card data
     const card_data = {
@@ -2753,13 +2756,18 @@ export class ActorSheetFFG extends FFGActorSheet {
     pool.setback += DiceHelpers.getDefenseDice({ value: weaponSkill }, weapon);
     // the target's attack-upgrade statuses (a pilot's evasive flying, Dodge), last, as in assemblePool
     pool.upgradeDifficulty(DiceHelpers.getDefenseUpgrades({ value: weaponSkill }, weapon));
+    // Stay on Target (the firing vessel's or the target's), see DiceHelpers.vehicleManeuvers
+    pool.upgrade(DiceHelpers.getAbilityUpgrades({ value: weaponSkill }, weapon));
     // display the roll dialog
     await DiceHelpers.displayRollDialog(
       crewSheet,
       pool,
       `${game.i18n.localize("SWFFG.Rolling")} ${weaponSkill}`,
       weaponSkill,
-      foundry.utils.mergeObject(weapon, card_data)
+      foundry.utils.mergeObject(weapon, card_data),
+      undefined,
+      undefined,
+      { rangeNotice: silhouettes }
     );
   }
 

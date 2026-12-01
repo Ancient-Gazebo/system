@@ -223,6 +223,14 @@ export class toolsSettings extends ffgSettings {
       "starwarsffg.rangeBandMedium",
       "starwarsffg.rangeBandLong",
       "starwarsffg.rangeBandExtreme",
+      "starwarsffg.enableAttackModifiers",
+      "starwarsffg.enableShipSilhouetteDifficulty",
+      "starwarsffg.enableForcePoints",
+      "starwarsffg.enableFearChecks",
+      "starwarsffg.enableHazards",
+      "starwarsffg.enableTalentUses",
+      "starwarsffg.enableVehiclePilot",
+      "starwarsffg.enableForceDuels",
     ];
     return this._buildSettingsContext(includeSettingsNames);
   }

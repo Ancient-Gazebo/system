@@ -347,6 +347,10 @@ export default class RollRequestApp extends HandlebarsApplicationMixin(Applicati
       rollMode: ROLL_MODES.includes(request.rollMode) ? request.rollMode : "publicroll",
       label: String(request.label ?? "").trim(),
       skillLabel: skillLabel(request.skill, actor?.system?.skills?.[request.skill]),
+      // a fear check (apps/fear-check.js) carries its rules along, and its result is applied on roll
+      fear: request.fear ?? null,
+      // so does a fall's softening check (helpers/hazards.js)
+      hazard: request.hazard ?? null,
     };
 
     const dice = document.createElement("div");
@@ -358,7 +362,7 @@ export default class RollRequestApp extends HandlebarsApplicationMixin(Applicati
 
     const content = `
       <div class="ffg-roll-request-card">
-        <div class="ffg-rr-card-title"><i class="fa-solid fa-dice"></i> ${escapeHTML(game.i18n.localize("SWFFG.RollRequest.Card.Title"))}</div>
+        <div class="ffg-rr-card-title"><i class="fa-solid ${data.fear ? "fa-ghost" : "fa-dice"}"></i> ${escapeHTML(game.i18n.localize(data.fear ? "SWFFG.FearCheck.Card.Request" : "SWFFG.RollRequest.Card.Title"))}</div>
         <div class="ffg-rr-card-body">
           <img src="${escapeHTML(actor?.img ?? "icons/svg/mystery-man.svg")}" alt="" />
           <div>
@@ -383,6 +387,14 @@ export default class RollRequestApp extends HandlebarsApplicationMixin(Applicati
    * @param {object} request  the `rollRequest` flag of a request card
    */
   static async openRoll(request) {
+    if (request?.fear) {
+      const { default: FearCheck } = await import("./fear-check.js");
+      return FearCheck.openRoll(request);
+    }
+    if (request?.hazard) {
+      const { default: Hazards } = await import("../helpers/hazards.js");
+      return Hazards.openRoll(request);
+    }
     const actor = await fromUuid(request.actorUuid);
     if (!actor) return ui.notifications.warn(game.i18n.localize("SWFFG.RollRequest.Errors.NoActor"));
     if (!actor.isOwner) return ui.notifications.warn(game.i18n.localize("SWFFG.RollRequest.Errors.NotOwner"));

@@ -1,6 +1,7 @@
 import DiceHelpers from "./dice-helpers.js";
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
 import EncounterRecovery from "./encounter-recovery.js";
+import Medicine from "./medicine.js";
 
 /** The skills the rules name for the check. */
 const SKILLS = ["Cool", "Discipline"];
@@ -23,6 +24,9 @@ const OTHER = "__other";
  * With Encounter Recovery on, a character gets one such check per encounter (encounter-recovery.js):
  * the roll records it, and a later check that encounter is refused for players and has to be allowed
  * by a GM.
+ *
+ * Talents that improve it (with Talent Use Tracking on): Rapid Recovery heals 1 more strain per rank,
+ * and Balance adds Force dice equal to the Force rating, each light side pip healing 1 more strain.
  */
 export default class StrainRecovery {
   /**
@@ -173,8 +177,12 @@ export default class StrainRecovery {
    * @param {boolean} [options.override]  a GM has allowed a further check this encounter
    */
   static async roll(actor, skill, { override = false } = {}) {
-    const assemble = async (overrides) =>
-      DiceHelpers.assemblePool({ actorData: actor.system, baseSkillKey: skill, overrides, baseDifficulty: 0 });
+    const balance = this.balanceDice(actor);
+    const assemble = async (overrides) => {
+      const assembled = await DiceHelpers.assemblePool({ actorData: actor.system, baseSkillKey: skill, overrides, baseDifficulty: 0 });
+      assembled.dicePool.force += balance;
+      return assembled;
+    };
     const rolled = await assemble(null);
     const label = game.i18n.localize(rolled.label);
     const sheetData = await actor.sheet.getData();
@@ -195,6 +203,22 @@ export default class StrainRecovery {
     );
   }
 
+  /** Whether the strain-recovery talents are read at all (the Talent Use Tracking table tool). */
+  static get talentsEnabled() {
+    try {
+      return game.settings.get("starwarsffg", "enableTalentUses");
+    } catch (err) {
+      return false;
+    }
+  }
+
+  /** Balance: Force dice equal to the Force rating, for a character who has the talent. */
+  static balanceDice(actor) {
+    if (!this.talentsEnabled || !Medicine.talentRanks(actor, "Balance")) return 0;
+    const pool = actor.system?.stats?.forcePool ?? {};
+    return Math.max(0, Math.trunc(Number(pool.max) || 0));
+  }
+
   /** Take the successes off the actor's strain and say so in chat. */
   static async _onRolled(actor, skill, message, roll, override = false) {
     actor = (await foundry.utils.fromUuid(actor.uuid)) ?? actor;
@@ -207,19 +231,27 @@ export default class StrainRecovery {
       });
       return;
     }
-    const successes = Math.max(0, Number((roll ?? message.rolls?.[0])?.ffg?.success) || 0);
+    const ffg = (roll ?? message.rolls?.[0])?.ffg ?? {};
+    const successes = Math.max(0, Number(ffg.success) || 0);
+    // Rapid Recovery's ranks, and Balance's light side pips
+    const rapid = this.talentsEnabled ? Medicine.talentRanks(actor, "Rapid Recovery") : 0;
+    const balance = this.balanceDice(actor) ? Math.max(0, Number(ffg.light) || 0) : 0;
     const before = Math.max(0, Number(actor.system?.stats?.strain?.value) || 0);
-    const after = Math.max(0, before - successes);
+    const after = Math.max(0, before - successes - rapid - balance);
 
     const update = { ...EncounterRecovery.markUpdate("strain") };
     if (after !== before) update["system.stats.strain.value"] = after;
     if (actor.getFlag("starwarsffg", SKILL_FLAG) !== skill) update[`flags.starwarsffg.${SKILL_FLAG}`] = skill;
     if (!foundry.utils.isEmpty(update)) await actor.update(update);
 
-    const text =
+    let text =
       after === before
         ? game.i18n.localize("SWFFG.StrainRecovery.NoneRecovered")
         : game.i18n.format("SWFFG.StrainRecovery.Recovered", { amount: before - after, from: before, to: after });
+    const extras = [];
+    if (rapid) extras.push(game.i18n.format("SWFFG.TalentUses.RapidRecovery", { count: rapid }));
+    if (balance) extras.push(game.i18n.format("SWFFG.TalentUses.Balance", { count: balance }));
+    if (extras.length) text += ` (${extras.join(", ")})`;
     await ChatMessage.create({
       speaker: ChatMessage.getSpeaker({ actor }),
       content: `<i>${text}</i>`,

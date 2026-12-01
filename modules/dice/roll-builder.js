@@ -2,6 +2,7 @@ import { getAdversaryLevel } from "../helpers/token.js";
 import { DicePoolFFG } from "./pool.js";
 import RollProfiles from "../helpers/roll-profiles.js";
 import WeaponQualities from "../helpers/weapon-qualities.js";
+import RangeBands from "../helpers/range-bands.js";
 import { adjustRollPool, chargeActionStrain } from "../helpers/crit-automation.js";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
@@ -65,6 +66,11 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
      */
     this.messageFlags = rollOptions?.messageFlags ?? null;
     this.onRolled = rollOptions?.onRolled ?? null;
+    /**
+     * The range measured for a weapon attack and what it set the difficulty to (helpers/range-bands.js
+     * RangeBands.attack), shown above the pool. null when nothing was measured.
+     */
+    this.rangeNotice = rollOptions?.rangeNotice ?? null;
     /** Whether Auto-fire has been declared for this attack (see WeaponQualities.decorateRollBuilder). */
     this._autoFire = false;
     this.adversaryRanks = RollBuilderFFG._computeAdversaryRanks();
@@ -275,6 +281,7 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
     });
 
     this._activateProfileControls(html);
+    RangeBands.decorateRollBuilder(this, html);
     WeaponQualities.decorateRollBuilder(this, html);
 
     this._refreshAdversary(html);

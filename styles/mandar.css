@@ -4868,13 +4868,15 @@ img {
 }
 
 .starwarsffg .resetMedical,
-.starwarsffg .ffg2-recover-strain {
+.starwarsffg .ffg2-recover-strain,
+.starwarsffg .ffg2-medicine {
   height: 20px;
   display: flex;
 }
 
 .starwarsffg .resetMedical>i,
-.starwarsffg .ffg2-recover-strain>i {
+.starwarsffg .ffg2-recover-strain>i,
+.starwarsffg .ffg2-medicine>i {
   height: 14px;
 }
 

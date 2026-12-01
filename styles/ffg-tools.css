@@ -1775,3 +1775,185 @@ body > .ffg-combat-carousel {
   font-size: 0.85em;
   opacity: 0.6;
 }
+
+/* -------------------------------------------- */
+/*  Range bands (helpers/range-bands.js)        */
+/* -------------------------------------------- */
+
+.ffg-range-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 4px 0 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, #4ab3f4 45%, transparent);
+  background: color-mix(in srgb, #4ab3f4 8%, transparent);
+  font-size: 0.9em;
+  text-align: left;
+}
+.ffg-range-panel .ffg-range-line {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.ffg-range-panel .ffg-range-line i {
+  flex: 0 0 14px;
+  text-align: center;
+  opacity: 0.8;
+}
+.ffg-range-panel .ffg-range-line.warning {
+  color: #d9822b;
+  font-weight: 600;
+}
+.ffg-character-pilot .ffg-pilot-chip.ffg-pilot-range {
+  padding: 1px 8px;
+  border-left: 3px solid currentColor;
+}
+.ffg-character-pilot .ffg-pilot-chip.ffg-pilot-range[data-band="engaged"] { border-left-color: #b8b8b8; }
+.ffg-character-pilot .ffg-pilot-chip.ffg-pilot-range[data-band="short"] { border-left-color: #3ddc84; }
+.ffg-character-pilot .ffg-pilot-chip.ffg-pilot-range[data-band="medium"] { border-left-color: #4ab3f4; }
+.ffg-character-pilot .ffg-pilot-chip.ffg-pilot-range[data-band="long"] { border-left-color: #f2c14e; }
+.ffg-character-pilot .ffg-pilot-chip.ffg-pilot-range[data-band="extreme"] { border-left-color: #d77ce8; }
+.ffg-character-pilot .ffg-pilot-chip.ffg-pilot-range[data-band="beyond"] { border-left-color: #e05252; }
+.ffg-character-pilot .ffg-pilot-config .ffg-pilot-grid {
+  margin-top: 4px;
+}
+.ffg-range-bands-config .form-fields .units {
+  flex: 0 0 auto;
+  opacity: 0.7;
+}
+
+/* -------------------------------------------- */
+/*  Medicine and encounter recovery             */
+/* -------------------------------------------- */
+
+.ffg-medicine-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ffg-medicine-dialog .ffg-medicine-hint {
+  margin: 0;
+  font-size: 0.9em;
+  opacity: 0.8;
+}
+.ffg-medicine-dialog .ffg-medicine-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ffg-medicine-dialog .ffg-medicine-label {
+  flex: 0 0 70px;
+  font-weight: 700;
+}
+.ffg-medicine-dialog .ffg-medicine-row select {
+  flex: 1;
+  min-width: 0;
+}
+.ffg-medicine-dialog .ffg-medicine-modes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.ffg-medicine-dialog .ffg-medicine-modes label,
+.ffg-medicine-dialog .ffg-medicine-kit {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.ffg-medicine-dialog .ffg-medicine-modes select {
+  flex: 1 0 100%;
+  min-width: 0;
+}
+.ffg-medicine-dialog .ffg-medicine-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  background: color-mix(in srgb, currentColor 6%, transparent);
+}
+.ffg-medicine-dialog .ffg-medicine-difficulty span {
+  font-size: 0.85em;
+  opacity: 0.75;
+}
+.ffg-medicine-dialog .ffg-medicine-pool {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  min-height: 24px;
+}
+.ffg-medicine-dialog .ffg-medicine-pool img {
+  width: 24px;
+  height: 24px;
+  border: none;
+}
+.ffg-medicine-dialog .ffg-medicine-note {
+  margin: 0;
+  color: #d9822b;
+  font-weight: 600;
+}
+
+.ffg-recovery-card h3 {
+  margin: 0 0 4px;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+}
+.ffg-recovery-card p {
+  margin: 0 0 6px;
+  font-size: 0.9em;
+}
+.ffg-recovery-card ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ffg-recovery-card .ffg-recovery-row {
+  display: grid;
+  grid-template-columns: 26px 1fr auto;
+  grid-template-areas: "img name button" "img state button";
+  align-items: center;
+  column-gap: 6px;
+  padding: 3px 0;
+}
+.ffg-recovery-card .ffg-recovery-row + .ffg-recovery-row {
+  border-top: 1px dashed color-mix(in srgb, currentColor 20%, transparent);
+}
+.ffg-recovery-card .ffg-recovery-row img {
+  grid-area: img;
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: 50%;
+  object-fit: cover;
+}
+.ffg-recovery-card .ffg-recovery-name {
+  grid-area: name;
+  font-weight: 700;
+}
+.ffg-recovery-card .ffg-recovery-state {
+  grid-area: state;
+  font-size: 0.85em;
+  opacity: 0.8;
+}
+.ffg-recovery-card .ffg-recovery-roll {
+  grid-area: button;
+  width: auto;
+  height: auto;
+  min-height: 24px;
+  padding: 0 8px;
+  line-height: 22px;
+  white-space: nowrap;
+}
+.ffg-recovery-card .ffg-recovery-row.done .ffg-recovery-name {
+  opacity: 0.6;
+}
+
+/* The wounds block's Medicine button sits on the header's left edge, opposite Rest. */
+.starwarsffg button.ffg2-rest.ffg2-medicine {
+  left: 2px;
+  right: auto;
+}

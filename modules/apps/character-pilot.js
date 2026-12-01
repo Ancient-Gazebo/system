@@ -29,8 +29,17 @@
  *
  * "Whose turn is it" follows the initiative slots: a character's turn starts when it claims the
  * current slot, not when a slot it happened to roll comes up (see helpers/combat-turns.js).
+ *
+ * Recovery puts Recover Strain and Medicine one click away (Medicine is the character's action in a
+ * fight). Range shows the band to each target and drives this user's range rings
+ * (helpers/range-bands.js). The GM can end a narrative encounter from here
+ * (helpers/encounter-recovery.js).
  */
 import DiceHelpers from "../helpers/dice-helpers.js";
+import EncounterRecovery from "../helpers/encounter-recovery.js";
+import Medicine from "../helpers/medicine.js";
+import RangeBands from "../helpers/range-bands.js";
+import StrainRecovery from "../helpers/strain-recovery.js";
 import { applyToTargetActor } from "../helpers/gm-bridge.js";
 import {
   ATTACK_UPGRADE,
@@ -377,6 +386,55 @@ export default class CharacterPilot extends ApplicationV2 {
       ? targets.map((token) => `<span class="ffg-pilot-chip"><img src="${escapeHTML(token.document?.texture?.src ?? "icons/svg/mystery-man.svg")}" alt="" />${escapeHTML(token.name)}</span>`).join("")
       : `<span class="notes">${loc("SWFFG.Pilot.NoTarget")}</span>`;
 
+    // Range: the band to each target, and this user's rings
+    let rangeSection = "";
+    if (RangeBands.enabled) {
+      const measured = RangeBands.describeTargets(actor);
+      const chips =
+        measured === null
+          ? `<span class="notes">${loc("SWFFG.Pilot.Range.NoToken")}</span>`
+          : measured.length
+            ? measured
+                .map((entry) => {
+                  const band = entry.band === "beyond" ? game.i18n.localize("SWFFG.RangeBands.Band.beyond") : RangeBands.bandLabel(entry.band);
+                  return `<span class="ffg-pilot-chip ffg-pilot-range" data-band="${entry.band}">${escapeHTML(entry.name)}: <strong>${escapeHTML(band)}</strong> · ${escapeHTML(RangeBands.formatDistance(entry.distance))}</span>`;
+                })
+                .join("")
+            : `<span class="notes">${loc("SWFFG.Pilot.NoTarget")}</span>`;
+      const visible = RangeBands.visible;
+      const two = RangeBands.maneuvers === 2;
+      rangeSection = `
+      <section class="ffg-pilot-section">
+        <h3 data-tooltip="${loc("SWFFG.Pilot.Range.Hint")}"><i class="fa-solid fa-ruler-combined"></i> ${loc("SWFFG.Pilot.Sections.Range")}</h3>
+        <div class="ffg-pilot-chips">${chips}</div>
+        <div class="ffg-pilot-grid three">
+          ${button("range-toggle", t(visible ? "Range.Hide" : "Range.Show"), visible ? "fa-solid fa-eye-slash" : "fa-solid fa-bullseye", { active: visible })}
+          ${button("range-maneuvers", t(two ? "Range.TwoManeuvers" : "Range.OneManeuver"), two ? "fa-solid fa-person-running" : "fa-solid fa-person-walking")}
+          ${button("range-reset", t("Range.ResetStart"), "fa-solid fa-location-crosshairs", { disabled: !combat || !RangeBands.tokenFor(actor) })}
+        </div>
+      </section>`;
+    }
+
+    // Recovery: strain at the end of an encounter, and Medicine on anyone
+    const recovery = [];
+    const recovered = [];
+    if (strainTrack(actor, false) === "strain") {
+      recovery.push(button("recover-strain", t("Recovery.RecoverStrain"), "fa-solid fa-spa", { disabled: !(Number(actor.system.stats.strain?.value) > 0) }));
+      if (EncounterRecovery.used(actor, "strain")) recovered.push(t("Recovery.StrainUsed"));
+    }
+    if (Medicine.enabled && Medicine.skillKey(actor)) {
+      recovery.push(button("medicine", t("Recovery.Medicine"), "fa-solid fa-kit-medical", { disabled: blocked || (!state.actionUsed && limits.noAction) }));
+    }
+    if (EncounterRecovery.used(actor, "medicine")) recovered.push(t("Recovery.MedicineUsed"));
+    const recoverySection = recovery.length
+      ? `
+      <section class="ffg-pilot-section">
+        <h3><i class="fa-solid fa-heart-pulse"></i> ${loc("SWFFG.Pilot.Sections.Recovery")}</h3>
+        <div class="ffg-pilot-grid">${recovery.join("")}</div>
+        ${recovered.length ? `<p class="notes">${escapeHTML(recovered.join(" "))}</p>` : ""}
+      </section>`
+      : "";
+
     const gmTools = game.user.isGM
       ? `
       <section class="ffg-pilot-section">
@@ -392,6 +450,7 @@ export default class CharacterPilot extends ApplicationV2 {
       </section>
       <section class="ffg-pilot-section ffg-pilot-config">
         <label>${loc("SWFFG.Pilot.MaxManeuvers")} <input type="number" min="${DEFAULT_MAX_MANEUVERS}" step="1" value="${CharacterPilot.maxManeuvers(actor)}" data-pilot-max /></label>
+        ${EncounterRecovery.tracked ? `<div class="ffg-pilot-grid">${button("end-encounter", t("EndEncounter"), "fa-solid fa-flag-checkered", { data: `data-tooltip="${loc("SWFFG.Pilot.EndEncounterHint")}"` })}</div>` : ""}
       </section>`
       : "";
 
@@ -440,6 +499,7 @@ export default class CharacterPilot extends ApplicationV2 {
         <h3><i class="fa-solid fa-burst"></i> ${loc("SWFFG.Pilot.Sections.Attack")}</h3>
         <div class="ffg-pilot-grid">${weaponButtons}</div>
       </section>
+      ${rangeSection}
 
       <section class="ffg-pilot-section">
         <h3 data-tooltip="${loc("SWFFG.Pilot.IncomingAttacks.Hint")}"><i class="fa-solid fa-shield-halved"></i> ${loc("SWFFG.Pilot.Sections.IncomingAttacks")}</h3>
@@ -454,6 +514,7 @@ export default class CharacterPilot extends ApplicationV2 {
           <button type="button" data-pilot="add-status" disabled><i class="fa-solid fa-plus"></i><span>${t("AddStatus")}</span></button>
         </div>
       </section>
+      ${recoverySection}
 
       ${combat ? `<section class="ffg-pilot-section"><div class="ffg-pilot-grid">${button("end-turn", t("Turn.End"), "fa-solid fa-forward-step", { disabled: !ownTurn })}</div></section>` : ""}
 
@@ -669,6 +730,29 @@ export default class CharacterPilot extends ApplicationV2 {
         return combat.nextTurn();
       }
 
+      case "recover-strain":
+        return StrainRecovery.open(actor);
+
+      case "medicine": {
+        // the character's action in a fight, spent once the check is actually rolled
+        const inCombat = !!activeCombat();
+        if (inCombat && !Pilot.canAct(actor)) return;
+        if (inCombat && !Pilot.turnState(actor).actionUsed && !Pilot.mayTakeAction(actor)) return;
+        return Medicine.open(actor, { onRoll: () => (inCombat ? Pilot.spendAction(actor) : null) });
+      }
+
+      case "range-toggle":
+        return RangeBands.setVisible(!RangeBands.visible);
+
+      case "range-maneuvers":
+        return RangeBands.setManeuvers(RangeBands.maneuvers === 2 ? 1 : 2);
+
+      case "range-reset":
+        return RangeBands.resetAnchor(RangeBands.tokenFor(actor));
+
+      case "end-encounter":
+        return EncounterRecovery.endEncounter({ confirm: true });
+
       case "target-strain":
       case "target-next":
       case "target-status":
@@ -797,6 +881,17 @@ export default class CharacterPilot extends ApplicationV2 {
       Hooks.on(hook, (effect) => forActor(effect.parent));
     }
     for (const hook of ["updateCombat", "deleteCombat", "createCombat"]) Hooks.on(hook, refresh);
+    // the Range section's distances follow the tokens, its buttons this user's ring switches
+    Hooks.on("updateToken", (_document, changes) => {
+      if (RangeBands.enabled && ("x" in changes || "y" in changes || "elevation" in changes)) refresh();
+    });
+    Hooks.on("ffgRangeBandsChanged", refresh);
+    // a new encounter clears the "already recovered" notes
+    for (const hook of ["createSetting", "updateSetting"]) {
+      Hooks.on(hook, (setting) => {
+        if (setting?.key === "starwarsffg.recoveryEncounter") refresh();
+      });
+    }
 
     Hooks.on("renderTokenHUD", (hud, html) => {
       const root = html instanceof HTMLElement ? html : html?.[0] ?? hud.element;

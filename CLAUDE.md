@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `4.0.27`, compatibility minimum 13 /
+(`system.json`: id `starwarsffg`, version `4.0.28`, compatibility minimum 13 /
 verified `"14.370"` — it runs on **both V13 and V14**). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -73,7 +73,16 @@ on purpose — they are not build output to be regenerated.
     as Active Effects on the crit item, everything else it puts on actors carries
     `flags.starwarsffg.critSource`; a crit switched off from the sheet's crit
     list is suppressed through `ActiveEffectFFG#isSuppressed`; turn limits are
-    read by the Pilot, the slot claim and the roll dialog).
+    read by the Pilot, the slot claim and the roll dialog),
+    `helpers/encounter-recovery.js` (a world counter of encounters: one strain
+    recovery per character and one Medicine wound treatment per patient per
+    encounter, recorded on the actor when the check is rolled; the end-of-encounter
+    card), `helpers/medicine.js` (Medicine on wounds or a Critical Injury, with the
+    healer's Surgeon / Physician ranks read from `actor.talentList`; writes to
+    other players' characters go through the GM bridge) and `helpers/range-bands.js`
+    (edge-to-edge distance in scene units, per-scene band sizes as a scene flag set
+    in Scene Config, the range rings, and the measured difficulty `rollSkill` /
+    `rollItem` open weapon attacks at; ship weapons are left alone).
     They share `helpers/status-effects.js` (stacking "next check" statuses,
     statuses with a lifetime, and the stacking Upgrade Incoming Attacks statuses
     that `DiceHelpers.getDefenseUpgrades` reads off an attack's targets) and `helpers/combat-turns.js` (whose turn it is,

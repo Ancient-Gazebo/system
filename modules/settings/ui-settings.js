@@ -214,6 +214,15 @@ export class toolsSettings extends ffgSettings {
       "starwarsffg.enableCombatCarousel",
       "starwarsffg.enableRelationshipWeb",
       "starwarsffg.relationshipWebSharePCBonds",
+      "starwarsffg.enableEncounterRecovery",
+      "starwarsffg.enableMedicine",
+      "starwarsffg.enableRangeBands",
+      "starwarsffg.enableRangeDifficulty",
+      "starwarsffg.rangeBandEngaged",
+      "starwarsffg.rangeBandShort",
+      "starwarsffg.rangeBandMedium",
+      "starwarsffg.rangeBandLong",
+      "starwarsffg.rangeBandExtreme",
     ];
     return this._buildSettingsContext(includeSettingsNames);
   }

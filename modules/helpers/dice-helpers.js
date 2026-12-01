@@ -6,6 +6,7 @@ import RollProfiles from "../helpers/roll-profiles.js";
 import { getGroupSkillRank, isVehicleGroup } from "../helpers/minions.js";
 import { additionalDefenseKind } from "../settings/defense-skills-settings.js";
 import WeaponQualities from "./weapon-qualities.js";
+import RangeBands from "./range-bands.js";
 import { attackUpgradesAgainst } from "./status-effects.js";
 
 export default class DiceHelpers {
@@ -232,6 +233,10 @@ export default class DiceHelpers {
 
     // TODO: Get weapon specific modifiers from itemmodifiers and itemattachments
 
+    // A weapon attack with a target set starts at the difficulty of the range measured to it (the
+    // sheet's own actor: a token actor for an unlinked token); otherwise Average.
+    const range = RangeBands.attack(obj.actor ?? actor, item);
+
     // Re-assembled from scratch whenever the roll dialog's skill/characteristic dropdowns change, so
     // the dice shown are always the dice that pair would really roll rather than a patched-up delta.
     const assemble = async (overrides) =>
@@ -240,7 +245,7 @@ export default class DiceHelpers {
         item,
         baseSkillKey: skillName,
         overrides,
-        baseDifficulty: 2, // default average
+        baseDifficulty: range?.difficulty ?? 2, // default average
         extraDifficulty: status.difficulty,
         extraSetback: status.setback,
         upgradeType: type,
@@ -257,7 +262,7 @@ export default class DiceHelpers {
       itemData,
       flavorText,
       sound,
-      { profile: this.buildProfileOptions(data.data, item, rolled, assemble) }
+      { profile: this.buildProfileOptions(data.data, item, rolled, assemble), rangeNotice: range }
     );
   }
 
@@ -421,12 +426,15 @@ export default class DiceHelpers {
     // roll (the notification was already shown) rather than dereferencing undefined.
     if (!status) return;
 
+    // the measured range's difficulty when a target is set (see rollSkill)
+    const range = RangeBands.attack(actor, item);
+
     const assemble = async (overrides) =>
       this.assemblePool({
         actorData: actor.system,
         item,
         overrides,
-        baseDifficulty: 2, // default average
+        baseDifficulty: range?.difficulty ?? 2, // default average
         extraDifficulty: status.difficulty,
         extraSetback: status.setback,
       });
@@ -441,7 +449,7 @@ export default class DiceHelpers {
       item,
       flavorText,
       sound,
-      { profile: this.buildProfileOptions(actor.system, item, rolled, assemble) }
+      { profile: this.buildProfileOptions(actor.system, item, rolled, assemble), rangeNotice: range }
     );
   }
 

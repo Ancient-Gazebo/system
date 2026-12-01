@@ -21,6 +21,7 @@ import AbilityOrganization from "../helpers/ability-organization.js";
 import ArmorOrganization from "../helpers/armor-organization.js";
 import RollProfiles from "../helpers/roll-profiles.js";
 import StrainRecovery from "../helpers/strain-recovery.js";
+import Medicine from "../helpers/medicine.js";
 import {
   change_role,
   deregister_crew,
@@ -633,6 +634,8 @@ export class ActorSheetFFG extends FFGActorSheet {
       if (!s || s.max === undefined) continue;
       data.vitalTracks[stat] = ActorSheetFFG.computeVitalTrack(s.value, s.max);
     }
+    // The wounds block's Medicine button (helpers/medicine.js), for a character who has the skill.
+    data.showMedicine = Medicine.enabled && !!Medicine.skillKey(this.actor);
 
     // Force pool visibility for the Skills-tab Force chip — same unset-means-on
     // semantics as the header's force power pill row.
@@ -1261,6 +1264,13 @@ export class ActorSheetFFG extends FFGActorSheet {
     html.find(".ffg2-recover-strain").click((ev) => {
       ev.preventDefault();
       StrainRecovery.open(this.actor);
+    });
+
+    // Medicine (the wounds block's other header button): this character treats someone's wounds or
+    // a Critical Injury.
+    html.find(".ffg2-medicine").click((ev) => {
+      ev.preventDefault();
+      Medicine.open(this.actor);
     });
 
     // Wounds / strain steppers (the -/+ buttons on the header vital blocks).

@@ -1,5 +1,6 @@
 import DiceHelpers from "./dice-helpers.js";
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
+import EncounterRecovery from "./encounter-recovery.js";
 
 /** The skills the rules name for the check. */
 const SKILLS = ["Cool", "Discipline"];
@@ -18,6 +19,10 @@ const OTHER = "__other";
  * The check goes through the ordinary roll dialog, so boost dice and the like can still be added by
  * hand, and the strain comes off as soon as it is rolled. Advantage is left on the card for Spend
  * Results, as on any other check.
+ *
+ * With Encounter Recovery on, a character gets one such check per encounter (encounter-recovery.js):
+ * the roll records it, and a later check that encounter is refused for players and has to be allowed
+ * by a GM.
  */
 export default class StrainRecovery {
   /**
@@ -31,6 +36,9 @@ export default class StrainRecovery {
     if (!(Number(strain?.value) > 0)) {
       return ui.notifications.info(game.i18n.format("SWFFG.StrainRecovery.NoStrain", { name: actor.name }));
     }
+    // One check per encounter. A GM allowing another is remembered, so the roll is not refused later.
+    const override = EncounterRecovery.used(actor, "strain");
+    if (!(await EncounterRecovery.allow(actor, "strain"))) return;
 
     const skills = actor.system?.skills ?? {};
     const label = (key) => (skills[key]?.label ? game.i18n.localize(skills[key].label) : key);
@@ -84,7 +92,7 @@ export default class StrainRecovery {
       ],
       rejectClose: false,
     });
-    if (answer?.skill) await this.roll(actor, answer.skill);
+    if (answer?.skill) await this.roll(actor, answer.skill, { override });
   }
 
   /**
@@ -161,8 +169,10 @@ export default class StrainRecovery {
    * Open the roll dialog for the check.
    * @param {Actor} actor
    * @param {string} skill
+   * @param {object} [options]
+   * @param {boolean} [options.override]  a GM has allowed a further check this encounter
    */
-  static async roll(actor, skill) {
+  static async roll(actor, skill, { override = false } = {}) {
     const assemble = async (overrides) =>
       DiceHelpers.assemblePool({ actorData: actor.system, baseSkillKey: skill, overrides, baseDifficulty: 0 });
     const rolled = await assemble(null);
@@ -180,19 +190,28 @@ export default class StrainRecovery {
       {
         profile: DiceHelpers.buildProfileOptions(actor.system, null, rolled, assemble),
         messageFlags: { [FLAG]: { actorUuid: actor.uuid, skill } },
-        onRolled: (message, roll) => this._onRolled(actor, skill, message, roll),
+        onRolled: (message, roll) => this._onRolled(actor, skill, message, roll, override),
       }
     );
   }
 
   /** Take the successes off the actor's strain and say so in chat. */
-  static async _onRolled(actor, skill, message, roll) {
+  static async _onRolled(actor, skill, message, roll, override = false) {
     actor = (await foundry.utils.fromUuid(actor.uuid)) ?? actor;
+    // A second dialog opened before the first was rolled gets no second recovery.
+    if (!override && EncounterRecovery.used(actor, "strain")) {
+      await ChatMessage.create({
+        speaker: ChatMessage.getSpeaker({ actor }),
+        content: `<i>${game.i18n.format("SWFFG.EncounterRecovery.Already.Strain", { name: actor.name })}</i>`,
+        whisper: message?.whisper ?? [],
+      });
+      return;
+    }
     const successes = Math.max(0, Number((roll ?? message.rolls?.[0])?.ffg?.success) || 0);
     const before = Math.max(0, Number(actor.system?.stats?.strain?.value) || 0);
     const after = Math.max(0, before - successes);
 
-    const update = {};
+    const update = { ...EncounterRecovery.markUpdate("strain") };
     if (after !== before) update["system.stats.strain.value"] = after;
     if (actor.getFlag("starwarsffg", SKILL_FLAG) !== skill) update[`flags.starwarsffg.${SKILL_FLAG}`] = skill;
     if (!foundry.utils.isEmpty(update)) await actor.update(update);

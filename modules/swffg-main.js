@@ -88,6 +88,10 @@ import { registerDefenseSkillSettings } from "./settings/defense-skills-settings
 import { registerStatusExpiry } from "./helpers/status-effects.js";
 import { bindChatMessage as bindCritAutomationCard, registerCritAutomation, repairCriticalItems } from "./helpers/crit-automation.js";
 import { registerToolControls } from "./helpers/tool-controls.js";
+import EncounterRecovery from "./helpers/encounter-recovery.js";
+import Medicine from "./helpers/medicine.js";
+import RangeBands from "./helpers/range-bands.js";
+import StrainRecovery from "./helpers/strain-recovery.js";
 
 import { GuardedDialogV2 as DialogV2 } from "./helpers/dialog-helpers.js";
 
@@ -185,6 +189,13 @@ Hooks.once("init", async function () {
     DestinySession,
     // `game.ffg.ImprovisedDetonation.open(actor)` opens the explosive builder for a character with the talent.
     ImprovisedDetonation,
+    // Recovery: `game.ffg.StrainRecovery.open(actor)`, `game.ffg.Medicine.open(healer)`, and
+    // `game.ffg.EncounterRecovery.endEncounter()` to end a narrative encounter (GM).
+    StrainRecovery,
+    Medicine,
+    EncounterRecovery,
+    // `game.ffg.RangeBands.measure(tokenA, tokenB)` gives the band between two tokens.
+    RangeBands,
     // Critical item and table repairs (run by the 4.0.7 / 4.0.8 migrations; safe to run again).
     repairCriticalItems,
     repairCriticalTables,
@@ -390,6 +401,9 @@ Hooks.once("init", async function () {
   BondInvocation.registerContextMenu();
   registerCombatCarouselSettings();
   registerChatFollowSettings();
+  EncounterRecovery.registerSettings();
+  RangeBands.registerSettings();
+  RangeBands.registerSceneConfig();
   RollRequestApp.register();
 
   const uitheme = game.settings.get("starwarsffg", "ui-uitheme");
@@ -1534,6 +1548,7 @@ Hooks.on("renderChatMessageHTML", async (app, html, messageData) => {
     ImprovisedDetonation.bindChatMessage(app, html);
     SpendResults.bindChatMessage(app, html);
     bindCritAutomationCard(app, html);
+    EncounterRecovery.bindCard(app, html);
   } catch (err) {
     CONFIG.logger.warn("Failed to decorate a chat message with the table tools", err);
   }
@@ -2144,6 +2159,8 @@ Hooks.once("ready", async () => {
   RelationshipWeb.register();
   registerCombatCarousel();
   registerChatFollow();
+  EncounterRecovery.register({ onRecover: (actor) => StrainRecovery.open(actor) });
+  RangeBands.register();
 
   if (game.settings.get("starwarsffg", "useGenericSlots")) {
 

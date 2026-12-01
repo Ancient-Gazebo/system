@@ -1,10 +1,11 @@
 /**
- * Scene-control entry points for the table tools: Request a Roll (GM), the Character Pilot and the
- * Relationship Web.
+ * Scene-control entry points for the table tools: Request a Roll (GM), the Character Pilot, the
+ * Relationship Web, and the Range Bands toggle (each user's own rings).
  */
 import RollRequestApp from "../apps/roll-request.js";
 import CharacterPilot from "../apps/character-pilot.js";
 import RelationshipWeb from "../apps/relationship-web.js";
+import RangeBands from "./range-bands.js";
 
 /**
  * Add the tool buttons to the Token scene controls.
@@ -62,6 +63,9 @@ export function registerToolControls() {
         },
       });
     }
+
+    // A toggle rather than a button: it stays lit while this user's rings are shown.
+    if (enabled("enableRangeBands")) RangeBands.addTool(add);
 
     // Only offered while the Stylish Relationship Tracker, which holds the bonds, is active.
     if (enabled("enableRelationshipWeb") && RelationshipWeb.available) {

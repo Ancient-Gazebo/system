@@ -17,12 +17,17 @@
     showRest    render the Rest (bed) button in the header
     showRecover render the Recover Strain button in the header, in the Rest
                 button's place (helpers/strain-recovery.js)
+    showMedicine render the Medicine button on the header's LEFT edge, opposite
+                the Rest button (helpers/medicine.js)
 --}}
 <div class="resource ffg2-vital data.stats.{{stat}}">
   <div class="attribute flex-group-center">
     <div class="block-background">
       <div class="block-title ffg2-vital-title">
         <span>{{localize title}}</span>
+        {{#if showMedicine}}
+        <button type="button" class="ffg2-rest ffg2-medicine" title="{{localize "SWFFG.Medicine.Button"}}"><i class="fas fa-kit-medical"></i></button>
+        {{/if}}
         {{#if showRest}}
         <button type="button" class="resetMedical ffg2-rest" title="{{localize "SWFFG.MedicalItemNameUseRest"}}"><i class="fas fa-bed"></i></button>
         {{/if}}

@@ -63,7 +63,7 @@
       <div class="container" style="flex-wrap: nowrap;{{#if limited}}display:none;{{/if}}">
         <div class="container flex-group-center">
           {{!-- Wounds Box: Current / Threshold with steppers and Rest button --}}
-          {{> "systems/starwarsffg/templates/parts/actor/ffg-vital-block.html" (object title="SWFFG.Wounds" stat="wounds" value=data.stats.wounds.value max=data.stats.wounds.max disabled=disabled track=vitalTracks.wounds showRest=true)}}
+          {{> "systems/starwarsffg/templates/parts/actor/ffg-vital-block.html" (object title="SWFFG.Wounds" stat="wounds" value=data.stats.wounds.value max=data.stats.wounds.max disabled=disabled track=vitalTracks.wounds showRest=true showMedicine=showMedicine)}}
           {{#if (or (eq actor.flags.starwarsffg.config.enableStrainThreshold undefined) (eq actor.flags.starwarsffg.config.enableStrainThreshold true) )}}
           {{!-- Strain Box --}}
           {{> "systems/starwarsffg/templates/parts/actor/ffg-vital-block.html" (object title="SWFFG.Strain" stat="strain" value=data.stats.strain.value max=data.stats.strain.max disabled=disabled track=vitalTracks.strain showRecover=true)}}

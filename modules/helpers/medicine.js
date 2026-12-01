@@ -1,0 +1,570 @@
+/**
+ * Medicine: treating wounds and Critical Injuries with a Medicine check.
+ *
+ *   Wounds    The difficulty follows how hurt the patient is: Easy at half its wound threshold or
+ *             less, Average above half, Hard once past the threshold. Each net success heals one
+ *             wound and each net advantage one strain. A check that succeeds also heals one more
+ *             wound per rank of the healer's Surgeon and one more strain per rank of Physician
+ *             ("the target heals 1 additional wound / strain per rank"; "additional" is read as
+ *             needing a success). The talents' strain goes first, so as few advantages as possible
+ *             are used up. The advantages that went on strain are marked spent on the roll, so Spend
+ *             Results does not offer them again; any the patient had no strain for stay on the card.
+ *             A patient gets one such check per encounter (see encounter-recovery.js; a GM can allow
+ *             another).
+ *   Critical  The difficulty is the injury's severity. Success removes it, and crit-automation.js
+ *             then takes away everything it put on the actor. A failure leaves that injury unable to
+ *             be treated again for a week of world time (a GM can allow it sooner).
+ *
+ * Treating yourself adds two difficulty, working without a medical kit one; five is the most.
+ *
+ * The check is an ordinary roll dialog, so talents, roll profiles and boost dice still apply, and the
+ * result is applied as soon as it is rolled. The patient is often someone else's character, so the
+ * write goes through the GM bridge, as Spend Results' writes do.
+ */
+import DiceHelpers from "./dice-helpers.js";
+import EncounterRecovery from "./encounter-recovery.js";
+import SpendResults from "./spend-results.js";
+import { applyToTargetActor } from "./gm-bridge.js";
+import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
+import { escapeHTML, loc } from "./html.js";
+import { strainTrack } from "./status-effects.js";
+
+const SETTING = "enableMedicine";
+/** Message flag marking a Medicine check's card. */
+const FLAG = "medicine";
+/** Crit item flag: the world time of the last failed treatment. */
+const ATTEMPT_FLAG = "treatmentAttempt";
+/** Spend Results history id for the advantages that healed strain. */
+const SPEND_OPTION = "medicineStrain";
+const CRIT_TYPES = ["criticalinjury"];
+const PATIENT_TYPES = ["character", "nemesis", "rival"];
+const MAX_DIFFICULTY = 5;
+const RETRY_DAYS = 7;
+const DIFFICULTY_NAMES = ["Simple", "Easy", "Average", "Hard", "Daunting", "Formidable"];
+/**
+ * The healer's talents that add to what a successful wound treatment heals, by name (the Improved
+ * versions are separate talents and do something else).
+ */
+const HEALING_TALENTS = { wounds: "Surgeon", strain: "Physician" };
+
+const n = (value) => Number(value) || 0;
+
+export default class Medicine {
+  static get enabled() {
+    return game.settings.get("starwarsffg", SETTING);
+  }
+
+  /* -------------------------------------------- */
+  /*  Rules                                       */
+  /* -------------------------------------------- */
+
+  /** @returns {?string} the actor's Medicine skill key */
+  static skillKey(actor) {
+    const skills = actor?.system?.skills ?? {};
+    if (skills.Medicine) return "Medicine";
+    const pattern = /^medic|medicine|médecine|medizin|medicina/i;
+    return Object.keys(skills).find((key) => pattern.test(key) || pattern.test(game.i18n.localize(skills[key]?.label ?? ""))) ?? null;
+  }
+
+  /** @returns {string} "Average (2)" */
+  static difficultyLabel(difficulty) {
+    const name = DIFFICULTY_NAMES[Math.clamp(Math.trunc(difficulty), 0, 5)];
+    return `${game.i18n.localize(`SWFFG.Difficulty${name}`)} (${difficulty})`;
+  }
+
+  /** Treating yourself, and working without a kit. */
+  static _modifiers({ self = false, noKit = false } = {}) {
+    return (self ? 2 : 0) + (noKit ? 1 : 0);
+  }
+
+  /** @returns {number} the difficulty of healing the patient's wounds */
+  static woundDifficulty(patient, options = {}) {
+    const wounds = patient?.system?.stats?.wounds ?? {};
+    const value = n(wounds.value);
+    const max = Math.max(1, n(wounds.max));
+    const base = value > max ? 3 : value > max / 2 ? 2 : 1;
+    return Math.min(MAX_DIFFICULTY, base + this._modifiers(options));
+  }
+
+  /**
+   * A talent's ranks on an actor, from its prepared talent list: that already adds up a ranked
+   * talent's ranks across specialization trees, species talents and talents added on their own.
+   * @param {?Actor} actor
+   * @param {string} name
+   * @returns {number}
+   */
+  static talentRanks(actor, name) {
+    const wanted = name.trim().toLowerCase();
+    let ranks = 0;
+    for (const talent of actor?.talentList ?? []) {
+      if (String(talent?.name ?? "").trim().toLowerCase() !== wanted) continue;
+      const rank = Number(talent.rank);
+      // an entry stored as unranked still counts once
+      ranks += Number.isFinite(rank) ? Math.max(0, rank) : 1;
+    }
+    return ranks;
+  }
+
+  /**
+   * What a successful wound treatment heals on top of its successes and advantages: Surgeon's ranks
+   * in wounds, Physician's in strain.
+   * @param {?Actor} healer
+   * @returns {{wounds: number, strain: number}}
+   */
+  static talentBonus(healer) {
+    return {
+      wounds: this.talentRanks(healer, HEALING_TALENTS.wounds),
+      strain: this.talentRanks(healer, HEALING_TALENTS.strain),
+    };
+  }
+
+  /** @returns {number} the injury's severity, 0 for those that cannot be treated (Dead, Vaporized) */
+  static severity(crit) {
+    return Math.clamp(Math.trunc(n(crit?.system?.severity)), 0, 5);
+  }
+
+  /** @returns {number} the difficulty of treating a Critical Injury */
+  static critDifficulty(crit, options = {}) {
+    return Math.min(MAX_DIFFICULTY, Math.max(1, this.severity(crit)) + this._modifiers(options));
+  }
+
+  /** @returns {number} seconds in a day of the world's calendar */
+  static _secondsPerDay() {
+    const days = game.time?.calendar?.days;
+    const seconds = n(days?.hoursPerDay) * n(days?.minutesPerHour) * n(days?.secondsPerMinute);
+    return seconds > 0 ? seconds : 86400;
+  }
+
+  /** @returns {number} world-time seconds left before a failed treatment may be tried again, 0 if none */
+  static retryIn(crit) {
+    const last = crit?.getFlag?.("starwarsffg", ATTEMPT_FLAG);
+    if (last === undefined || last === null || !Number.isFinite(Number(last))) return 0;
+    const wait = RETRY_DAYS * this._secondsPerDay() - (n(game.time?.worldTime) - Number(last));
+    return Math.max(0, wait);
+  }
+
+  /** @returns {string} "3 days" / "5 hours", rounded up */
+  static _formatWait(seconds) {
+    const day = this._secondsPerDay();
+    if (seconds >= day) return game.i18n.format("SWFFG.Medicine.Days", { count: Math.ceil(seconds / day) });
+    const hour = day / Math.max(1, n(game.time?.calendar?.days?.hoursPerDay) || 24);
+    return game.i18n.format("SWFFG.Medicine.Hours", { count: Math.max(1, Math.ceil(seconds / hour)) });
+  }
+
+  /** Same character, whether the sheet or a token of it was used. */
+  static _same(a, b) {
+    if (!a || !b) return false;
+    if (a.uuid === b.uuid) return true;
+    return !a.isToken && !b.isToken && a.id === b.id;
+  }
+
+  /* -------------------------------------------- */
+  /*  Patients                                    */
+  /* -------------------------------------------- */
+
+  /**
+   * Who can be treated: the healer, then the user's targets and selected tokens, then the other
+   * characters on the viewed scene and every player's character.
+   * @returns {{actor: Actor, name: string}[]}
+   */
+  static patients(healer) {
+    const list = new Map();
+    const add = (actor, name) => {
+      if (!actor || !PATIENT_TYPES.includes(actor.type) || !actor.system?.stats?.wounds) return;
+      if ([...list.values()].some((entry) => this._same(entry.actor, actor))) return;
+      list.set(actor.uuid, { actor, name: name || actor.name });
+    };
+    add(healer, healer?.token?.name);
+    for (const token of game.user.targets ?? []) add(token.actor, token.name);
+    for (const token of canvas?.tokens?.controlled ?? []) add(token.actor, token.name);
+    for (const token of canvas?.scene?.tokens ?? []) {
+      if (!token.hidden || game.user.isGM) add(token.actor, token.name);
+    }
+    for (const user of game.users) {
+      if (!user.isGM) add(user.character);
+    }
+    return [...list.values()];
+  }
+
+  /** The patient the dialog opens on: a target, else a selected token other than the healer, else the healer. */
+  static _defaultPatient(healer, patients) {
+    const pick = (actor) => actor && patients.find((entry) => this._same(entry.actor, actor));
+    for (const token of game.user.targets ?? []) {
+      const entry = pick(token.actor);
+      if (entry) return entry;
+    }
+    for (const token of canvas?.tokens?.controlled ?? []) {
+      if (this._same(token.actor, healer)) continue;
+      const entry = pick(token.actor);
+      if (entry) return entry;
+    }
+    return patients[0];
+  }
+
+  /** Wound and strain numbers are only shown to those who could see them on the sheet. */
+  static _mayView(actor) {
+    return game.user.isGM || actor.testUserPermission?.(game.user, "OBSERVER");
+  }
+
+  /* -------------------------------------------- */
+  /*  Dialog                                      */
+  /* -------------------------------------------- */
+
+  /**
+   * Open the treatment dialog for a healer.
+   * @param {?Actor} healer
+   * @param {object} [options]
+   * @param {Function} [options.onRoll]  called just before the roll dialog opens (the Pilot spends
+   *   the action there)
+   */
+  static async open(healer, { onRoll = null } = {}) {
+    if (!this.enabled || !healer) return;
+    if (!healer.isOwner) return ui.notifications.warn(game.i18n.format("SWFFG.Medicine.Errors.NotOwner", { name: healer.name }));
+    if (healer.verifyEditModeIsNotEnabled && !healer.verifyEditModeIsNotEnabled()) return;
+    const skill = this.skillKey(healer);
+    if (!skill) return ui.notifications.warn(game.i18n.format("SWFFG.Medicine.Errors.NoSkill", { name: healer.name }));
+
+    const patients = this.patients(healer);
+    const initial = this._defaultPatient(healer, patients);
+    const options = patients
+      .map((entry) => {
+        const label = this._mayView(entry.actor)
+          ? game.i18n.format("SWFFG.Medicine.PatientOption", {
+              name: entry.name,
+              wounds: n(entry.actor.system.stats.wounds.value),
+              threshold: n(entry.actor.system.stats.wounds.max),
+            })
+          : entry.name;
+        return `<option value="${escapeHTML(entry.actor.uuid)}" ${entry === initial ? "selected" : ""}>${escapeHTML(label)}</option>`;
+      })
+      .join("");
+
+    const content = `
+      <div class="ffg-medicine-dialog">
+        <p class="ffg-medicine-hint">${loc("SWFFG.Medicine.Hint")}</p>
+        <div class="ffg-medicine-row">
+          <span class="ffg-medicine-label">${loc("SWFFG.Medicine.Healer")}</span>
+          <span class="ffg-medicine-healer">${escapeHTML(healer.token?.name ?? healer.name)}</span>
+        </div>
+        <div class="ffg-medicine-row">
+          <label class="ffg-medicine-label">${loc("SWFFG.Medicine.Patient")}</label>
+          <select name="patient">${options}</select>
+        </div>
+        <div class="ffg-medicine-modes">
+          <label><input type="radio" name="mode" value="wounds" checked /> ${loc("SWFFG.Medicine.Mode.Wounds")}</label>
+          <label><input type="radio" name="mode" value="crit" /> ${loc("SWFFG.Medicine.Mode.Critical")}</label>
+          <select name="crit" disabled></select>
+        </div>
+        <label class="ffg-medicine-kit"><input type="checkbox" name="noKit" /> ${loc("SWFFG.Medicine.NoKit")}</label>
+        <div class="ffg-medicine-summary">
+          <div class="ffg-medicine-difficulty"></div>
+          <div class="ffg-medicine-talents" hidden></div>
+          <div class="ffg-medicine-pool"></div>
+        </div>
+        <p class="ffg-medicine-note" hidden></p>
+      </div>`;
+
+    const choice = await DialogV2.wait({
+      window: { title: game.i18n.format("SWFFG.Medicine.Title", { name: healer.token?.name ?? healer.name }), icon: "fas fa-kit-medical" },
+      classes: ["dialog", "starwarsffg"],
+      position: { width: 420 },
+      content,
+      render: (event, dialog) => this._activateDialog(healer, skill, dialog),
+      buttons: [
+        {
+          action: "roll",
+          icon: "fas fa-dice-d20",
+          label: game.i18n.localize("SWFFG.Medicine.Roll"),
+          default: true,
+          // Answers with an object: a callback returning nothing would make `wait` resolve with the
+          // button's action name instead.
+          callback: (_event, _button, dialog) => this._readChoice(dialog.element),
+        },
+        { action: "cancel", icon: "fas fa-times", label: game.i18n.localize("SWFFG.Cancel") },
+      ],
+      rejectClose: false,
+    });
+    if (choice && typeof choice === "object") await this.roll(healer, choice, { onRoll });
+  }
+
+  static _readChoice(element) {
+    const form = element?.querySelector?.(".ffg-medicine-dialog");
+    if (!form) return null;
+    return {
+      patientUuid: form.querySelector("select[name='patient']")?.value ?? null,
+      mode: form.querySelector("input[name='mode']:checked")?.value === "crit" ? "crit" : "wounds",
+      critId: form.querySelector("select[name='crit']")?.value || null,
+      noKit: !!form.querySelector("input[name='noKit']")?.checked,
+    };
+  }
+
+  /** Keep the crit list, difficulty, dice and notes following the patient and the options. */
+  static _activateDialog(healer, skill, dialog) {
+    const element = dialog?.element;
+    const form = element?.querySelector?.(".ffg-medicine-dialog");
+    if (!form) return;
+    const patientSelect = form.querySelector("select[name='patient']");
+    const critSelect = form.querySelector("select[name='crit']");
+    const difficultyView = form.querySelector(".ffg-medicine-difficulty");
+    const talentView = form.querySelector(".ffg-medicine-talents");
+    const poolView = form.querySelector(".ffg-medicine-pool");
+    const bonus = this.talentBonus(healer);
+    const note = form.querySelector(".ffg-medicine-note");
+    const rollButton = element.querySelector("button[data-action='roll']");
+    let previewToken = 0;
+
+    const fillCrits = () => {
+      const patient = fromUuidSync(patientSelect.value);
+      const crits = (patient?.items ?? []).filter((item) => CRIT_TYPES.includes(item.type));
+      const previous = critSelect.value;
+      critSelect.innerHTML = crits.length
+        ? crits
+            .map((crit) => {
+              const severity = this.severity(crit);
+              const label = severity
+                ? game.i18n.format("SWFFG.Medicine.CritOption", { name: crit.name, severity: this.difficultyLabel(severity) })
+                : game.i18n.format("SWFFG.Medicine.CritUntreatable", { name: crit.name });
+              return `<option value="${escapeHTML(crit.id)}" ${crit.id === previous ? "selected" : ""}>${escapeHTML(label)}</option>`;
+            })
+            .join("")
+        : `<option value="">${loc("SWFFG.Medicine.NoCrits")}</option>`;
+      critSelect.dataset.empty = crits.length ? "" : "true";
+    };
+
+    const update = async () => {
+      const patient = fromUuidSync(patientSelect.value);
+      const mode = form.querySelector("input[name='mode']:checked")?.value === "crit" ? "crit" : "wounds";
+      const noKit = !!form.querySelector("input[name='noKit']")?.checked;
+      const self = this._same(patient, healer);
+      critSelect.disabled = mode !== "crit" || critSelect.dataset.empty === "true";
+
+      const reasons = [];
+      const notes = [];
+      let difficulty = null;
+      let blocked = !patient;
+      if (patient && mode === "wounds") {
+        difficulty = this.woundDifficulty(patient, { self, noKit });
+        const wounds = patient.system.stats.wounds;
+        const strain = strainTrack(patient, false) === "strain" ? n(patient.system.stats.strain?.value) : 0;
+        reasons.push(game.i18n.localize(n(wounds.value) > n(wounds.max) ? "SWFFG.Medicine.Reason.Over" : n(wounds.value) > n(wounds.max) / 2 ? "SWFFG.Medicine.Reason.AboveHalf" : "SWFFG.Medicine.Reason.HalfOrLess"));
+        if (n(wounds.value) <= 0 && strain <= 0) notes.push(game.i18n.format("SWFFG.Medicine.Errors.Healthy", { name: patient.name }));
+        if (EncounterRecovery.used(patient, "medicine")) {
+          notes.push(game.i18n.format("SWFFG.EncounterRecovery.Already.Medicine", { name: patient.name }));
+          if (!game.user.isGM) blocked = true;
+        }
+      } else if (patient) {
+        const crit = patient.items.get(critSelect.value);
+        if (!crit) blocked = true;
+        else if (!this.severity(crit)) {
+          blocked = true;
+          notes.push(game.i18n.format("SWFFG.Medicine.Errors.Untreatable", { name: crit.name }));
+        } else {
+          difficulty = this.critDifficulty(crit, { self, noKit });
+          reasons.push(game.i18n.format("SWFFG.Medicine.Reason.Severity", { severity: this.severity(crit) }));
+          const wait = this.retryIn(crit);
+          if (wait > 0) {
+            notes.push(game.i18n.format("SWFFG.Medicine.Errors.Retry", { name: crit.name, time: this._formatWait(wait) }));
+            if (!game.user.isGM) blocked = true;
+          }
+        }
+      }
+      if (self) reasons.push(game.i18n.localize("SWFFG.Medicine.Reason.Self"));
+      if (noKit) reasons.push(game.i18n.localize("SWFFG.Medicine.Reason.NoKit"));
+
+      difficultyView.innerHTML =
+        difficulty === null
+          ? ""
+          : `<strong>${loc("SWFFG.Medicine.Difficulty", { difficulty: this.difficultyLabel(difficulty) })}</strong> <span>(${escapeHTML(reasons.join(", "))})</span>`;
+      note.hidden = !notes.length;
+      note.textContent = notes.join(" ");
+      if (rollButton) rollButton.disabled = blocked;
+
+      // Surgeon / Physician: what a success heals on top (wound treatment only; Physician only for a
+      // patient with a strain track)
+      const talents = [];
+      if (patient && mode === "wounds") {
+        if (bonus.wounds) talents.push(game.i18n.format("SWFFG.Medicine.Talent.Surgeon", { rank: bonus.wounds }));
+        if (bonus.strain && strainTrack(patient, false) === "strain") talents.push(game.i18n.format("SWFFG.Medicine.Talent.Physician", { rank: bonus.strain }));
+      }
+      talentView.hidden = !talents.length;
+      talentView.textContent = talents.join(" · ");
+
+      // the dice the healer would roll, difficulty included (assembled async; only the latest counts)
+      const token = ++previewToken;
+      poolView.replaceChildren();
+      if (difficulty === null) return;
+      try {
+        const { dicePool } = await DiceHelpers.assemblePool({ actorData: healer.system, baseSkillKey: skill, baseDifficulty: difficulty });
+        if (token === previewToken) dicePool.renderPreview(poolView);
+      } catch (err) {
+        CONFIG.logger?.debug?.("Medicine: dice preview failed", err);
+      }
+    };
+
+    patientSelect.addEventListener("change", () => {
+      fillCrits();
+      update();
+    });
+    critSelect.addEventListener("change", update);
+    for (const input of form.querySelectorAll("input[name='mode'], input[name='noKit']")) input.addEventListener("change", update);
+    fillCrits();
+    update();
+  }
+
+  /* -------------------------------------------- */
+  /*  Rolling                                     */
+  /* -------------------------------------------- */
+
+  /**
+   * Check the choice again, then open the roll dialog for it.
+   * @param {Actor} healer
+   * @param {{patientUuid: string, mode: "wounds"|"crit", critId: ?string, noKit: boolean}} choice
+   */
+  static async roll(healer, choice, { onRoll = null } = {}) {
+    const patient = choice?.patientUuid ? await fromUuid(choice.patientUuid) : null;
+    if (!patient) return ui.notifications.warn(game.i18n.localize("SWFFG.Medicine.Errors.NoPatient"));
+    const skill = this.skillKey(healer);
+    if (!skill) return ui.notifications.warn(game.i18n.format("SWFFG.Medicine.Errors.NoSkill", { name: healer.name }));
+    const self = this._same(patient, healer);
+    const options = { self, noKit: !!choice.noKit };
+
+    let difficulty;
+    let override = false;
+    let crit = null;
+    if (choice.mode === "crit") {
+      crit = patient.items.get(choice.critId);
+      if (!crit || !CRIT_TYPES.includes(crit.type)) return ui.notifications.warn(game.i18n.localize("SWFFG.Medicine.Errors.NoCrit"));
+      if (!this.severity(crit)) return ui.notifications.warn(game.i18n.format("SWFFG.Medicine.Errors.Untreatable", { name: crit.name }));
+      const wait = this.retryIn(crit);
+      if (wait > 0) {
+        const text = game.i18n.format("SWFFG.Medicine.Errors.Retry", { name: crit.name, time: this._formatWait(wait) });
+        if (!game.user.isGM) return ui.notifications.warn(text);
+        const confirmed = await DialogV2.confirm({
+          window: { title: game.i18n.localize("SWFFG.Medicine.RetryTitle") },
+          content: `<p>${escapeHTML(text)}</p><p>${loc("SWFFG.EncounterRecovery.Override.Hint")}</p>`,
+          classes: ["dialog", "starwarsffg"],
+          rejectClose: false,
+        });
+        if (confirmed !== true) return;
+      }
+      difficulty = this.critDifficulty(crit, options);
+    } else {
+      override = EncounterRecovery.used(patient, "medicine");
+      if (!(await EncounterRecovery.allow(patient, "medicine"))) return;
+      difficulty = this.woundDifficulty(patient, options);
+    }
+
+    await onRoll?.();
+    const assemble = async (overrides) => DiceHelpers.assemblePool({ actorData: healer.system, baseSkillKey: skill, overrides, baseDifficulty: difficulty });
+    const rolled = await assemble(null);
+    const label = game.i18n.localize(rolled.label);
+    const patientName = patient.token?.name ?? patient.name;
+    const flavor = crit
+      ? game.i18n.format("SWFFG.Medicine.Flavor.Critical", { crit: crit.name, patient: patientName })
+      : game.i18n.format("SWFFG.Medicine.Flavor.Wounds", { patient: patientName });
+    const plan = { patientUuid: patient.uuid, mode: crit ? "crit" : "wounds", critId: crit?.id ?? null, override };
+
+    await DiceHelpers.displayRollDialog(
+      await healer.sheet.getData(),
+      rolled.dicePool,
+      `${game.i18n.localize("SWFFG.Rolling")} ${label}`,
+      rolled.label,
+      { name: label, type: "skill" },
+      flavor,
+      undefined,
+      {
+        profile: DiceHelpers.buildProfileOptions(healer.system, null, rolled, assemble),
+        messageFlags: { [FLAG]: { healerUuid: healer.uuid, ...plan } },
+        onRolled: (message, roll) => this._onRolled(healer, plan, message, roll),
+      }
+    );
+  }
+
+  /** Apply the result to the patient, and say what it did. */
+  static async _onRolled(healer, plan, message, roll) {
+    const patient = await fromUuid(plan.patientUuid);
+    if (!patient) return;
+    const ffg = (roll ?? message?.rolls?.[0])?.ffg ?? {};
+    const successes = Math.max(0, Math.trunc(n(ffg.success)));
+    const advantages = Math.max(0, Math.trunc(n(ffg.advantage)));
+    const name = patient.token?.name ?? patient.name;
+    const post = (text) =>
+      ChatMessage.create({
+        speaker: ChatMessage.getSpeaker({ actor: healer }),
+        content: `<i>${escapeHTML(text)}</i>`,
+        // a check rolled privately reports privately
+        whisper: message?.whisper ?? [],
+      });
+
+    if (plan.mode === "crit") {
+      const crit = patient.items.get(plan.critId);
+      if (!crit) return;
+      if (successes >= 1) {
+        if (!(await applyToTargetActor(patient, { type: "heal-crit", itemIds: [crit.id] }))) return;
+        return post(game.i18n.format("SWFFG.Medicine.Result.CritHealed", { crit: crit.name, patient: name }));
+      }
+      if (!(await applyToTargetActor(patient, { type: "crit-attempt", itemId: crit.id, time: n(game.time?.worldTime) }))) return;
+      return post(game.i18n.format("SWFFG.Medicine.Result.CritFailed", { crit: crit.name, patient: name, days: RETRY_DAYS }));
+    }
+
+    // A second dialog opened before the first was rolled gets no second treatment.
+    if (!plan.override && EncounterRecovery.used(patient, "medicine")) {
+      return post(game.i18n.format("SWFFG.EncounterRecovery.Already.Medicine", { name }));
+    }
+    const stats = patient.system?.stats ?? {};
+    const wounds = Math.max(0, n(stats.wounds?.value));
+    const strain = strainTrack(patient, false) === "strain" ? Math.max(0, n(stats.strain?.value)) : 0;
+    // Surgeon and Physician add to a check that succeeds
+    const bonus = successes >= 1 ? this.talentBonus(healer) : { wounds: 0, strain: 0 };
+    const healWounds = Math.min(successes + bonus.wounds, wounds);
+    const surgeonWounds = healWounds - Math.min(successes, wounds);
+    // Physician's strain first, so the fewest advantages are used up; the rest stay on the card
+    const physicianStrain = Math.min(bonus.strain, strain);
+    const advantageStrain = Math.min(advantages, strain - physicianStrain);
+    const healStrain = physicianStrain + advantageStrain;
+    const encounter = game.settings.get("starwarsffg", SETTING) && EncounterRecovery.tracked ? EncounterRecovery.current : null;
+    const applied = await applyToTargetActor(patient, { type: "medicine", wounds: healWounds, strain: healStrain, encounter });
+    if (!applied) return;
+    if (advantageStrain > 0) await this._spendAdvantages(message, advantageStrain, name);
+
+    const fromTalent = (key, count) => (count > 0 ? game.i18n.format("SWFFG.Medicine.Result.Talent", { talent: HEALING_TALENTS[key], count }) : "");
+    const parts = [];
+    if (healWounds) {
+      parts.push(game.i18n.format("SWFFG.Medicine.Result.Wounds", { count: healWounds, from: wounds, to: wounds - healWounds, talent: fromTalent("wounds", surgeonWounds) }));
+    }
+    if (healStrain) {
+      parts.push(game.i18n.format("SWFFG.Medicine.Result.Strain", { count: healStrain, from: strain, to: strain - healStrain, talent: fromTalent("strain", physicianStrain) }));
+    }
+    const text = parts.length
+      ? game.i18n.format("SWFFG.Medicine.Result.Healed", { patient: name, healed: parts.join(game.i18n.localize("SWFFG.Medicine.Result.And")) })
+      : game.i18n.format("SWFFG.Medicine.Result.Nothing", { patient: name });
+    return post(text);
+  }
+
+  /**
+   * Record the advantages that healed strain as spent on the roll, so Spend Results neither offers
+   * them again nor lets them be spent twice. The roller wrote the message, so may update it.
+   */
+  static async _spendAdvantages(message, count, patientName) {
+    if (!message?.isOwner) return;
+    try {
+      const state = SpendResults.state(message);
+      const available = SpendResults.rolled(message).advantage - state.spent.advantage;
+      const cost = Math.min(count, available);
+      if (cost <= 0) return;
+      state.spent.advantage += cost;
+      state.history.push({
+        option: SPEND_OPTION,
+        title: game.i18n.localize("SWFFG.Medicine.SpendTitle"),
+        symbol: "advantage",
+        cost,
+        user: game.user.id,
+        target: patientName,
+        time: Date.now(),
+      });
+      await message.update({ "flags.starwarsffg.spend": state });
+    } catch (err) {
+      CONFIG.logger?.warn?.("Medicine: could not mark the advantages spent", err);
+    }
+  }
+}

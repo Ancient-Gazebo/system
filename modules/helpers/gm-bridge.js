@@ -26,7 +26,7 @@ const APPLY_EVENT = "ffgApplyToTarget";
  * is allowed to modify.
  * @param {Actor} actor
  * @param {object} op
- * @param {"damage"|"crit"|"heal-crit"|"kill-minion"|"destroy-ship"|"next-check"|"status"} op.type
+ * @param {"damage"|"crit"|"heal-crit"|"crit-attempt"|"medicine"|"kill-minion"|"destroy-ship"|"next-check"|"status"} op.type
  * @param {string} [op.path]    For "damage": the numeric system path to bump.
  * @param {number} [op.delta]   For "damage": the amount to add to the current value.
  * @param {{path: string, delta: number}[]} [op.deltas] For "damage": several paths to bump in a
@@ -38,6 +38,14 @@ const APPLY_EVENT = "ffgApplyToTarget";
  * @param {string[]} [op.itemIds] For "heal-crit": ids of the healed crit items to remove. Anything
  *   that is not a Critical Injury / Critical Damage item is ignored, so the socket cannot be used to
  *   delete arbitrary items off actors the sender does not own.
+ * @param {string} [op.itemId]  For "crit-attempt": the crit item a failed Medicine check was made on.
+ *   Its `flags.starwarsffg.treatmentAttempt` is set to `op.time` (world time); nothing else is touched,
+ *   and anything that is not a crit item is ignored.
+ * @param {number} [op.time]    For "crit-attempt": the world time of the attempt.
+ * @param {number} [op.wounds]  For "medicine": wounds healed (never below zero).
+ * @param {number} [op.strain]  For "medicine": strain healed (never below zero).
+ * @param {?number} [op.encounter] For "medicine": the encounter the patient was treated in, recorded
+ *   in `flags.starwarsffg.recovery.medicine` with the healing (see encounter-recovery.js).
  * @param {string} [op.kind]    For "next-check": boost / setback / upgradeAbility / upgradeDifficulty.
  * @param {number} [op.amount]  For "next-check": how many stacks to add.
  * @param {object} [op.status]  For "status": the spec handed to applyStatusLocal.
@@ -62,6 +70,24 @@ async function performApply(actor, op) {
   } else if (op.type === "heal-crit") {
     const ids = (op.itemIds ?? []).filter((id) => ["criticalinjury", "criticaldamage"].includes(actor.items.get(id)?.type));
     if (ids.length) await actor.deleteEmbeddedDocuments("Item", ids);
+  } else if (op.type === "crit-attempt") {
+    const item = actor.items.get(op.itemId);
+    if (item && ["criticalinjury", "criticaldamage"].includes(item.type)) {
+      await item.update({ "flags.starwarsffg.treatmentAttempt": Number(op.time) || 0 });
+    }
+  } else if (op.type === "medicine") {
+    // Healed from the values here, on the writing client, so a change made since the roll is kept.
+    const stats = actor.system?.stats ?? {};
+    const update = {};
+    const heal = (key, amount) => {
+      amount = Math.max(0, Math.trunc(Number(amount)) || 0);
+      if (!amount || !stats[key]) return;
+      update[`system.stats.${key}.value`] = Math.max(0, (Number(stats[key].value) || 0) - amount);
+    };
+    heal("wounds", op.wounds);
+    heal("strain", op.strain);
+    if (op.encounter !== undefined && op.encounter !== null) update["flags.starwarsffg.recovery.medicine"] = Number(op.encounter);
+    if (Object.keys(update).length) await actor.update(update);
   } else if (op.type === "kill-minion") {
     await killMinion(actor);
   } else if (op.type === "destroy-ship") {

@@ -32,6 +32,9 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`5.0.0`
+* Major version: no changes from 4.0.30. It rounds off the 4.0.x line (the table tools, the rulebook automation of 4.0.29, Medicine with Mechanics and the Rest choice of 4.0.30).
+
 `4.0.30`
 * Fixes:
   * A player could apply an adversary's attack to the adversary itself. On an attack by a minion, rival, nemesis or vehicle, Apply Damage and Apply Crit fell back to whatever the player had targeted when the card had not recorded a target, NPC included. On such an attack a player can now only apply it to a character they own: their target if it is theirs, then the token the attack was rolled against if it is theirs, then their selected token. With none, they are told to target or select their own character. The GM is unchanged, and so is a player's own attack (Apply Crit on whoever they hit).

@@ -69,7 +69,8 @@ on purpose — they are not build output to be regenerated.
     by not adding a later roll's successes),
     `settings/defense-skills-settings.js` (extra skills that face defence),
     `apps/npc-generator.js` (builds a minion group / rival / nemesis in one window over an item
-    browser read from compendium indexes, `getIndex({fields})`, never whole documents; its NPCs keep
+    browser read from compendium indexes, `getIndex({fields})`, never whole documents; World Items
+    shadow compendium entries of the same type and name (`shadowKey`) or copied from them; its NPCs keep
     armour OUT of stored soak and defence, unlike imported stat blocks, so it writes the armour's
     real values into the copy's "(inherent)" effect before the create - after it, `ItemFFG#_onCreate`
     rewrites the change list from a stale snapshot),

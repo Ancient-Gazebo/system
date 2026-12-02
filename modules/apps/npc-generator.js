@@ -23,7 +23,9 @@
  * the attack would roll without the NPC's ranks.
  *
  * The browser reads compendium indexes with the fields it shows (`getIndex({fields})`), never whole
- * documents; a description is fetched when its row is opened. The index is kept between openings and
+ * documents; a description is fetched when its row is opened. The Items directory is the source of
+ * truth: a compendium entry with a World Item of the same type and name (or copied from it) is not
+ * listed, only the World Item. The index is kept between openings and
  * marked stale when an item outside an actor is created, changed or deleted.
  */
 import PopoutEditor from "../popout-editor.js";
@@ -202,6 +204,14 @@ function qualityLabels(system) {
  * @param {{uuid: string, name: string, img: string, type: string, system: object}} entry
  * @param {{key: string, label: string}} source
  */
+/**
+ * What makes a World Item and a compendium entry the same item for the browser: type and name, with
+ * case, runs of spaces and compatibility characters ("…" against "...") ignored.
+ */
+function shadowKey(type, name) {
+  return `${type}|${String(name ?? "").normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase()}`;
+}
+
 function makeRow(entry, source) {
   const s = entry.system ?? {};
   const row = {
@@ -366,9 +376,16 @@ export default class NpcGenerator extends ApplicationV2 {
     const types = new Set(ITEM_TABS);
     const rows = [];
     const world = { key: "world", label: game.i18n.localize("SWFFG.NpcGen.World") };
+    // The Items directory is the source of truth: a compendium entry is left out when a World Item
+    // this user can see has the same type and name, or was copied from it. Otherwise most items are
+    // listed twice, the world's (often corrected) copy and the compendium's original.
+    const shadowed = new Set();
     for (const item of game.items ?? []) {
       if (!types.has(item.type) || !item.visible) continue;
       rows.push(makeRow({ uuid: item.uuid, name: item.name, img: item.img, type: item.type, system: item._source?.system }, world));
+      shadowed.add(shadowKey(item.type, item.name));
+      const copiedFrom = item._stats?.compendiumSource ?? item.flags?.core?.sourceId;
+      if (copiedFrom) shadowed.add(copiedFrom);
     }
     const packs = [...game.packs].filter((pack) => pack.documentName === "Item" && pack.visible);
     const results = await Promise.allSettled(packs.map((pack) => pack.getIndex({ fields: INDEX_FIELDS })));
@@ -382,6 +399,7 @@ export default class NpcGenerator extends ApplicationV2 {
       for (const entry of result.value) {
         if (!types.has(entry.type)) continue;
         const uuid = entry.uuid ?? pack.getUuid?.(entry._id) ?? `Compendium.${pack.collection}.Item.${entry._id}`;
+        if (shadowed.has(uuid) || shadowed.has(shadowKey(entry.type, entry.name))) continue;
         rows.push(makeRow({ ...entry, uuid }, source));
       }
     });

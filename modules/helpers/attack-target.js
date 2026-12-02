@@ -62,12 +62,28 @@ function isAttacker(token, message) {
 }
 
 /**
+ * Whether the current user may only apply this attack to characters they own. True for a player on an
+ * adversary's or a vehicle's attack (see playersMayApply) that they are not running themselves: they
+ * use the buttons as the one who was hit, so an NPC they happen to have targeted must never take the
+ * damage or the crit. A player rolling an attack with an actor they own (their character, an ally they
+ * control) still applies it to whatever they hit.
+ * @param {ChatMessage} message
+ * @returns {boolean}
+ */
+export function ownTargetsOnly(message) {
+  if (game.user.isGM || !playersMayApply(message)) return false;
+  return !attackerActor(message)?.isOwner;
+}
+
+/**
  * @param {ChatMessage} message  the attack's chat message
  * @returns {?TokenDocument} the target to apply to, or null when there is none
  */
 export function attackTarget(message) {
+  const ownOnly = ownTargetsOnly(message);
+  const allowed = (token) => !!token?.actor && (!ownOnly || token.isOwner || token.actor.isOwner);
   const live = Array.from(game.user.targets ?? [])[0]?.document;
-  if (live && (game.user.isGM || live.isOwner)) return live;
+  if (live && allowed(live) && (game.user.isGM || live.isOwner)) return live;
   for (const uuid of message?.flags?.starwarsffg?.attack?.targets ?? []) {
     let token = null;
     try {
@@ -75,11 +91,11 @@ export function attackTarget(message) {
     } catch (err) {
       token = null;
     }
-    if (token?.actor) return token;
+    if (allowed(token)) return token;
   }
-  if (live) return live;
+  if (live && allowed(live)) return live;
   const selected = (canvas?.tokens?.controlled ?? [])
     .map((token) => token.document)
-    .filter((token) => token?.actor && !isAttacker(token, message));
+    .filter((token) => allowed(token) && !isAttacker(token, message));
   return selected.length === 1 ? selected[0] : null;
 }

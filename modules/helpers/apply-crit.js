@@ -8,7 +8,7 @@
  * Crit-ing a minion kills one outright instead (RAW).
  */
 import { applyToTargetActor } from "./gm-bridge.js";
-import { attackTarget, playersMayApply } from "./attack-target.js";
+import { attackTarget, ownTargetsOnly, playersMayApply } from "./attack-target.js";
 import { isVehicleGroup } from "./minions.js";
 import { promptSetupCriticalTables } from "./crit-tables.js";
 import CriticalRollerFFG from "./critical-roller.js";
@@ -104,7 +104,7 @@ export class ApplyCrit {
     // The current target, else the one the attack was rolled against, else a selected token (see attack-target.js).
     const target = attackTarget(message);
     if (!target) {
-      ui.notifications.warn(game.i18n.localize("SWFFG.ApplyCrit.NoTarget"));
+      ui.notifications.warn(game.i18n.localize(ownTargetsOnly(message) ? "SWFFG.ApplyCrit.NoOwnTarget" : "SWFFG.ApplyCrit.NoTarget"));
       return;
     }
     const a = target.actor;

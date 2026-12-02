@@ -1206,17 +1206,45 @@ export class ActorSheetFFG extends FFGActorSheet {
       const stimName = this.object?.flags?.starwarsffg?.config?.medicalItemName || game.i18n.localize("SWFFG.DefaultMedicalItemName");
       const label = kind === "patch" ? game.i18n.localize("SWFFG.DefaultPatchItemName") : stimName;
 
-      // Rest: a full recover resets BOTH healing counters, clears strain, and heals 1 wound.
-      const doRest = () => {
+      // Rest: a full recover resets BOTH healing counters, clears strain, and heals wounds. How many
+      // wounds is asked each time: 1, as the rules have it, or 1d4 + ranks in Resilience (house rule).
+      const doRest = async () => {
+        const actor = this.object;
+        const resilienceKey = Object.keys(actor.system?.skills ?? {}).find((key) => key.toLowerCase().replace(/[^a-z]/g, "") === "resilience");
+        const ranks = Math.max(0, Number(actor.system?.skills?.[resilienceKey]?.rank) || 0);
+        const choice = await DialogV2.wait({
+          window: { title: game.i18n.localize("SWFFG.RestWounds.Title"), icon: "fas fa-bed" },
+          classes: ["dialog", "starwarsffg"],
+          content: `<p>${game.i18n.format("SWFFG.RestWounds.Prompt", { name: foundry.utils.escapeHTML?.(actor.name) ?? actor.name })}</p>`,
+          buttons: [
+            { action: "one", icon: "fas fa-bed", label: game.i18n.localize("SWFFG.RestWounds.One"), callback: () => "one" },
+            { action: "roll", icon: "fas fa-dice-d20", label: game.i18n.format("SWFFG.RestWounds.Roll", { ranks }), default: true, callback: () => "roll" },
+            { action: "cancel", icon: "fas fa-times", label: game.i18n.localize("SWFFG.Cancel"), callback: () => null },
+          ],
+          rejectClose: false,
+        });
+        if (choice !== "one" && choice !== "roll") return;
+
+        let healed = 1;
+        let detail = game.i18n.localize("SWFFG.RestWounds.DetailOne");
+        if (choice === "roll") {
+          // rolled in the open, so the table sees the d4
+          const roll = await new Roll(`1d4 + ${ranks}`).evaluate();
+          healed = Math.max(0, Number(roll.total) || 0);
+          detail = game.i18n.format("SWFFG.RestWounds.DetailRoll", { ranks });
+          await roll.toMessage({ speaker: ChatMessage.getSpeaker({ actor }), flavor: game.i18n.format("SWFFG.RestWounds.Flavor", { ranks }) });
+        }
+        const before = Math.max(0, Number(actor.system.stats.wounds?.value) || 0);
+        const after = Math.max(0, before - healed);
         let updateData = {};
         foundry.utils.setProperty(updateData, `system.stats.medical.uses`, 0);
         foundry.utils.setProperty(updateData, `system.stats.medical.patchUses`, 0);
-        foundry.utils.setProperty(updateData, `system.stats.strain.value`, 0);
-        foundry.utils.setProperty(updateData, `system.stats.wounds.value`, Math.max(0, this.object.system.stats.wounds.value - 1));
-        this.object.update(updateData);
+        if (actor.system.stats.strain) foundry.utils.setProperty(updateData, `system.stats.strain.value`, 0);
+        foundry.utils.setProperty(updateData, `system.stats.wounds.value`, after);
+        await actor.update(updateData);
         ChatMessage.create({
-          speaker: { alias: this.object.name },
-          content: `<i>${game.i18n.localize("SWFFG.MedicalItemRest")}</i>`,
+          speaker: { alias: actor.name },
+          content: `<i>${game.i18n.format("SWFFG.RestWounds.Result", { rests: game.i18n.localize("SWFFG.MedicalItemRest"), amount: before - after, from: before, to: after, detail })}</i>`,
         });
       };
 
@@ -1243,7 +1271,8 @@ export class ActorSheetFFG extends FFGActorSheet {
             icon: "fas fa-hourglass",
             label: game.i18n.localize("SWFFG.MedicalItemNameUseRest"),
             default: true,
-            callback: (event, button, dialog) => { return doRest(); },
+            // not awaited: this dialog closes, then Rest asks how many wounds to recover
+            callback: () => { doRest(); return "rest"; },
           },
           {
             action: "cancel",

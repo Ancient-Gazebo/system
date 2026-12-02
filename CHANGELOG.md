@@ -32,6 +32,12 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`4.0.30`
+* Fixes:
+  * A player could apply an adversary's attack to the adversary itself. On an attack by a minion, rival, nemesis or vehicle, Apply Damage and Apply Crit fell back to whatever the player had targeted when the card had not recorded a target, NPC included. On such an attack a player can now only apply it to a character they own: their target if it is theirs, then the token the attack was rolled against if it is theirs, then their selected token. With none, they are told to target or select their own character. The GM is unchanged, and so is a player's own attack (Apply Crit on whoever they hit).
+* Features:
+  * Rest asks how many wounds the character recovers: 1, as the rules have it, or 1d4 + ranks in Resilience (house rule), rolled in chat. It still resets the stimpack and repair patch counters and clears strain, and the chat line now shows the wounds before and after.
+
 `4.0.29`
 * New table tools from the Edge of the Empire, Age of Rebellion and Force and Destiny rulebooks (and Unlimited Power's Force duels). Each one can be switched off in Configure Settings, Table Tools.
 * Features:

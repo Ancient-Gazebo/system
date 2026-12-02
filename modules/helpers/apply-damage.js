@@ -7,7 +7,7 @@
  * right-click context menu of the public card.
  */
 import { applyToTargetActor } from "./gm-bridge.js";
-import { attackTarget, playersMayApply } from "./attack-target.js";
+import { attackTarget, ownTargetsOnly, playersMayApply } from "./attack-target.js";
 import WeaponQualities, { hasFixedDamage } from "./weapon-qualities.js";
 import { strainTrack } from "./status-effects.js";
 
@@ -165,7 +165,7 @@ export class ApplyDamage {
     // The current target, else the one the attack was rolled against, else a selected token (see attack-target.js).
     const target = attackTarget(message);
     if (!target) {
-      ui.notifications.warn(game.i18n.localize("SWFFG.ApplyDamage.NoTarget"));
+      ui.notifications.warn(game.i18n.localize(ownTargetsOnly(message) ? "SWFFG.ApplyDamage.NoOwnTarget" : "SWFFG.ApplyDamage.NoTarget"));
       return;
     }
     const a = target.actor;

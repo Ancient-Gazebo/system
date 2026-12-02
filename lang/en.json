@@ -2410,5 +2410,15 @@
   "SWFFG.SheetOptions2.engagedPenalty.Reduced": "Reduced by 1",
   "SWFFG.SheetOptions2.engagedPenalty.None": "None",
   "SWFFG.FearCheck.Result.TriumphCancel": "Fear overcome: the earlier fear penalties are gone.",
-  "SWFFG.Hazards.Crossed": "{name} goes past their wound threshold: a Critical Injury."
+  "SWFFG.Hazards.Crossed": "{name} goes past their wound threshold: a Critical Injury.",
+  "SWFFG.ApplyDamage.NoOwnTarget": "Target or select your own character to take this attack's damage.",
+  "SWFFG.ApplyCrit.NoOwnTarget": "Target or select your own character to take this attack's crit.",
+  "SWFFG.RestWounds.Title": "Rest",
+  "SWFFG.RestWounds.Prompt": "How many wounds does {name} recover?",
+  "SWFFG.RestWounds.One": "1 Wound (Rules)",
+  "SWFFG.RestWounds.Roll": "1d4 + Resilience ({ranks})",
+  "SWFFG.RestWounds.Flavor": "Rest: 1d4 + Resilience ({ranks})",
+  "SWFFG.RestWounds.DetailOne": "1 wound",
+  "SWFFG.RestWounds.DetailRoll": "1d4 + Resilience {ranks}",
+  "SWFFG.RestWounds.Result": "{rests}. Wounds {from} → {to} ({detail}). Strain cleared."
 }

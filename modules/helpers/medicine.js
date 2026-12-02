@@ -17,6 +17,11 @@
  *
  * Treating yourself adds two difficulty, working without a medical kit one; five is the most.
  *
+ * Droids are treated with Mechanics instead (their Inorganic ability: no benefit from Medicine), and a
+ * character with Engineered Redundancies with either. The dialog offers the skills the patient allows;
+ * a GM may use either on anyone. With Mechanics, Machine Mender adds its ranks in wounds as Surgeon
+ * does for Medicine, and Physician does not apply.
+ *
  * The check is an ordinary roll dialog, so talents, roll profiles and boost dice still apply, and the
  * result is applied as soon as it is rolled. The patient is often someone else's character, so the
  * write goes through the GM bridge, as Spend Results' writes do.
@@ -46,6 +51,15 @@ const DIFFICULTY_NAMES = ["Simple", "Easy", "Average", "Hard", "Daunting", "Form
  * versions are separate talents and do something else).
  */
 const HEALING_TALENTS = { wounds: "Surgeon", strain: "Physician" };
+/** The same for a Mechanics check on a droid or a character with Engineered Redundancies. */
+const MECHANICS_TALENTS = { wounds: "Machine Mender", strain: null };
+/** A droid: its species, or the droid species' Inorganic ability (also on droid adversaries). */
+const DROID_SPECIES = /\bdroid\b/i;
+const INORGANIC = /^\s*inorganic\s*$/i;
+const DROID_ABILITY = /^\s*droid\s*$/i;
+/** The PNCA antique droids: anything named Antique (the species, its abilities, an ability item). */
+const ANTIQUE = /antique/i;
+const METHODS = ["medicine", "mechanics"];
 
 const n = (value) => Number(value) || 0;
 
@@ -64,6 +78,55 @@ export default class Medicine {
     if (skills.Medicine) return "Medicine";
     const pattern = /^medic|medicine|médecine|medizin|medicina/i;
     return Object.keys(skills).find((key) => pattern.test(key) || pattern.test(game.i18n.localize(skills[key]?.label ?? ""))) ?? null;
+  }
+
+  /** @returns {?string} the actor's Mechanics skill key */
+  static mechanicsKey(actor) {
+    const skills = actor?.system?.skills ?? {};
+    if (skills.Mechanics) return "Mechanics";
+    const pattern = /mechanic|mécanique|mechanik|mecánica|mecanica/i;
+    return Object.keys(skills).find((key) => pattern.test(key) || pattern.test(game.i18n.localize(skills[key]?.label ?? ""))) ?? null;
+  }
+
+  /** @returns {boolean} whether an actor can treat anyone: it has Medicine or Mechanics */
+  static canHeal(actor) {
+    return !!(this.skillKey(actor) || this.mechanicsKey(actor));
+  }
+
+  /** @returns {boolean} whether an actor is a droid: a droid or Antique species, or the Inorganic, Droid or Antique ability */
+  static isDroid(actor) {
+    for (const item of actor?.items ?? []) {
+      if (item.type === "species") {
+        if (DROID_SPECIES.test(item.name ?? "") || ANTIQUE.test(item.name ?? "")) return true;
+        if (Object.values(item.system?.abilities ?? {}).some((ability) => INORGANIC.test(ability?.name ?? "") || ANTIQUE.test(ability?.name ?? ""))) return true;
+      }
+      if (item.type === "ability" && ANTIQUE.test(item.name ?? "")) return true;
+      // adversary stat blocks: the droid species' Inorganic ability, or a plain "Droid" ability
+      if (item.type === "ability" && (INORGANIC.test(item.name ?? "") || DROID_ABILITY.test(item.name ?? ""))) return true;
+    }
+    return false;
+  }
+
+  /** @returns {boolean} whether an actor can be healed with Mechanics as well (Engineered Redundancies) */
+  static hasRedundancies(actor) {
+    return this.talentRanks(actor, "Engineered Redundancies") > 0 || (actor?.items ?? []).some((item) => item.type === "ability" && /engineered redundanc/i.test(item.name ?? ""));
+  }
+
+  /**
+   * How a patient can be treated, the usual way first: Mechanics for a droid, Medicine and Mechanics
+   * for a character with Engineered Redundancies, Medicine for anyone else. A GM may use either.
+   * @param {?Actor} patient
+   * @returns {("medicine"|"mechanics")[]}
+   */
+  static methods(patient) {
+    const allowed = this.isDroid(patient) ? ["mechanics"] : this.hasRedundancies(patient) ? ["medicine", "mechanics"] : ["medicine"];
+    if (game.user.isGM) for (const method of METHODS) if (!allowed.includes(method)) allowed.push(method);
+    return allowed;
+  }
+
+  /** @returns {string} the healer's skill for a method (an untrained one when the sheet lacks it) */
+  static methodSkill(healer, method) {
+    return method === "mechanics" ? this.mechanicsKey(healer) ?? "Mechanics" : this.skillKey(healer) ?? "Medicine";
   }
 
   /** @returns {string} "Average (2)" */
@@ -111,11 +174,17 @@ export default class Medicine {
    * @param {?Actor} healer
    * @returns {{wounds: number, strain: number}}
    */
-  static talentBonus(healer) {
+  static talentBonus(healer, method = "medicine") {
+    const names = this.talentNames(method);
     return {
-      wounds: this.talentRanks(healer, HEALING_TALENTS.wounds),
-      strain: this.talentRanks(healer, HEALING_TALENTS.strain),
+      wounds: names.wounds ? this.talentRanks(healer, names.wounds) : 0,
+      strain: names.strain ? this.talentRanks(healer, names.strain) : 0,
     };
+  }
+
+  /** The healer's talents that add to a successful wound treatment with a method. */
+  static talentNames(method) {
+    return method === "mechanics" ? MECHANICS_TALENTS : HEALING_TALENTS;
   }
 
   /** @returns {number} the injury's severity, 0 for those that cannot be treated (Dead, Vaporized) */
@@ -221,8 +290,7 @@ export default class Medicine {
     if (!this.enabled || !healer) return;
     if (!healer.isOwner) return ui.notifications.warn(game.i18n.format("SWFFG.Medicine.Errors.NotOwner", { name: healer.name }));
     if (healer.verifyEditModeIsNotEnabled && !healer.verifyEditModeIsNotEnabled()) return;
-    const skill = this.skillKey(healer);
-    if (!skill) return ui.notifications.warn(game.i18n.format("SWFFG.Medicine.Errors.NoSkill", { name: healer.name }));
+    if (!this.canHeal(healer)) return ui.notifications.warn(game.i18n.format("SWFFG.Medicine.Errors.NoSkill", { name: healer.name }));
 
     const patients = this.patients(healer);
     const initial = this._defaultPatient(healer, patients);
@@ -250,12 +318,16 @@ export default class Medicine {
           <label class="ffg-medicine-label">${loc("SWFFG.Medicine.Patient")}</label>
           <select name="patient">${options}</select>
         </div>
+        <div class="ffg-medicine-row">
+          <label class="ffg-medicine-label">${loc("SWFFG.Medicine.Skill")}</label>
+          <select name="method"></select>
+        </div>
         <div class="ffg-medicine-modes">
           <label><input type="radio" name="mode" value="wounds" checked /> ${loc("SWFFG.Medicine.Mode.Wounds")}</label>
           <label><input type="radio" name="mode" value="crit" /> ${loc("SWFFG.Medicine.Mode.Critical")}</label>
           <select name="crit" disabled></select>
         </div>
-        <label class="ffg-medicine-kit"><input type="checkbox" name="noKit" /> ${loc("SWFFG.Medicine.NoKit")}</label>
+        <label class="ffg-medicine-kit"><input type="checkbox" name="noKit" /> <span class="ffg-medicine-kit-label">${loc("SWFFG.Medicine.NoKit")}</span></label>
         <div class="ffg-medicine-summary">
           <div class="ffg-medicine-difficulty"></div>
           <div class="ffg-medicine-talents" hidden></div>
@@ -269,7 +341,7 @@ export default class Medicine {
       classes: ["dialog", "starwarsffg"],
       position: { width: 420 },
       content,
-      render: (event, dialog) => this._activateDialog(healer, skill, dialog),
+      render: (event, dialog) => this._activateDialog(healer, dialog),
       buttons: [
         {
           action: "roll",
@@ -295,11 +367,12 @@ export default class Medicine {
       mode: form.querySelector("input[name='mode']:checked")?.value === "crit" ? "crit" : "wounds",
       critId: form.querySelector("select[name='crit']")?.value || null,
       noKit: !!form.querySelector("input[name='noKit']")?.checked,
+      method: form.querySelector("select[name='method']")?.value || null,
     };
   }
 
   /** Keep the crit list, difficulty, dice and notes following the patient and the options. */
-  static _activateDialog(healer, skill, dialog) {
+  static _activateDialog(healer, dialog) {
     const element = dialog?.element;
     const form = element?.querySelector?.(".ffg-medicine-dialog");
     if (!form) return;
@@ -308,7 +381,8 @@ export default class Medicine {
     const difficultyView = form.querySelector(".ffg-medicine-difficulty");
     const talentView = form.querySelector(".ffg-medicine-talents");
     const poolView = form.querySelector(".ffg-medicine-pool");
-    const bonus = this.talentBonus(healer);
+    const methodSelect = form.querySelector("select[name='method']");
+    const kitLabel = form.querySelector(".ffg-medicine-kit-label");
     const note = form.querySelector(".ffg-medicine-note");
     const rollButton = element.querySelector("button[data-action='roll']");
     let previewToken = 0;
@@ -331,8 +405,25 @@ export default class Medicine {
       critSelect.dataset.empty = crits.length ? "" : "true";
     };
 
+    // the skills the patient can be treated with; a choice already made is kept when still offered
+    const fillMethods = () => {
+      const patient = fromUuidSync(patientSelect.value);
+      const methods = this.methods(patient);
+      const previous = methodSelect.value;
+      const keep = methods.includes(previous) && methodSelect.dataset.patient === patientSelect.value;
+      methodSelect.innerHTML = methods
+        .map((method) => `<option value="${method}" ${(keep ? method === previous : method === methods[0]) ? "selected" : ""}>${loc(`SWFFG.Medicine.Method.${method}`)}</option>`)
+        .join("");
+      methodSelect.dataset.patient = patientSelect.value;
+    };
+
     const update = async () => {
       const patient = fromUuidSync(patientSelect.value);
+      const method = METHODS.includes(methodSelect.value) ? methodSelect.value : "medicine";
+      const skill = this.methodSkill(healer, method);
+      const bonus = this.talentBonus(healer, method);
+      const names = this.talentNames(method);
+      if (kitLabel) kitLabel.textContent = game.i18n.localize(method === "mechanics" ? "SWFFG.Medicine.NoTools" : "SWFFG.Medicine.NoKit");
       const mode = form.querySelector("input[name='mode']:checked")?.value === "crit" ? "crit" : "wounds";
       const noKit = !!form.querySelector("input[name='noKit']")?.checked;
       const self = this._same(patient, healer);
@@ -369,7 +460,11 @@ export default class Medicine {
         }
       }
       if (self) reasons.push(game.i18n.localize("SWFFG.Medicine.Reason.Self"));
-      if (noKit) reasons.push(game.i18n.localize("SWFFG.Medicine.Reason.NoKit"));
+      if (noKit) reasons.push(game.i18n.localize(method === "mechanics" ? "SWFFG.Medicine.Reason.NoTools" : "SWFFG.Medicine.Reason.NoKit"));
+      // a GM treating a droid with Medicine, or a living patient with Mechanics, is told it is unusual
+      if (patient && !this.methods(patient).slice(0, this.hasRedundancies(patient) ? 2 : 1).includes(method)) {
+        notes.push(game.i18n.format(method === "medicine" ? "SWFFG.Medicine.Errors.DroidMedicine" : "SWFFG.Medicine.Errors.LivingMechanics", { name: patient.name }));
+      }
 
       difficultyView.innerHTML =
         difficulty === null
@@ -383,7 +478,7 @@ export default class Medicine {
       // patient with a strain track)
       const talents = [];
       if (patient && mode === "wounds") {
-        if (bonus.wounds) talents.push(game.i18n.format("SWFFG.Medicine.Talent.Surgeon", { rank: bonus.wounds }));
+        if (bonus.wounds) talents.push(game.i18n.format(names.wounds === "Machine Mender" ? "SWFFG.Medicine.Talent.MachineMender" : "SWFFG.Medicine.Talent.Surgeon", { rank: bonus.wounds }));
         if (bonus.strain && strainTrack(patient, false) === "strain") talents.push(game.i18n.format("SWFFG.Medicine.Talent.Physician", { rank: bonus.strain }));
       }
       talentView.hidden = !talents.length;
@@ -403,11 +498,14 @@ export default class Medicine {
 
     patientSelect.addEventListener("change", () => {
       fillCrits();
+      fillMethods();
       update();
     });
+    methodSelect.addEventListener("change", update);
     critSelect.addEventListener("change", update);
     for (const input of form.querySelectorAll("input[name='mode'], input[name='noKit']")) input.addEventListener("change", update);
     fillCrits();
+    fillMethods();
     update();
   }
 
@@ -423,8 +521,11 @@ export default class Medicine {
   static async roll(healer, choice, { onRoll = null } = {}) {
     const patient = choice?.patientUuid ? await fromUuid(choice.patientUuid) : null;
     if (!patient) return ui.notifications.warn(game.i18n.localize("SWFFG.Medicine.Errors.NoPatient"));
-    const skill = this.skillKey(healer);
-    if (!skill) return ui.notifications.warn(game.i18n.format("SWFFG.Medicine.Errors.NoSkill", { name: healer.name }));
+    if (!this.canHeal(healer)) return ui.notifications.warn(game.i18n.format("SWFFG.Medicine.Errors.NoSkill", { name: healer.name }));
+    // checked again: a player may only use a skill the patient allows
+    const allowed = this.methods(patient);
+    const method = allowed.includes(choice.method) ? choice.method : allowed[0];
+    const skill = this.methodSkill(healer, method);
     const self = this._same(patient, healer);
     const options = { self, noKit: !!choice.noKit };
 
@@ -459,10 +560,11 @@ export default class Medicine {
     const rolled = await assemble(null);
     const label = game.i18n.localize(rolled.label);
     const patientName = patient.token?.name ?? patient.name;
+    const flavorKey = method === "mechanics" ? "Repair" : "";
     const flavor = crit
-      ? game.i18n.format("SWFFG.Medicine.Flavor.Critical", { crit: crit.name, patient: patientName })
-      : game.i18n.format("SWFFG.Medicine.Flavor.Wounds", { patient: patientName });
-    const plan = { patientUuid: patient.uuid, mode: crit ? "crit" : "wounds", critId: crit?.id ?? null, override };
+      ? game.i18n.format(`SWFFG.Medicine.Flavor.Critical${flavorKey}`, { crit: crit.name, patient: patientName })
+      : game.i18n.format(`SWFFG.Medicine.Flavor.Wounds${flavorKey}`, { patient: patientName });
+    const plan = { patientUuid: patient.uuid, mode: crit ? "crit" : "wounds", critId: crit?.id ?? null, override, method };
 
     await DiceHelpers.displayRollDialog(
       await healer.sheet.getData(),
@@ -515,7 +617,7 @@ export default class Medicine {
     const wounds = Math.max(0, n(stats.wounds?.value));
     const strain = strainTrack(patient, false) === "strain" ? Math.max(0, n(stats.strain?.value)) : 0;
     // Surgeon and Physician add to a check that succeeds
-    const bonus = successes >= 1 ? this.talentBonus(healer) : { wounds: 0, strain: 0 };
+    const bonus = successes >= 1 ? this.talentBonus(healer, plan.method) : { wounds: 0, strain: 0 };
     const healWounds = Math.min(successes + bonus.wounds, wounds);
     const surgeonWounds = healWounds - Math.min(successes, wounds);
     // Physician's strain first, so the fewest advantages are used up; the rest stay on the card
@@ -527,7 +629,8 @@ export default class Medicine {
     if (!applied) return;
     if (advantageStrain > 0) await this._spendAdvantages(message, advantageStrain, name);
 
-    const fromTalent = (key, count) => (count > 0 ? game.i18n.format("SWFFG.Medicine.Result.Talent", { talent: HEALING_TALENTS[key], count }) : "");
+    const names = this.talentNames(plan.method);
+    const fromTalent = (key, count) => (count > 0 ? game.i18n.format("SWFFG.Medicine.Result.Talent", { talent: names[key], count }) : "");
     const parts = [];
     if (healWounds) {
       parts.push(game.i18n.format("SWFFG.Medicine.Result.Wounds", { count: healWounds, from: wounds, to: wounds - healWounds, talent: fromTalent("wounds", surgeonWounds) }));

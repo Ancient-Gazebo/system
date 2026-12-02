@@ -636,7 +636,7 @@ export class ActorSheetFFG extends FFGActorSheet {
       data.vitalTracks[stat] = ActorSheetFFG.computeVitalTrack(s.value, s.max);
     }
     // The wounds block's Medicine button (helpers/medicine.js), for a character who has the skill.
-    data.showMedicine = Medicine.enabled && !!Medicine.skillKey(this.actor);
+    data.showMedicine = Medicine.enabled && Medicine.canHeal(this.actor);
 
     // Force pool visibility for the Skills-tab Force chip — same unset-means-on
     // semantics as the header's force power pill row.

@@ -442,7 +442,7 @@ export default class CharacterPilot extends ApplicationV2 {
       recovery.push(button("recover-strain", t("Recovery.RecoverStrain"), "fa-solid fa-spa", { disabled: !(Number(actor.system.stats.strain?.value) > 0) }));
       if (EncounterRecovery.used(actor, "strain")) recovered.push(t("Recovery.StrainUsed"));
     }
-    if (Medicine.enabled && Medicine.skillKey(actor)) {
+    if (Medicine.enabled && Medicine.canHeal(actor)) {
       recovery.push(button("medicine", t("Recovery.Medicine"), "fa-solid fa-kit-medical", { disabled: blocked || (!state.actionUsed && limits.noAction) }));
     }
     if (EncounterRecovery.used(actor, "medicine")) recovered.push(t("Recovery.MedicineUsed"));

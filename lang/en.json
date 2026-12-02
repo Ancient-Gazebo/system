@@ -733,7 +733,7 @@
   "SWFFG.Medicine.Result.CritFailed": "The treatment of {patient}'s {crit} fails. It can be tried again in {days} days.",
   "SWFFG.Medicine.SpendTitle": "Heal Strain (Medicine)",
   "SWFFG.Medicine.Errors.NotOwner": "You don't own {name}.",
-  "SWFFG.Medicine.Errors.NoSkill": "{name} has no Medicine skill.",
+  "SWFFG.Medicine.Errors.NoSkill": "{name} has neither Medicine nor Mechanics.",
   "SWFFG.Medicine.Errors.NoPatient": "Choose a patient.",
   "SWFFG.Medicine.Errors.NoCrit": "Choose a Critical Injury to treat.",
   "SWFFG.Medicine.Errors.Healthy": "{name} has no wounds or strain to heal.",
@@ -2420,5 +2420,15 @@
   "SWFFG.RestWounds.Flavor": "Rest: 1d4 + Resilience ({ranks})",
   "SWFFG.RestWounds.DetailOne": "1 wound",
   "SWFFG.RestWounds.DetailRoll": "1d4 + Resilience {ranks}",
-  "SWFFG.RestWounds.Result": "{rests}. Wounds {from} → {to} ({detail}). Strain cleared."
+  "SWFFG.RestWounds.Result": "{rests}. Wounds {from} → {to} ({detail}). Strain cleared.",
+  "SWFFG.Medicine.Skill": "Skill",
+  "SWFFG.Medicine.Method.medicine": "Medicine",
+  "SWFFG.Medicine.Method.mechanics": "Mechanics",
+  "SWFFG.Medicine.NoTools": "No Tool Kit (+1 Difficulty)",
+  "SWFFG.Medicine.Reason.NoTools": "+1 no tool kit",
+  "SWFFG.Medicine.Talent.MachineMender": "Machine Mender {rank}: a success heals {rank} more wound(s)",
+  "SWFFG.Medicine.Flavor.WoundsRepair": "Mechanics: repairing {patient}",
+  "SWFFG.Medicine.Flavor.CriticalRepair": "Mechanics: repairing {crit} ({patient})",
+  "SWFFG.Medicine.Errors.DroidMedicine": "{name} is a droid: droids gain no benefit from Medicine checks.",
+  "SWFFG.Medicine.Errors.LivingMechanics": "{name} is not a droid and has no Engineered Redundancies: Mechanics does not normally heal them."
 }

@@ -13,8 +13,10 @@
  * is the relationship's rank (the same 1-10 scale). The tracker is a protected module, so it is only
  * read through its public API - `listRelationshipProgress`, which applies the tracker's own
  * visibility rules for the asking user - plus the display fields (name, portrait) of the entries that
- * API returned. Organizations (reputation, not bonds), negative relationships and rank 0 are never
- * offered.
+ * API returned. Organizations (reputation, not bonds) and rank 0 are never offered. A negative bond
+ * (a rivalry, a grudge) can be invoked too and grants what a positive bond of the same rank does: the
+ * tracker's `rank` is the bond's strength either way, with the polarity kept apart in `isNegative`.
+ * It is shown with a minus sign, as the tracker shows it.
  *
  * The roll card's right-click menu offers "Invoke a Bond"; the dialog behind it lists the roller's
  * bonds. Invoking one rewrites the roll itself: its net results, with the new symbols cancelling
@@ -91,6 +93,15 @@ function applyGrant(ffg, grant) {
   out.threat = Math.max(0, -advantages);
   out.triumph = count(out.triumph) + count(grant.triumph);
   return out;
+}
+
+/**
+ * A bond's level as the tracker writes it: a negative bond's rank carries a minus sign. Tolerates a
+ * record read back from a message flag.
+ */
+function levelText(bond) {
+  const rank = bond?.rank ?? "?";
+  return bond?.negative ? `−${rank}` : String(rank);
 }
 
 /** The chat message a context-menu entry was opened on (an HTMLElement on V14, jQuery on V13). */
@@ -187,10 +198,11 @@ export default class BondInvocation {
   /* -------------------------------------------- */
 
   /**
-   * The bonds an actor can invoke, as a user may see them, strongest first.
+   * The bonds an actor can invoke, as a user may see them, strongest first. Negative bonds are
+   * included, ranked by their strength like any other.
    * @param {Actor} actor
    * @param {User} user
-   * @returns {{id: string, name: string, img: string, rank: number, grant: object}[]}
+   * @returns {{id: string, name: string, img: string, rank: number, negative: boolean, grant: object}[]}
    */
   static bonds(actor, user = game.user) {
     const api = this.api;
@@ -208,8 +220,9 @@ export default class BondInvocation {
     const records = new Map((Array.isArray(stored) ? stored : []).map((record) => [record?.id, record]));
     const bonds = [];
     for (const entry of Array.isArray(progress) ? progress : []) {
-      if (entry?.entryType === "organization" || entry?.isNegative) continue;
-      const rank = Math.trunc(Number(entry.rank)) || 0;
+      if (entry?.entryType === "organization") continue;
+      // `rank` is the magnitude for both polarities, so a negative bond grants by the same table.
+      const rank = Math.abs(Math.trunc(Number(entry.rank)) || 0);
       const grant = grantFor(rank);
       if (!grant) continue;
       const record = records.get(entry.relationshipId) ?? {};
@@ -219,10 +232,11 @@ export default class BondInvocation {
         name: String(record.customName || target?.name || record.categoryLabel || "???"),
         img: record.listImage || record.portrait || target?.img || "icons/svg/mystery-man.svg",
         rank,
+        negative: Boolean(entry.isNegative),
         grant,
       });
     }
-    return bonds.sort((a, b) => b.rank - a.rank || a.name.localeCompare(b.name, game.i18n.lang));
+    return bonds.sort((a, b) => b.rank - a.rank || a.negative - b.negative || a.name.localeCompare(b.name, game.i18n.lang));
   }
 
   /** The bond's actor, when the user may see it (the tracker shows them a name only then). */
@@ -323,7 +337,7 @@ export default class BondInvocation {
       if (!rolls) return fail("SWFFG.Bond.Errors.NoRoll");
       await message.update({
         rolls,
-        [`flags.starwarsffg.${FLAG}`]: { relationshipId: bond.id, name: bond.name, rank: bond.rank, grant: bond.grant, actorUuid: actor.uuid, side, userId: user.id, time: Date.now() },
+        [`flags.starwarsffg.${FLAG}`]: { relationshipId: bond.id, name: bond.name, rank: bond.rank, negative: bond.negative, grant: bond.grant, actorUuid: actor.uuid, side, userId: user.id, time: Date.now() },
       });
       const after = await DestinySession.spend(side);
       await DestinySession.record(actor, "bond", { messageId: message.id, relationshipId: bond.id });
@@ -343,7 +357,7 @@ export default class BondInvocation {
     const content = `
       <div class="ffg-bond-card">
         <div class="ffg-bond-card-title"><i class="fa-solid fa-link"></i> <strong>${loc("SWFFG.Bond.Card.Title")}</strong> <span class="ffg-bond-grant">${grantIcons(bond.grant)}</span></div>
-        <div>${loc("SWFFG.Bond.Card.Body", { actor: this.rollerName(message), bond: bond.name, rank: bond.rank })}</div>
+        <div>${loc("SWFFG.Bond.Card.Body", { actor: this.rollerName(message), bond: bond.name, rank: levelText(bond) })}</div>
         <div class="ffg-bond-card-auto">${escapeHTML(DestinySession.spentText(side, pool))}</div>
         <div class="ffg-bond-card-by">${loc("SWFFG.Bond.Card.By", { user: user.name, used, limit: this.limit })}</div>
       </div>`;
@@ -371,7 +385,7 @@ export default class BondInvocation {
     if (!content || content.querySelector(".ffg-bond-strip")) return;
     const strip = document.createElement("div");
     strip.className = "ffg-bond-strip";
-    strip.innerHTML = `<i class="fa-solid fa-link"></i> <span>${loc("SWFFG.Bond.Strip", { bond: record.name ?? "???", rank: record.rank ?? "?" })}</span> <span class="ffg-bond-grant">${grantIcons(record.grant)}</span>`;
+    strip.innerHTML = `<i class="fa-solid fa-link"></i> <span>${loc("SWFFG.Bond.Strip", { bond: record.name ?? "???", rank: levelText(record) })}</span> <span class="ffg-bond-grant">${grantIcons(record.grant)}</span>`;
     content.append(strip);
   }
 
@@ -552,11 +566,11 @@ export class BondInvocationDialog extends ApplicationV2 {
 
     const rows = bonds
       .map((bond) => `
-        <div class="ffg-bond-row">
+        <div class="ffg-bond-row${bond.negative ? " negative" : ""}">
           <img class="ffg-bond-portrait" src="${escapeHTML(bond.img)}" alt="" />
           <div class="ffg-bond-text">
             <div class="ffg-bond-name">${escapeHTML(bond.name)}</div>
-            <div class="ffg-bond-level">${loc("SWFFG.Bond.Dialog.Level", { rank: bond.rank })}</div>
+            <div class="ffg-bond-level">${loc("SWFFG.Bond.Dialog.Level", { rank: levelText(bond) })}${bond.negative ? ` <span class="ffg-bond-polarity">${loc("SWFFG.Bond.Dialog.Negative")}</span>` : ""}</div>
           </div>
           <span class="ffg-bond-grant">${grantIcons(bond.grant)}</span>
           <button type="button" class="ffg-bond-invoke" data-bond="${escapeHTML(bond.id)}" ${this.pending || blocked ? "disabled" : ""}>${loc("SWFFG.Bond.Dialog.Invoke")}</button>

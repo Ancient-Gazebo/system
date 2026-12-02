@@ -1,5 +1,6 @@
 import PopoutEditor from "../popout-editor.js";
 import ModifierHelpers from "../helpers/modifiers.js";
+import { skillKeyIn } from "../helpers/skill-keys.js";
 
 /**
  * Extend the base Actor entity.
@@ -607,7 +608,8 @@ export class ActorFFG extends Actor {
     for (const item of actor.items) {
       if (!["weapon", "shipweapon"].includes(item.type)) continue;
       const idata = item.system;
-      const skillKey = idata.skill?.value;
+      // by name, as the roll looks it up (a stored "Ranged: Light" on a list keyed "Ranged-Light")
+      const skillKey = skillKeyIn(data.skills, idata.skill?.value);
       if (!skillKey) continue;
       const bonus = parseInt(data.skills?.[skillKey]?.damage, 10);
       if (Number.isNaN(bonus) || bonus === 0) continue;

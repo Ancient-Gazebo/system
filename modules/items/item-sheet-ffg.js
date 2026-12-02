@@ -14,6 +14,7 @@ import {forcePowerEditor, itemEditor, talentEditor} from "./item-editor.js";
 import TalentTree from "../helpers/talent-tree.js";
 
 import { GuardedDialogV2 as DialogV2 } from "../helpers/dialog-helpers.js";
+import { systemSkillKey } from "../helpers/skill-keys.js";
 
 /**
  * The system's Item sheet - native ApplicationV2 DocumentSheetV2 (via the
@@ -541,6 +542,26 @@ export class ItemSheetFFG extends FFGDocumentSheet {
     if (this.sheetHeight > 0) this.position.height = this.sheetHeight;
 
     data.FFG = CONFIG.FFG;
+
+    // A weapon's skill dropdown must show the skill the weapon really has. A stored name the skill
+    // list does not key ("Ranged: Light", as OggDude imports and the weapon model's default store it,
+    // on a list keyed "Ranged-Light") matched no option, so the browser showed the FIRST option
+    // (Lore) - and the sheet, which saves on close, then wrote that first option over the weapon's
+    // real skill, even when nothing was edited. The stored value must survive a save untouched, so
+    // the option of the skill the name stands for carries the name itself as its value (rolls look
+    // the name up, see skillKeyIn); a name with no such skill gets an option of its own.
+    if (["weapon", "shipweapon"].includes(this.item.type)) {
+      const skills = CONFIG.FFG.skills ?? {};
+      const stored = data.data?.skill?.value ?? "";
+      let options = skills;
+      if (stored && !skills[stored]) {
+        const key = systemSkillKey(stored);
+        options = key
+          ? { ...skills, [key]: { ...skills[key], value: stored } }
+          : { ...skills, [stored]: { value: stored, label: stored } };
+      }
+      data.weaponSkill = { value: stored, options };
+    }
 
     // prepare skills for career skill usage
     if (this?.actor?.system?.skills) {

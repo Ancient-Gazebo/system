@@ -21,6 +21,22 @@ export function systemSkillKey(name) {
 }
 
 /**
+ * The key a weapon's skill stands for in a skill list (an actor's `system.skills`): the name itself
+ * when the list holds it, otherwise the active skill list's key for it (systemSkillKey) when the list
+ * holds that, otherwise the name unchanged. OggDude-imported weapons, and new weapons (the model's
+ * default), store "Ranged: Light", which a list keyed "Ranged-Light" does not hold; rolled as written,
+ * such a weapon got neither the skill's ranks nor its characteristic. Read-only: nothing is rewritten.
+ * @param {object} skills - the skill list to look in
+ * @param {?string} name - the stored skill name
+ * @returns {?string}
+ */
+export function skillKeyIn(skills, name) {
+  if (!name || !skills || skills[name]) return name;
+  const key = systemSkillKey(name);
+  return key && skills[key] ? key : name;
+}
+
+/**
  * The career skill slot keys of a career or specialization, in order (careerSkill0, careerSkill1,
  * ...). Read from the item type's schema, so they follow the DataModel rather than a hard-coded
  * count.

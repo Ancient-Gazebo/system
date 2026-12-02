@@ -1,6 +1,7 @@
 /**
  * Scene-control entry points for the table tools: Request a Roll (GM), Fear Check, Hazards and Force
- * Duel (GM), the Character Pilot, the Relationship Web, and the Range Bands toggle (each user's own rings).
+ * Duel (GM), the NPC Generator (anyone who may create actors), the Character Pilot, the Relationship
+ * Web, and the Range Bands toggle (each user's own rings).
  */
 import RollRequestApp from "../apps/roll-request.js";
 import CharacterPilot from "../apps/character-pilot.js";
@@ -9,6 +10,7 @@ import RangeBands from "./range-bands.js";
 import FearCheck from "../apps/fear-check.js";
 import Hazards from "./hazards.js";
 import ForceDuel from "../apps/force-duel.js";
+import NpcGenerator from "../apps/npc-generator.js";
 
 /**
  * Add the tool buttons to the Token scene controls.
@@ -70,6 +72,20 @@ export function registerToolControls() {
         button: true,
         onChange: (event, active) => {
           if (active) open();
+        },
+      });
+    }
+
+    // the NPC Generator, for whoever may create actors (it also has a button in the Actors directory)
+    if (enabled("enableNpcGenerator") && NpcGenerator.allowed) {
+      add({
+        name: "ffgNpcGenerator",
+        order: 108,
+        title: "SWFFG.NpcGen.Title",
+        icon: "fa-solid fa-user-plus",
+        button: true,
+        onChange: (event, active) => {
+          if (active) NpcGenerator.open();
         },
       });
     }

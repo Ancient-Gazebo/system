@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `5.0.0`, compatibility minimum 13 /
+(`system.json`: id `starwarsffg`, version `5.0.1`, compatibility minimum 13 /
 verified `"14.370"` — it runs on **both V13 and V14**). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -68,6 +68,11 @@ on purpose — they are not build output to be regenerated.
     flagged `fixedDamage`, which the weapon card, Apply Damage and Blast honour
     by not adding a later roll's successes),
     `settings/defense-skills-settings.js` (extra skills that face defence),
+    `apps/npc-generator.js` (builds a minion group / rival / nemesis in one window over an item
+    browser read from compendium indexes, `getIndex({fields})`, never whole documents; its NPCs keep
+    armour OUT of stored soak and defence, unlike imported stat blocks, so it writes the armour's
+    real values into the copy's "(inherent)" effect before the create - after it, `ItemFFG#_onCreate`
+    rewrites the change list from a stale snapshot),
     `helpers/crit-automation.js` (applies a Critical Injury / Hit's effects when
     the crit item lands on an actor, matched by name; until-healed modifiers live
     as Active Effects on the crit item, everything else it puts on actors carries
@@ -233,6 +238,13 @@ npx eslint modules
   (`resyncImportedEffects`), passing `ffgImport` so `ItemFFG#_onUpdate` stays out
   of it. Check a change here by importing in place and then clean, and comparing
   the two (data, effects) item by item.
+- **A weapon's `skill.value` may be a NAME, not a key.** OggDude imports (before 5.0.1) and the weapon
+  model's default store "Ranged: Light"; the GOCK list keys it "Ranged-Light". Look a weapon's skill up
+  through `skillKeyIn(actor.system.skills, name)` (helpers/skill-keys.js), as `RollProfiles.resolve` and
+  `_applySkillDamage` do, never `skills[item.system.skill.value]` directly. Do not "fix" stored values
+  in bulk: the item sheets SAVE ON CLOSE, so a dropdown that does not show the stored value overwrites
+  it with its first option (that is how weapons ended up on Lore); the weapon sheets' `weaponSkill`
+  context keeps the stored value as the selected option for that reason.
 - **A localization key must never be the prefix of another.** `lang/en.json` uses flat dotted keys,
   which Foundry expands into nested objects. Adding `SWFFG.Fear.Title` next to the existing
   `SWFFG.Fear` string (or `X.Tick` next to `X.Tick.Breath`) makes the expansion fail, and the WHOLE

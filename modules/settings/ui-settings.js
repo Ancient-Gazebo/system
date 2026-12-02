@@ -231,6 +231,7 @@ export class toolsSettings extends ffgSettings {
       "starwarsffg.enableTalentUses",
       "starwarsffg.enableVehiclePilot",
       "starwarsffg.enableForceDuels",
+      "starwarsffg.enableNpcGenerator",
     ];
     return this._buildSettingsContext(includeSettingsNames);
   }

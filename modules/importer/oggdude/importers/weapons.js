@@ -1,4 +1,5 @@
 import ImportHelpers from "../../import-helpers.js";
+import { systemSkillKey } from "../../../helpers/skill-keys.js";
 
 export default class Weapons {
   static getMetaData() {
@@ -56,7 +57,9 @@ export default class Weapons {
                 value: item.Crit ? parseInt(item.Crit, 10) : 0,
               },
               skill: {
-                value: CONFIG.temporary.skills[item.SkillKey],
+                // the active skill list's key for the data set's name ("Ranged: Light" -> "Ranged-Light"
+                // on a list keyed so), or the name itself when the list has no such skill
+                value: systemSkillKey(CONFIG.temporary.skills[item.SkillKey]) ?? CONFIG.temporary.skills[item.SkillKey],
               },
               range: {
                 value: item?.RangeValue ? item.RangeValue.replace("wr", "") : "",

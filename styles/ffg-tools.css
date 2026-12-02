@@ -660,6 +660,18 @@
   font-size: 0.85em;
   opacity: 0.75;
 }
+/* a negative bond: the tracker's hostile red */
+.ffg-bond-dialog .ffg-bond-row.negative .ffg-bond-portrait {
+  border-color: #d7263d;
+}
+.ffg-bond-dialog .ffg-bond-polarity {
+  margin-left: 4px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: color-mix(in srgb, #d7263d 22%, transparent);
+  color: #d7263d;
+  font-weight: 700;
+}
 .ffg-bond-dialog .ffg-bond-row .ffg-bond-grant {
   font-size: 1.15em;
 }
@@ -2071,4 +2083,665 @@ body > .ffg-combat-carousel {
   margin: 4px 0 0;
   padding-left: 18px;
   font-size: 0.85em;
+}
+
+/* -------------------------------------------- */
+/*  NPC Generator                               */
+/* -------------------------------------------- */
+
+/* the Actors directory button: a row of its own under Create Actor / Create Folder */
+.directory .header-actions:has(> .ffg-npcgen-open) {
+  flex-wrap: wrap;
+}
+.directory .header-actions > .ffg-npcgen-open {
+  flex: 1 0 100%;
+}
+
+.ffg-npc-generator {
+  --npcgen-line: color-mix(in srgb, currentColor 18%, transparent);
+  --npcgen-tint: color-mix(in srgb, currentColor 6%, transparent);
+  --npcgen-accent: #e0a526;
+  --npcgen-pip: #3d9be9;
+}
+.ffg-npc-generator .window-content {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+.ffg-npc-generator .ffg-npcgen-body {
+  display: grid;
+  grid-template-columns: minmax(360px, 0.9fr) minmax(440px, 1.25fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  flex: 1;
+  min-height: 0;
+}
+.ffg-npc-generator button {
+  line-height: normal;
+}
+.ffg-npc-generator .ffg-npcgen-small {
+  flex: 0 0 auto;
+  width: auto;
+  height: 22px;
+  padding: 0 7px;
+  font-size: 0.8em;
+}
+.ffg-npc-generator .ffg-npcgen-icon {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.ffg-npc-generator .ffg-npcgen-hint {
+  margin: 2px 0 4px;
+  font-size: 0.8em;
+  opacity: 0.7;
+}
+.ffg-npc-generator .ffg-npcgen-empty {
+  margin: 12px;
+  text-align: center;
+  font-style: italic;
+  opacity: 0.7;
+}
+.ffg-npc-generator .ffg-npcgen-count {
+  display: inline-block;
+  min-width: 1.6em;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--npcgen-tint);
+  font-size: 0.8em;
+  text-align: center;
+}
+.ffg-npc-generator .ffg-npcgen-heading {
+  margin: 10px 0 4px;
+  padding-bottom: 2px;
+  border-bottom: 1px solid var(--npcgen-line);
+  font-size: 1em;
+}
+.ffg-npc-generator .ffg-npcgen-pool {
+  white-space: nowrap;
+  font-size: 1.05em;
+}
+
+/* steppers and pips */
+.ffg-npc-generator .ffg-npcgen-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.ffg-npc-generator .ffg-npcgen-stepper button {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  font-size: 0.9em;
+}
+.ffg-npc-generator .ffg-npcgen-stepper b {
+  min-width: 1.4em;
+  text-align: center;
+}
+.ffg-npc-generator .ffg-npcgen-pips {
+  display: inline-flex;
+  gap: 3px;
+}
+.ffg-npc-generator button.ffg-npcgen-pip {
+  flex: 0 0 auto;
+  width: 13px;
+  height: 13px;
+  min-height: 0;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, currentColor 45%, transparent);
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: none;
+  cursor: pointer;
+}
+.ffg-npc-generator button.ffg-npcgen-pip.on {
+  border-color: var(--npcgen-pip);
+  background: var(--npcgen-pip);
+}
+.ffg-npc-generator button.ffg-npcgen-pip:hover {
+  border-color: var(--npcgen-accent);
+}
+
+/* left column: the NPC */
+.ffg-npc-generator .ffg-npcgen-build {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 10px 12px;
+  border-right: 1px solid var(--npcgen-line);
+}
+.ffg-npc-generator .ffg-npcgen-identity {
+  display: flex;
+  gap: 10px;
+}
+.ffg-npc-generator .ffg-npcgen-portrait {
+  flex: 0 0 84px;
+  width: 84px;
+  height: 84px;
+  object-fit: cover;
+  object-position: top;
+  border: 1px solid var(--npcgen-line);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.ffg-npc-generator .ffg-npcgen-identity-fields {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.ffg-npc-generator .ffg-npcgen-identity-fields input[name="name"] {
+  height: 30px;
+  font-size: 1.15em;
+  font-weight: 700;
+}
+.ffg-npc-generator .ffg-npcgen-types {
+  display: flex;
+  gap: 4px;
+}
+.ffg-npc-generator .ffg-npcgen-types button {
+  flex: 1;
+  height: 26px;
+}
+.ffg-npc-generator .ffg-npcgen-types button.active,
+.ffg-npc-generator .ffg-npcgen-tabs button.active {
+  border-color: var(--npcgen-accent);
+  background: color-mix(in srgb, var(--npcgen-accent) 28%, transparent);
+  font-weight: 700;
+}
+.ffg-npc-generator .ffg-npcgen-identity-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ffg-npc-generator .ffg-npcgen-folder {
+  flex: 1;
+  min-width: 160px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ffg-npc-generator .ffg-npcgen-folder select {
+  flex: 1;
+  min-width: 0;
+}
+.ffg-npc-generator .ffg-npcgen-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.ffg-npc-generator .ffg-npcgen-chars {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 5px;
+}
+.ffg-npc-generator .ffg-npcgen-char {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 2px;
+  border: 1px solid var(--npcgen-line);
+  border-radius: 6px;
+  background: var(--npcgen-tint);
+}
+.ffg-npc-generator .ffg-npcgen-char-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.75em;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  opacity: 0.8;
+}
+.ffg-npc-generator .ffg-npcgen-char-value {
+  font-size: 1.5em;
+}
+.ffg-npc-generator .ffg-npcgen-char .ffg-npcgen-pips {
+  gap: 2px;
+}
+.ffg-npc-generator .ffg-npcgen-char button.ffg-npcgen-pip {
+  width: 10px;
+  height: 10px;
+}
+.ffg-npc-generator .ffg-npcgen-presets {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  font-size: 0.85em;
+}
+.ffg-npc-generator .ffg-npcgen-presets span {
+  opacity: 0.7;
+}
+
+.ffg-npc-generator .ffg-npcgen-derived {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.ffg-npc-generator .ffg-npcgen-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 6px;
+  border: 1px solid var(--npcgen-line);
+  border-radius: 6px;
+}
+.ffg-npc-generator .ffg-npcgen-stat label {
+  font-size: 0.8em;
+  font-weight: 700;
+}
+.ffg-npc-generator .ffg-npcgen-stat-input {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.ffg-npc-generator .ffg-npcgen-stat-input input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  text-align: center;
+  font-size: 1.1em;
+  font-weight: 700;
+}
+/* on Auto: the number is the characteristic-based value, and there is nothing to reset */
+.ffg-npc-generator .ffg-npcgen-stat.auto .ffg-npcgen-stat-input input {
+  font-style: italic;
+  border-style: dashed;
+}
+.ffg-npc-generator .ffg-npcgen-stat.auto .ffg-npcgen-reset {
+  visibility: hidden;
+}
+.ffg-npc-generator .ffg-npcgen-stat-note {
+  min-height: 1.2em;
+  font-size: 0.75em;
+  opacity: 0.7;
+}
+
+.ffg-npc-generator .ffg-npcgen-skill-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ffg-npc-generator .ffg-npcgen-skill-head h3 {
+  flex: 0 0 auto;
+  margin: 0;
+  font-size: 1em;
+}
+.ffg-npc-generator .ffg-npcgen-skill-head input[type="search"] {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+}
+.ffg-npc-generator .ffg-npcgen-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+  font-size: 0.8em;
+  font-weight: normal;
+}
+.ffg-npc-generator .ffg-npcgen-skills {
+  columns: 2 220px;
+  column-gap: 10px;
+}
+.ffg-npc-generator .ffg-npcgen-skill-group {
+  break-inside: avoid;
+  margin-bottom: 6px;
+}
+.ffg-npc-generator .ffg-npcgen-skill-group h4 {
+  margin: 0 0 2px;
+  padding: 0;
+  border: none;
+  font-size: 0.75em;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  opacity: 0.65;
+}
+.ffg-npc-generator .ffg-npcgen-skill {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 22px;
+  padding: 1px 4px;
+  border-radius: 4px;
+}
+.ffg-npc-generator .ffg-npcgen-skill:hover {
+  background: var(--npcgen-tint);
+}
+.ffg-npc-generator .ffg-npcgen-skill.chosen {
+  background: color-mix(in srgb, var(--npcgen-pip) 14%, transparent);
+}
+.ffg-npc-generator .ffg-npcgen-skills.minion .ffg-npcgen-skill {
+  cursor: pointer;
+}
+.ffg-npc-generator .ffg-npcgen-skill-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.85em;
+}
+.ffg-npc-generator .ffg-npcgen-skill-name small {
+  opacity: 0.6;
+}
+.ffg-npc-generator .ffg-npcgen-skill .ffg-npcgen-pool {
+  flex: 0 0 auto;
+  min-width: 3.5em;
+  text-align: right;
+}
+
+/* right column: the browser and the picked items */
+.ffg-npc-generator .ffg-npcgen-browser {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  min-height: 0;
+  padding: 8px 10px;
+}
+.ffg-npc-generator .ffg-npcgen-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.ffg-npc-generator .ffg-npcgen-tabs button {
+  flex: 1 1 auto;
+  width: auto;
+  height: 26px;
+  padding: 0 6px;
+  white-space: nowrap;
+  font-size: 0.85em;
+}
+.ffg-npc-generator .ffg-npcgen-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.ffg-npc-generator .ffg-npcgen-toolbar input[type="search"] {
+  flex: 2 1 160px;
+  min-width: 0;
+  height: 26px;
+}
+.ffg-npc-generator .ffg-npcgen-toolbar select {
+  flex: 1 1 120px;
+  min-width: 0;
+  max-width: 220px;
+  height: 26px;
+}
+.ffg-npc-generator .ffg-npcgen-filter {
+  display: contents;
+}
+.ffg-npc-generator .ffg-npcgen-results {
+  flex: 1 1 auto;
+  min-height: 140px;
+  overflow: auto;
+  border: 1px solid var(--npcgen-line);
+  border-radius: 6px;
+}
+.ffg-npc-generator .ffg-npcgen-table {
+  width: 100%;
+  margin: 0;
+  border-collapse: collapse;
+  font-size: 0.82em;
+}
+.ffg-npc-generator .ffg-npcgen-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 4px 5px;
+  backdrop-filter: blur(8px);
+  white-space: nowrap;
+  text-align: center;
+  cursor: pointer;
+  user-select: none;
+}
+.ffg-npc-generator .ffg-npcgen-table thead th.name,
+.ffg-npc-generator .ffg-npcgen-table thead th.text {
+  text-align: left;
+}
+.ffg-npc-generator .ffg-npcgen-table thead th.sorted.asc::after {
+  content: " \25B2";
+  font-size: 0.75em;
+}
+.ffg-npc-generator .ffg-npcgen-table thead th.sorted.desc::after {
+  content: " \25BC";
+  font-size: 0.75em;
+}
+.ffg-npc-generator .ffg-npcgen-table td {
+  padding: 2px 5px;
+  border-top: 1px solid var(--npcgen-line);
+  vertical-align: middle;
+}
+.ffg-npc-generator .ffg-npcgen-table td.num,
+.ffg-npc-generator .ffg-npcgen-table td.flag,
+.ffg-npc-generator .ffg-npcgen-table td.pool {
+  text-align: center;
+  white-space: nowrap;
+}
+.ffg-npc-generator .ffg-npcgen-table td.text {
+  white-space: nowrap;
+}
+.ffg-npc-generator .ffg-npcgen-table td.qualities {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ffg-npc-generator .ffg-npcgen-table td.num small {
+  opacity: 0.65;
+}
+.ffg-npc-generator .ffg-npcgen-row {
+  cursor: pointer;
+}
+.ffg-npc-generator .ffg-npcgen-row:hover,
+.ffg-npc-generator .ffg-npcgen-row.open {
+  background: var(--npcgen-tint);
+}
+.ffg-npc-generator .ffg-npcgen-row.added td.name b::after {
+  content: " \2713";
+  color: var(--npcgen-accent);
+}
+.ffg-npc-generator .ffg-npcgen-table td.name {
+  min-width: 170px;
+}
+.ffg-npc-generator .ffg-npcgen-name,
+.ffg-npc-generator .ffg-npcgen-pick {
+  --npcgen-thumb: 26px;
+}
+.ffg-npc-generator .ffg-npcgen-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ffg-npc-generator .ffg-npcgen-name img,
+.ffg-npc-generator .ffg-npcgen-pick img {
+  flex: 0 0 var(--npcgen-thumb);
+  width: var(--npcgen-thumb);
+  height: var(--npcgen-thumb);
+  object-fit: cover;
+  border: none;
+  border-radius: 3px;
+}
+.ffg-npc-generator .ffg-npcgen-name span {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.ffg-npc-generator .ffg-npcgen-name small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.85em;
+  opacity: 0.55;
+}
+.ffg-npc-generator .ffg-npcgen-table td.add {
+  width: 30px;
+  text-align: center;
+}
+.ffg-npc-generator .ffg-npcgen-dash {
+  opacity: 0.35;
+}
+.ffg-npc-generator .ffg-npcgen-restricted {
+  display: inline-block;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: color-mix(in srgb, #d7263d 30%, transparent);
+  font-size: 0.8em;
+  font-weight: 700;
+}
+.ffg-npc-generator .ffg-npcgen-detail td {
+  border-top: none;
+  background: var(--npcgen-tint);
+}
+.ffg-npc-generator .ffg-npcgen-desc {
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 2px 6px 6px 38px;
+  font-size: 1.05em;
+}
+.ffg-npc-generator .ffg-npcgen-desc p {
+  margin: 0 0 4px;
+}
+.ffg-npc-generator .ffg-npcgen-more {
+  display: block;
+  width: calc(100% - 12px);
+  margin: 6px;
+}
+
+.ffg-npc-generator .ffg-npcgen-loadout {
+  flex: 0 1 auto;
+  display: flex;
+  flex-direction: column;
+  max-height: 36%;
+  min-height: 90px;
+  border: 1px solid var(--npcgen-line);
+  border-radius: 6px;
+}
+.ffg-npc-generator .ffg-npcgen-loadout-head h3 {
+  margin: 0;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--npcgen-line);
+  font-size: 0.95em;
+}
+.ffg-npc-generator .ffg-npcgen-loadout-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.ffg-npc-generator .ffg-npcgen-pick {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  border-top: 1px solid var(--npcgen-line);
+}
+.ffg-npc-generator .ffg-npcgen-pick:first-child {
+  border-top: none;
+}
+.ffg-npc-generator .ffg-npcgen-pick.flash {
+  animation: ffg-npcgen-flash 0.9s ease-out;
+}
+@keyframes ffg-npcgen-flash {
+  from {
+    background: color-mix(in srgb, var(--npcgen-accent) 35%, transparent);
+  }
+  to {
+    background: transparent;
+  }
+}
+.ffg-npc-generator .ffg-npcgen-pick-type {
+  flex: 0 0 14px;
+  font-size: 0.8em;
+  opacity: 0.6;
+  text-align: center;
+}
+.ffg-npc-generator .ffg-npcgen-pick-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  font-size: 0.85em;
+}
+.ffg-npc-generator .ffg-npcgen-pick-text b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ffg-npc-generator .ffg-npcgen-pick-text small {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 8px;
+  opacity: 0.8;
+}
+.ffg-npc-generator .ffg-npcgen-pick-text small em {
+  font-style: normal;
+  opacity: 0.65;
+}
+.ffg-npc-generator .ffg-npcgen-pick-text .ffg-npcgen-quals {
+  font-style: italic;
+}
+.ffg-npc-generator .ffg-npcgen-pick-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ffg-npc-generator .ffg-npcgen-equip {
+  flex: 0 0 auto;
+  width: auto;
+  height: 22px;
+  padding: 0 7px;
+  font-size: 0.8em;
+  opacity: 0.6;
+}
+.ffg-npc-generator .ffg-npcgen-equip.on {
+  border-color: var(--npcgen-accent);
+  opacity: 1;
+}
+
+.ffg-npc-generator .ffg-npcgen-footer {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--npcgen-line);
+}
+.ffg-npc-generator .ffg-npcgen-footer > button {
+  flex: 0 0 auto;
+  width: auto;
+  height: 30px;
+  padding: 0 12px;
+  white-space: nowrap;
+}
+.ffg-npc-generator .ffg-npcgen-footer .ffg-npcgen-create {
+  border-color: var(--npcgen-accent);
+  background: color-mix(in srgb, var(--npcgen-accent) 30%, transparent);
+  font-weight: 700;
+}
+.ffg-npc-generator .ffg-npcgen-summary {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 12px;
+  font-size: 0.85em;
+}
+.ffg-npc-generator .ffg-npcgen-summary-type {
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
 }

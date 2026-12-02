@@ -1,4 +1,5 @@
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
+import { skillKeyIn } from "./skill-keys.js";
 
 /**
  * Temporary skill / characteristic substitution for a check.
@@ -127,9 +128,11 @@ export default class RollProfiles {
    * @returns {{skill: ?string, characteristic: ?string, baseSkill: ?string, overridden: boolean}}
    */
   static resolve(actorData, item, explicit = null, baseSkillKey = null) {
-    const baseSkill = item?.system?.skill?.value || baseSkillKey || null;
+    // A weapon may store its skill by name ("Ranged: Light") where the actor's list keys it otherwise
+    // ("Ranged-Light"): look it up by name rather than roll an empty skill (see skillKeyIn).
+    const baseSkill = skillKeyIn(actorData?.skills, item?.system?.skill?.value || baseSkillKey || null);
     const source = explicit ?? this.getOverride(item) ?? {};
-    const skill = source.skill || baseSkill;
+    const skill = skillKeyIn(actorData?.skills, source.skill) || baseSkill;
     // The characteristic falls back to the RESOLVED skill's own characteristic, so leaving it on
     // "default" while swapping the skill performs a full swap; pinning it is what expresses
     // "different skill, same characteristic".

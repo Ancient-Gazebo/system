@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `5.0.4`, compatibility minimum 13 /
+(`system.json`: id `starwarsffg`, version `5.0.5`, compatibility minimum 13 /
 verified `"14.370"` — it runs on **both V13 and V14**). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -161,7 +161,9 @@ npx eslint modules
   matching `SchemaField`/`ObjectField` declaration. Dynamic maps (attributes,
   skills, currency, talent/upgrade trees) use `ObjectField` precisely so
   arbitrary keys survive. Run `scanDataModelPruning()` on a **copy** of a world
-  before trusting a schema change.
+  before trusting a schema change. Sheet-only UI state belongs on the sheet
+  instance, not in `system.*`: tree edit mode lived at `system.isEditing`, was
+  pruned on every save, and the pencil silently stopped working (fixed in 5.0.5).
 - **DataModels are generated, not hand-written.** Regenerate from `template.json`
   rather than editing `datamodels/*.js` directly, or the schema and the historical
   data shapes drift apart.
@@ -235,6 +237,11 @@ npx eslint modules
   same way (`relinkSpecies`), and a species dropped on a character fetches each
   talent through its link; a character's copy keeps its names, since removing
   the species deletes the granted talents by name.
+- **The tree purchase dialogs sell the Items directory copy of a name** when
+  exactly one exists (`ItemHelpers.worldCopies`), compendium otherwise: that is
+  how a GM's in-Foundry tree edit reaches later buyers. An option's `data-id`,
+  where it has one, is its list position, not an item id - do not look items
+  up by it; `data-source` is the item.
 - **V14 stores an ActiveEffect's changes at `_source.system.changes`**, and puts a
   non-enumerable getter `_source.changes` on top that returns the same array with
   no warning. So `_source.changes` reads work on both versions, but

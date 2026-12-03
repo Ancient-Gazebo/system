@@ -231,6 +231,11 @@ export class ItemSheetFFG extends FFGDocumentSheet {
       data.item = foundry.utils.mergeObject(data.item, options.data); // some fields are read out of item, some are read out of data
     }
 
+    // A tree's edit mode is this sheet's own state (see `_onClickTalentControl`).
+    if (["specialization", "forcepower", "signatureability"].includes(this.object.type)) {
+      data.data.isEditing = !!this._treeEditing && this.isEditable;
+    }
+
     // The tabs partial branches on `contains cls "V2"` to render the icon tab
     // strip. After the V2-full collapse the real class is `ItemSheetFFG` (no
     // "V2" suffix), so carry the V2 marker explicitly - this IS the V2 sheet.
@@ -2027,15 +2032,20 @@ export class ItemSheetFFG extends FFGDocumentSheet {
       itemType = "talents";
     }
 
-    const form = this.form;
+    // Every lookup below stays inside this sheet's form. Document-wide selectors read the first open
+    // tree's box and wrote the same box on every open tree, and any other tree out of edit mode blocked
+    // the links.
+    const $form = $(this.form);
+    const input = (name) => $form.find(`input[name='${name}']`);
+    const editing = !!this._treeEditing && this.isEditable;
 
     if (action === "edit") {
-      const currentValue = $(`input[name='data.isEditing']`).val() == "true";
-      $(`input[name='data.isEditing']`).val(!currentValue);
-
-      $(".talent-grid").toggleClass("talent-disable-edit");
-      $(".talent-uplink-connections").toggleClass("talent-disable-edit");
-      await this._onSubmit(event, { render: true });
+      // Edit mode is the sheet's own state. It used to be saved as `system.isEditing`, which no DataModel
+      // declares, so every save pruned it and the pencil never unlocked the tree.
+      this._treeEditing = !this._treeEditing;
+      await this._onSubmit(event);
+      this.render();
+      return;
     }
 
     if (action === "combine") {
@@ -2045,27 +2055,27 @@ export class ItemSheetFFG extends FFGDocumentSheet {
 
       if (!attrs[key].size || attrs[key].size === "single") {
         if (attrs[nextKey].size === "double") {
-          $(`input[name='data.upgrades.${key}.size']`).val("triple");
+          input(`data.upgrades.${key}.size`).val("triple");
         } else if (attrs[nextKey].size === "triple") {
-          $(`input[name='data.upgrades.${key}.size']`).val("full");
+          input(`data.upgrades.${key}.size`).val("full");
         } else {
-          $(`input[name='data.upgrades.${key}.size']`).val("double");
+          input(`data.upgrades.${key}.size`).val("double");
         }
 
-        $(`input[name='data.upgrades.${nextKey}.visible']`).val("false");
+        input(`data.upgrades.${nextKey}.visible`).val("false");
       } else if (attrs[key].size === "double") {
         if (attrs[nextNextKey].size === "double") {
-          $(`input[name='data.upgrades.${key}.size']`).val("full");
+          input(`data.upgrades.${key}.size`).val("full");
         } else {
-          $(`input[name='data.upgrades.${key}.size']`).val("triple");
+          input(`data.upgrades.${key}.size`).val("triple");
         }
-        $(`input[name='data.upgrades.${nextKey}.visible']`).val("false");
-        $(`input[name='data.upgrades.${nextNextKey}.visible']`).val("false");
+        input(`data.upgrades.${nextKey}.visible`).val("false");
+        input(`data.upgrades.${nextNextKey}.visible`).val("false");
       } else {
-        $(`input[name='data.upgrades.${key}.size']`).val("full");
-        $(`input[name='data.upgrades.${nextKey}.visible']`).val("false");
-        $(`input[name='data.upgrades.${nextNextKey}.visible']`).val("false");
-        $(`input[name='data.upgrades.${nextNextNextKey}.visible']`).val("false");
+        input(`data.upgrades.${key}.size`).val("full");
+        input(`data.upgrades.${nextKey}.visible`).val("false");
+        input(`data.upgrades.${nextNextKey}.visible`).val("false");
+        input(`data.upgrades.${nextNextNextKey}.visible`).val("false");
       }
       await this._onSubmit(event, { render: true });
     }
@@ -2076,37 +2086,37 @@ export class ItemSheetFFG extends FFGDocumentSheet {
       const nextNextNextKey = `upgrade${parseInt(key.replace("upgrade", ""), 10) + 3}`;
 
       if (attrs[key].size === "double") {
-        $(`input[name='data.upgrades.${key}.size']`).val("single");
-        $(`input[name='data.upgrades.${nextKey}.visible']`).val(true);
-        $(`input[name='data.upgrades.${nextKey}.size']`).val("single");
+        input(`data.upgrades.${key}.size`).val("single");
+        input(`data.upgrades.${nextKey}.visible`).val(true);
+        input(`data.upgrades.${nextKey}.size`).val("single");
       } else if (attrs[key].size === "triple") {
-        $(`input[name='data.upgrades.${key}.size']`).val("double");
-        $(`input[name='data.upgrades.${nextNextKey}.visible']`).val(true);
-        $(`input[name='data.upgrades.${nextNextKey}.size']`).val("single");
+        input(`data.upgrades.${key}.size`).val("double");
+        input(`data.upgrades.${nextNextKey}.visible`).val(true);
+        input(`data.upgrades.${nextNextKey}.size`).val("single");
       } else {
-        $(`input[name='data.upgrades.${key}.size']`).val("double");
-        $(`input[name='data.upgrades.${nextNextKey}.visible']`).val(true);
-        $(`input[name='data.upgrades.${nextNextKey}.size']`).val("double");
+        input(`data.upgrades.${key}.size`).val("double");
+        input(`data.upgrades.${nextNextKey}.visible`).val(true);
+        input(`data.upgrades.${nextNextKey}.size`).val("double");
       }
       await this._onSubmit(event, { render: true });
     }
 
     if (action === "link-top") {
-      if ($(".talent-disable-edit").length === 0) {
+      if (editing) {
         const linkid = a.dataset.linknumber;
 
-        const currentValue = $(`input[name='data.${itemType}.${key}.links-top-${linkid}']`).val() == "true";
-        $(`input[name='data.${itemType}.${key}.links-top-${linkid}']`).val(!currentValue);
+        const currentValue = input(`data.${itemType}.${key}.links-top-${linkid}`).val() == "true";
+        input(`data.${itemType}.${key}.links-top-${linkid}`).val(!currentValue);
 
         await this._onSubmit(event, { render: true });
       }
     }
 
     if (action === "link-right") {
-      if ($(".talent-disable-edit").length === 0) {
+      if (editing) {
         const linkid = a.dataset.linknumber;
-        const currentValue = $(`input[name='data.${itemType}.${key}.links-right']`).val() == "true";
-        $(`input[name='data.${itemType}.${key}.links-right']`).val(!currentValue);
+        const currentValue = input(`data.${itemType}.${key}.links-right`).val() == "true";
+        input(`data.${itemType}.${key}.links-right`).val(!currentValue);
 
         await this._onSubmit(event, { render: true });
       }
@@ -2135,9 +2145,9 @@ export class ItemSheetFFG extends FFGDocumentSheet {
     }
 
     if (action === "uplink") {
-      if ($(".talent-disable-edit").length === 0) {
+      if (editing) {
         const linkid = a.dataset.key;
-        const inputElement = $(`input[name='data.uplink_nodes.${linkid}']`);
+        const inputElement = input(`data.uplink_nodes.${linkid}`);
         const currentValue = inputElement.val() === "true";
         inputElement.val(!currentValue);
         await this._onSubmit(event, { render: true });

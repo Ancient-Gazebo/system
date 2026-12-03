@@ -17,8 +17,10 @@
             ><i class="fas fa-cog"></i>
             <div class="tooltip">Modifiers</div>
           </a>
-          <a class="talent-action" data-action="edit"><i class="fas fa-edit"></i></a>
-          <input class="talent-hidden" name="data.isEditing" type="text" value="{{data.isEditing}}" data-dtype="Boolean" />
+          <a class="talent-action hover" data-action="edit"
+            ><i class="fas fa-edit"></i>
+            <div class="tooltip">{{localize 'SWFFG.EditTree'}}</div>
+          </a>
           <a class="talent-action" data-action="img"><i class="fas fa-image"></i></a>
         </div>
       </div>
@@ -36,6 +38,7 @@
   <section class="sheet-body">
     {{!-- Talent Tab --}}
     <div class="tab" data-group="primary" data-tab="talents">
+      {{#if data.isEditing}}<p class="ffg-tree-edit-hint" style="margin: 2px 8px 18px; font-style: italic; text-align: center;">{{localize 'SWFFG.EditTreeHint'}}</p>{{/if}}
       <div class="talent-grid specialization-grid {{#if data.isEditing}}{{else}}talent-disable-edit{{/if}}">
         {{#each data.talents as |talent key|}}
 

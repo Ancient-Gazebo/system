@@ -47,8 +47,10 @@
             ><i class="fas fa-cog"></i>
             <div class="tooltip">Modifiers</div>
           </a>
-          <a class="talent-action" data-action="edit"><i class="fas fa-edit"></i></a>
-          <input class="talent-hidden" name="data.isEditing" type="text" value="{{data.isEditing}}" data-dtype="Boolean" />
+          <a class="talent-action hover" data-action="edit"
+            ><i class="fas fa-edit"></i>
+            <div class="tooltip">{{localize 'SWFFG.EditTree'}}</div>
+          </a>
           <a class="talent-action" data-action="img"><i class="fas fa-image"></i></a>
         </div>
         <div class="talent-cost">{{ localize "SWFFG.Cost"}}<input name="data.base_cost" type="text" value="{{item.system.base_cost}}" data-dtype="String" /></div>
@@ -65,6 +67,7 @@
 
   {{!-- Sheet Body --}}
   <section class="sheet-body">
+    {{#if data.isEditing}}<p class="ffg-tree-edit-hint" style="margin: 2px 8px 18px; font-style: italic; text-align: center;">{{localize 'SWFFG.EditTreeHintSignature'}}</p>{{/if}}
     <div class="talent-grid {{#if data.isEditing}}{{else}}talent-disable-edit{{/if}}">
       {{#each data.upgrades as |upgrade key|}}
       <div class="talent-block talent-upgrade talent-{{#if upgrade.size}}{{upgrade.size}}{{else}}single{{/if}} {{#if upgrade.visible}}{{else}}talent-hidden{{/if}} signature-ability" id="{{key}}" data-cost="{{calculateSignatureAbilityCost key}}" data-base-item-name="{{../item.name}}">

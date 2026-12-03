@@ -32,6 +32,13 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`5.0.5`
+* Specialization, Force power and signature ability trees can be edited again: the pencil in the header unlocks the tree, so connections can be added and removed, Force power boxes combined and split, and signature ability links set. It had done nothing since the move to DataModels, which dropped the saved edit flag on every save. A line under the header says what edit mode does, including that a talent dropped on a specialization box replaces it.
+  * The tree buttons act only on their own window. With two trees open, a click read the box from the first tree and changed the same box on both, and any other open tree not in edit mode blocked the connection buttons.
+  * To change a tree on every character, edit its copy in the Items directory and use FFG Tree Sync's Sync Copies. Review Updates lists such hand-edited boxes as customized and keeps them.
+* Buying a specialization or signature ability from the character sheet gives the Items directory copy of the same name when there is one, as buying a Force power already did, so a tree edited there also reaches characters who buy it later. Without one, the compendium entry is bought as before. If several Items directory entries share the name, the compendium entry is offered and the GM is told which names to tidy up. Dragging a tree from a compendium onto a sheet still copies the compendium entry.
+  * Signature abilities used to find an Items directory copy only when it had kept the compendium entry's id.
+
 `5.0.4`
 * Review Updates: a copy whose modifier was edited by hand and is then set back to the compendium's (its "differ" row, or an override) applies the compendium's value again. The modifier was restored but its Active Effect kept applying the edited value, since the system never rewrites an effect that already has changes.
 * Review Updates: copies in a batch that failed to save get the Retry Failed button too.

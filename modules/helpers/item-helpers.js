@@ -539,6 +539,36 @@ export default class ItemHelpers {
   }
 
   /**
+   * The Items directory copies of one item type, by name, for the purchase dialogs: a copy there
+   * stands in for the compendium entry of the same name, so a tree the GM edited in the Items
+   * directory (and synced to sheets with FFG Tree Sync) is also what later buyers get. A name held
+   * by several copies maps to `null`: nothing says which one is meant, so the compendium entry is
+   * offered instead (see `warnUnclearCopies`).
+   * @param {string} type - item type, e.g. "specialization"
+   * @returns {Map<string, Item|null>}
+   */
+  static worldCopies(type) {
+    const copies = new Map();
+    for (const item of game.items) {
+      if (item.type !== type) continue;
+      copies.set(item.name, copies.has(item.name) ? null : item);
+    }
+    return copies;
+  }
+
+  /**
+   * Tell the GM which names `worldCopies` could not resolve, because several Items directory copies
+   * share them. Players are not shown it: they cannot act on it.
+   * @param {Set<string>} names
+   */
+  static warnUnclearCopies(names) {
+    if (!names?.size) return;
+    const list = [...names].sort().join(", ");
+    CONFIG.logger.warn(`Purchase: several Items directory copies of ${list}; the compendium versions are offered`);
+    if (game.user.isGM) ui.notifications.warn(game.i18n.format("SWFFG.Actors.Sheets.Purchase.UnclearWorldCopies", { names: list }));
+  }
+
+  /**
    * Ensures unique attribute keys for a dropped item by checking and modifying its attributes, modifiers, and attachments
    * to avoid key collisions within the parent item. Also updates any matching active effects to align with the new attribute keys.
    *

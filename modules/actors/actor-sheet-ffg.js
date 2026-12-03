@@ -4385,31 +4385,44 @@ export class ActorSheetFFG extends FFGActorSheet {
         return;
       }
       const inCareerNames = Object.values(inCareer).map(i => i.name);
+      // An Items directory copy of the same name is sold in place of the compendium entry, as Force
+      // powers already were: a tree edited there reaches later buyers too (ItemHelpers.worldCopies).
+      const copies = ItemHelpers.worldCopies("specialization");
+      const unclear = new Set();
+      const copyOf = (name) => {
+        const copy = copies.get(name);
+        if (copy === null) unclear.add(name);
+        return copy ?? null;
+      };
+      const inCareerOffers = Object.fromEntries(Object.entries(inCareer).map(([key, entry]) => {
+        const copy = copyOf(entry?.name);
+        return [key, copy ? { ...entry, id: copy.id, source: copy.uuid } : entry];
+      }));
       const sources = game.settings.get("starwarsffg", "specializationCompendiums").split(",");
       let outCareer = [];
       let universal = [];
+      const listedCopies = new Set();
       for (const source of sources) {
         const pack = game.packs.get(source);
         if (!pack) {
           continue;
         }
         const items = await pack.getDocuments();
-        for (const item of items) {
-          if (!inCareerNames.includes(item.name) && item.system.universal) {
-            universal.push({
-              name: item.name,
-              id: item.id,
-              source: item.uuid,
-            });
-          } else if (!inCareerNames.includes(item.name)) {
-            outCareer.push({
-              name: item.name,
-              id: item.id,
-              source: item.uuid,
-            });
-          }
+        for (const packItem of items) {
+          if (inCareerNames.includes(packItem.name)) continue;
+          const copy = copyOf(packItem.name);
+          // Two specialization compendiums holding one name would list the same copy twice.
+          if (copy && listedCopies.has(copy.id)) continue;
+          if (copy) listedCopies.add(copy.id);
+          const item = copy ?? packItem;
+          (item.system.universal ? universal : outCareer).push({
+            name: item.name,
+            id: item.id,
+            source: item.uuid,
+          });
         }
       }
+      ItemHelpers.warnUnclearCopies(unclear);
       outCareer = sortDataBy(outCareer, "name");
       universal = sortDataBy(universal, "name");
       const baseCost = (this.object.items.filter(i => i.type === "specialization").length + 1) * 10;
@@ -4421,7 +4434,7 @@ export class ActorSheetFFG extends FFGActorSheet {
       groups.push("Universal");
       groups.push("In Career");
       groups.push("Out of Career");
-      content = await foundry.applications.handlebars.renderTemplate(template, { inCareer, outCareer, universal, baseCost, increasedCost: baseCost, itemType: itemType, itemCategory: "specialization", groups: groups });
+      content = await foundry.applications.handlebars.renderTemplate(template, { inCareer: inCareerOffers, outCareer, universal, baseCost, increasedCost: baseCost, itemType: itemType, itemCategory: "specialization", groups: groups });
     } else if (action === "signatureability") {
       const sources = game.settings.get("starwarsffg", "signatureAbilityCompendiums").split(",");
       // Checked before the career is read: the check further down came too late, and a character
@@ -4434,10 +4447,16 @@ export class ActorSheetFFG extends FFGActorSheet {
       const rawSelectableItems = career.system.signatureabilities;
       const sigAbilityNames = Object.values(rawSelectableItems).map(i => i.name);
       let selectableItems = [];
-      // pull items out of the world
+      // pull items out of the world: the Items directory copy of the same name (ItemHelpers.worldCopies),
+      // else one that kept the career link's id. Only the id was tried before, which a copy made
+      // without keeping the compendium id never matched.
+      const copies = ItemHelpers.worldCopies("signatureability");
+      const unclear = new Set();
       for (const itemId of Object.keys(rawSelectableItems)) {
         const item = rawSelectableItems[itemId];
-        let retrievedItem = game.items.get(item.id);
+        const copy = copies.get(item.name);
+        let retrievedItem = copy ?? game.items.get(item.id);
+        if (copy === null && !retrievedItem) unclear.add(item.name);
         if (retrievedItem) {
           selectableItems.push({
             name: retrievedItem.name,
@@ -4466,6 +4485,7 @@ export class ActorSheetFFG extends FFGActorSheet {
           }
         }
       }
+      ItemHelpers.warnUnclearCopies(unclear);
       if (selectableItems.length === 0) {
         ui.notifications.warn(game.i18n.localize("SWFFG.Actors.Sheets.Purchase.SA.NotSet"));
         return;

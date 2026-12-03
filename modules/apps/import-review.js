@@ -346,7 +346,8 @@ export default class ImportReview extends ApplicationV2 {
     return `<div class="ffg-review-row" data-uuid="${escapeHTML(row.uuid)}">
       <input type="checkbox" data-review="row" data-kind="${kind}" data-uuid="${escapeHTML(row.uuid)}" ${set.has(row.uuid) ? "checked" : ""} />
       <img src="${escapeHTML(row.img)}" alt="" />
-      <a class="ffg-review-name" data-review="open" data-uuid="${escapeHTML(row.uuid)}">${escapeHTML(row.name)}</a>
+      <a class="ffg-review-name" data-review="open" data-uuid="${escapeHTML(row.uuid)}" data-tooltip="${loc(`${L}.Link.CopyHint`)}">${escapeHTML(row.name)}</a>
+      ${row.sourceUuid ? `<a class="ffg-review-source" data-review="open-source" data-uuid="${escapeHTML(row.sourceUuid)}" data-tooltip="${loc(`${L}.Link.SourceHint`)}"><i class="fa-solid fa-book"></i> ${loc(`${L}.Link.Source`)}</a>` : ""}
       <span class="ffg-review-chips">${chips}</span>
       ${notes.length ? `<div class="ffg-review-notes">${notes.join("")}</div>` : ""}
     </div>`;
@@ -375,7 +376,7 @@ export default class ImportReview extends ApplicationV2 {
     const options = ADDED_ACTIONS.map((action) => `<option value="${action}" ${choice === action ? "selected" : ""}>${loc(`${L}.Added.${action}`)}</option>`).join("");
     return `<div class="ffg-review-row" data-uuid="${escapeHTML(row.uuid)}">
       <img src="${escapeHTML(row.img)}" alt="" />
-      <a class="ffg-review-name" data-review="open" data-uuid="${escapeHTML(row.uuid)}">${escapeHTML(row.name)}</a>
+      <a class="ffg-review-name" data-review="open-source" data-uuid="${escapeHTML(row.uuid)}" data-tooltip="${loc(`${L}.Link.AddedHint`)}">${escapeHTML(row.name)}</a>
       ${row.inWorld ? `<span class="ffg-review-note ffg-review-dim">${loc(`${L}.Added.InWorld`)}</span>` : ""}
       <select data-review="added" data-uuid="${escapeHTML(row.uuid)}">${options}</select>
     </div>`;
@@ -431,6 +432,54 @@ export default class ImportReview extends ApplicationV2 {
     if (details?.matches?.("details.ffg-review-group") && details.open) this._drawGroup(details);
   }
 
+  /**
+   * Open a compendium entry in a sheet of its own that cannot save. Item sheets save on close and the
+   * import compendiums are usually unlocked, so the entry's own sheet would write into the compendium,
+   * and the next import would take that hand edit for an earlier version of the entry.
+   */
+  async _openReadOnly(uuid) {
+    const doc = await fromUuid(uuid);
+    const Sheet = doc?.sheet?.constructor;
+    if (!Sheet) return;
+    const id = `ffg-review-view-${doc.uuid.replace(/[^\w-]/g, "-")}`;
+    const open = foundry.applications.instances.get(id);
+    if (open) {
+      open.render({ force: true });
+      open.bringToFront?.();
+      return;
+    }
+    // Modules add their own controls to item sheets (Automated Animations, netrunning...), some of them
+    // after the render is over: disable every field whenever one appears, and swallow any change that
+    // still gets through.
+    const ReadOnlySheet = class extends Sheet {
+      async render(...args) {
+        const result = await super.render(...args);
+        const root = this.element;
+        if (root && !this._ffgLockObserver) {
+          const lock = () => {
+            for (const field of root.querySelectorAll("input, select, textarea")) if (!field.disabled) field.disabled = true;
+          };
+          lock();
+          this._ffgLockObserver = new MutationObserver(lock);
+          this._ffgLockObserver.observe(root, { childList: true, subtree: true });
+          for (const type of ["change", "input"]) {
+            root.addEventListener(type, (event) => {
+              if (event.target.closest?.("input, select, textarea")) event.stopImmediatePropagation();
+            }, true);
+          }
+        }
+        return result;
+      }
+
+      async close(...args) {
+        this._ffgLockObserver?.disconnect();
+        this._ffgLockObserver = null;
+        return super.close(...args);
+      }
+    };
+    new ReadOnlySheet({ document: doc, editable: false, id }).render({ force: true });
+  }
+
   _onClick(event) {
     const target = event.target.closest("[data-review]");
     if (!target) return;
@@ -456,6 +505,10 @@ export default class ImportReview extends ApplicationV2 {
       case "open":
         event.preventDefault();
         fromUuid(target.dataset.uuid).then((doc) => doc?.sheet?.render(true));
+        break;
+      case "open-source":
+        event.preventDefault();
+        this._openReadOnly(target.dataset.uuid);
         break;
       case "select-all":
       case "select-none":

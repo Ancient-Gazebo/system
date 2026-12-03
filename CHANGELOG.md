@@ -32,6 +32,9 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`5.0.6`
+* Review Updates: each copy's row has a Compendium link next to its name. The name opens the copy as it is now; the link opens the compendium entry as the last import left it, so the two can be compared side by side. The compendium entry opens read-only, with every field locked (those other modules add too), because item sheets save on close and import compendiums are usually unlocked: an accidental edit there would be taken for an earlier version by the next import. The names in Entries the last import added open read-only for the same reason.
+
 `5.0.5`
 * Specialization, Force power and signature ability trees can be edited again: the pencil in the header unlocks the tree, so connections can be added and removed, Force power boxes combined and split, and signature ability links set. It had done nothing since the move to DataModels, which dropped the saved edit flag on every save. A line under the header says what edit mode does, including that a talent dropped on a specialization box replaces it.
   * The tree buttons act only on their own window. With two trees open, a click read the box from the first tree and changed the same box on both, and any other open tree not in edit mode blocked the connection buttons.

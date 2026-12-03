@@ -2845,8 +2845,17 @@ body > .ffg-combat-carousel {
   font-weight: 400;
   font-size: 0.85em;
 }
+.ffg-import-review a.ffg-review-source {
+  font-size: 0.82em;
+  opacity: 0.8;
+  white-space: nowrap;
+}
+.ffg-import-review a.ffg-review-source:hover {
+  opacity: 1;
+}
 .ffg-import-review .ffg-review-tools a,
 .ffg-import-review a.ffg-review-name,
+.ffg-import-review a.ffg-review-source,
 .ffg-import-review .ffg-review-failed a {
   cursor: pointer;
   text-decoration: underline dotted;

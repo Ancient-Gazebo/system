@@ -265,42 +265,46 @@ export default class DataImporter extends HandlebarsApplicationMixin(Application
       }
     }
 
-    for (let cur_phase = 1; cur_phase < 9; cur_phase++) {
-      this._importLogger(`Beginning import phase ${cur_phase}`);
-      const cur_phase_promises = [];
-      const cur_phase_imports = Object.values(this.importers).filter(i => i.phase === cur_phase);
-      await this.asyncForEach(cur_phase_imports, async (curImport) => {
-        if (!this.shouldImport[curImport.itemName]) {
-          this._importLogger(`Skipping unselected import of ${curImport.displayName}`);
-        } else {
-          if (curImport.filesAreDir && !["background"].includes(curImport.itemName) ) {
-            cur_phase_promises.push(
-              OggDude.Import[curImport.className](zip)
-            );
+    // An import that fails partway still records its run, so Review Updates can list what it added.
+    try {
+      for (let cur_phase = 1; cur_phase < 9; cur_phase++) {
+        this._importLogger(`Beginning import phase ${cur_phase}`);
+        const cur_phase_promises = [];
+        const cur_phase_imports = Object.values(this.importers).filter(i => i.phase === cur_phase);
+        await this.asyncForEach(cur_phase_imports, async (curImport) => {
+          if (!this.shouldImport[curImport.itemName]) {
+            this._importLogger(`Skipping unselected import of ${curImport.displayName}`);
           } else {
-            for (const curFilename of curImport.fileNames) {
-              this._importLogger(`Importing from ${curFilename}`);
-              const selectedFile = Object.values(zip.files).find(f => f.name.includes(curFilename));
-              if (!selectedFile) {
-                this._importLogger(`Skipping '${curFilename}' — no matching file found in the imported data set.`);
-                continue;
-              }
-              const data = await zip.file(selectedFile.name).async("text");
-              const xmlDoc = ImportHelpers.stringToXml(data);
-
+            if (curImport.filesAreDir && !["background"].includes(curImport.itemName) ) {
               cur_phase_promises.push(
-                OggDude.Import[curImport.className](xmlDoc, zip)
+                OggDude.Import[curImport.className](zip)
               );
+            } else {
+              for (const curFilename of curImport.fileNames) {
+                this._importLogger(`Importing from ${curFilename}`);
+                const selectedFile = Object.values(zip.files).find(f => f.name.includes(curFilename));
+                if (!selectedFile) {
+                  this._importLogger(`Skipping '${curFilename}' — no matching file found in the imported data set.`);
+                  continue;
+                }
+                const data = await zip.file(selectedFile.name).async("text");
+                const xmlDoc = ImportHelpers.stringToXml(data);
+
+                cur_phase_promises.push(
+                  OggDude.Import[curImport.className](xmlDoc, zip)
+                );
+              }
             }
           }
-        }
-      });
-      await Promise.all(cur_phase_promises);
-      this._importLogger(`Done importing phase ${cur_phase}!`);
+        });
+        await Promise.all(cur_phase_promises);
+        this._importLogger(`Done importing phase ${cur_phase}!`);
+      }
+      this._importLogger("Done with import!");
+    } finally {
+      this._importLogger(`Import run: ${JSON.stringify(ImportRun.counts)}`);
+      await ImportRun.finish();
     }
-    this._importLogger("Done with import!");
-    this._importLogger(`Import run: ${JSON.stringify(ImportRun.counts)}`);
-    await ImportRun.finish();
 
     // Careers copied onto characters still point at the compendium entries they were copied from,
     // which Delete Existing Compendiums has just replaced: point them at the new ones. Species link

@@ -32,6 +32,11 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`5.0.4`
+* Review Updates: a copy whose modifier was edited by hand and is then set back to the compendium's (its "differ" row, or an override) applies the compendium's value again. The modifier was restored but its Active Effect kept applying the edited value, since the system never rewrites an effect that already has changes.
+* Review Updates: copies in a batch that failed to save get the Retry Failed button too.
+* An OggDude import that fails partway still records its run, so Review Updates lists the entries it added before failing.
+
 `5.0.3`
 * Review Updates: after an OggDude import, a window lists the copies the import left out of date, in the Items directory and on every character, NPC and vehicle, for the GM to approve. It opens when the import finishes (the importer's Review Copies After the Import box, on by default), from the importer's Review Copies button, or with `game.ffg.ImportReview.open()`.
   * Each copy is compared field by field with its compendium entry. A field that still holds what an earlier version of the entry held is out of date; one that holds something else was customized on the copy and is kept, unless its row's override is ticked. Rows are grouped by where the copy lives and say what changes: a rename, wording, tree connections and costs, modifiers, or stats. Copies that differ with no earlier version on record (customized, or copied before 5.0.3) are listed separately and are not ticked.

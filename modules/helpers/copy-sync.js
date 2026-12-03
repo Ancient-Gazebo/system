@@ -789,11 +789,16 @@ function branch(update, keys) {
 /**
  * Write a modifier list into an update: the new entries, and every old "attr*" key marked deleted.
  * Built by hand, never through mergeObject: V14's mergeObject drops deletions (see update-operators.js).
+ * A key kept with a different modifier (a copy whose modifier was edited by hand, set back to the
+ * compendium's) goes in `rewrittenKeys`: its effect still applies the old one and has to be rebuilt.
  */
-function writeModifiers(parent, oldAttrs, newAttrs, removedKeys) {
+function writeModifiers(parent, oldAttrs, newAttrs, removedKeys, rewrittenKeys) {
   const next = {};
   for (const [key, attr] of Object.entries(newAttrs ?? {})) {
-    if (key.startsWith("attr")) next[key] = foundry.utils.deepClone(attr);
+    if (!key.startsWith("attr")) continue;
+    next[key] = foundry.utils.deepClone(attr);
+    const old = oldAttrs?.[key];
+    if (old && stable(modifierList({ [key]: old })) !== stable(modifierList({ [key]: attr }))) rewrittenKeys.add(key);
   }
   for (const key of Object.keys(oldAttrs ?? {})) {
     if (!key.startsWith("attr") || key in next) continue;
@@ -846,7 +851,7 @@ function qualityEffectPlan(oldQualities, newQualities) {
 
 /**
  * The update that gives a copy the compendium's version of some fields.
- * @returns {{update: object, removedKeys: Set<string>, qualityPlan: ?object}}
+ * @returns {{update: object, removedKeys: Set<string>, rewrittenKeys: Set<string>, qualityPlan: ?object}}
  */
 function buildUpdate(item, info, fieldIds) {
   const type = item.type;
@@ -854,6 +859,7 @@ function buildUpdate(item, info, fieldIds) {
   const fresh = info.data;
   const update = { _id: item.id };
   const removedKeys = new Set();
+  const rewrittenKeys = new Set();
   let qualityPlan = null;
   const boxes = BOXES[type];
   for (const id of fieldIds) {
@@ -882,10 +888,10 @@ function buildUpdate(item, info, fieldIds) {
           if (newBox[key] !== undefined) target[key] = newBox[key];
         }
       } else if (desc.part === "mods") {
-        writeModifiers(target, oldBox.attributes, newBox.attributes, removedKeys);
+        writeModifiers(target, oldBox.attributes, newBox.attributes, removedKeys, rewrittenKeys);
       }
     } else if (desc.scope) {
-      writeModifiers(branch(update, ["system"]), copy.system?.attributes, fresh.system?.attributes, removedKeys);
+      writeModifiers(branch(update, ["system"]), copy.system?.attributes, fresh.system?.attributes, removedKeys, rewrittenKeys);
     } else if (desc.path === "name") {
       update.name = fresh.name;
     } else {
@@ -905,7 +911,7 @@ function buildUpdate(item, info, fieldIds) {
       branch(update, keys)[last] = value;
     }
   }
-  return { update, removedKeys, qualityPlan };
+  return { update, removedKeys, rewrittenKeys, qualityPlan };
 }
 
 /**
@@ -915,8 +921,16 @@ function buildUpdate(item, info, fieldIds) {
  * @param {Set<string>} removedKeys - modifier keys the update removed
  * @param {?object} qualityPlan - from qualityEffectPlan, when the qualities were replaced
  * @param {Item} source - the compendium entry
+ * @param {Set<string>} [rewrittenKeys] - modifier keys the update kept but changed
  */
-async function syncEffects(item, removedKeys, qualityPlan, source) {
+async function syncEffects(item, removedKeys, qualityPlan, source, rewrittenKeys = new Set()) {
+  // reconcileAttributeEffects never rewrites an effect that has changes: empty the ones whose modifier
+  // changed under the same key, and it rebuilds them from the new modifier (keeping their on/off state).
+  const emptied = item.effects
+    .filter((effect) => rewrittenKeys.has(effect.name) && (effect._source.changes ?? []).length)
+    .map((effect) => ({ _id: effect.id, changes: [] }));
+  if (emptied.length) await item.updateEmbeddedDocuments("ActiveEffect", emptied);
+
   const used = new Set(ModifierHelpers.attributeScopes(item).flatMap((scope) => Object.keys(scope.attrs ?? {})));
   for (const quality of item.system?.itemmodifier ?? []) {
     for (const [key] of qualityAttrs(quality)) used.add(key);
@@ -1012,7 +1026,7 @@ export async function applyCopyUpdates(requests, { onProgress } = {}) {
       else await CONFIG.Item.documentClass.updateDocuments(updates, { ffgCopySync: true });
     } catch (err) {
       CONFIG.logger?.error?.("Import review: an update failed", err);
-      for (const job of built) failed.push({ uuid: job.item.uuid, name: job.item.name, reason: err.message ?? String(err) });
+      for (const job of built) failed.push({ uuid: job.item.uuid, name: job.item.name, reason: err.message ?? String(err), request: job.request });
       done += built.length;
       onProgress?.({ done, total });
       continue;
@@ -1022,7 +1036,7 @@ export async function applyCopyUpdates(requests, { onProgress } = {}) {
       const item = actor ? actor.items.get(job.item.id) : game.items.get(job.item.id);
       try {
         if (!item) throw new Error("gone after the update");
-        await syncEffects(item, job.removedKeys, job.qualityPlan, job.info.doc);
+        await syncEffects(item, job.removedKeys, job.qualityPlan, job.info.doc, job.rewrittenKeys);
         if (item.type === "specialization") anyTree = true;
         // Verify: every field asked for now matches the compendium, and no modifier lacks its effect.
         const after = compare(item.toObject(), job.info);

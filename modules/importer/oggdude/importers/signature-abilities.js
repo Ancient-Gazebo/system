@@ -244,8 +244,9 @@ export default class SignatureAbilities {
           const sigAbility = await ImportHelpers.addImportItemToCompendium("Item", data, pack);
           currentCount += 1;
           // `Key` is a string for one career and an array for several; Object.values() of the
-          // latter handed the whole array over as a single career key.
-          for (const careerKey of [item?.Careers?.Key].flat().filter(Boolean)) {
+          // latter handed the whole array over as a single career key. A null sigAbility was deleted
+          // from the compendium earlier and left out (the deletion ledger): no career links it.
+          for (const careerKey of sigAbility ? [item?.Careers?.Key].flat().filter(Boolean) : []) {
             careerLinks[careerKey] ??= {};
             careerLinks[careerKey][sigAbility._id] = {
               name: data.name,

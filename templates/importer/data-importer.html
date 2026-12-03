@@ -21,8 +21,8 @@
   <div>
     <div style="display: flex;">
       <div style="white-space: nowrap;">
-        <input type="checkbox" id="deleteExisting" name="deleteExisting" checked />
-        <label for="deleteExisting"> {{localize "SWFFG.DeleteExisting"}}</label><br />
+        <input type="checkbox" id="deleteExisting" name="deleteExisting" />
+        <label for="deleteExisting" title="{{localize "SWFFG.ImportReview.Option.DeleteExistingHint"}}"> {{localize "SWFFG.DeleteExisting"}}</label><br />
       </div>
     </div>
     <div style="display: flex;">
@@ -38,6 +38,30 @@
       </div>
     </div>
     <div style="display: flex;">
+      <div style="white-space: nowrap;">
+        <input type="checkbox" id="keepImages" name="keepImages" checked />
+        <label for="keepImages" title="{{localize "SWFFG.ImportReview.Option.KeepImagesHint"}}"> {{localize "SWFFG.ImportReview.Option.KeepImages"}}</label><br />
+      </div>
+    </div>
+    <div style="display: flex;">
+      <div style="white-space: nowrap;">
+        <input type="checkbox" id="skipDeleted" name="skipDeleted" checked />
+        <label for="skipDeleted" title="{{localize "SWFFG.ImportReview.Option.SkipDeletedHint"}}"> {{localize "SWFFG.ImportReview.Option.SkipDeleted"}}</label><br />
+      </div>
+    </div>
+    <div style="display: flex;">
+      <div style="white-space: nowrap;">
+        <input type="checkbox" id="reviewCopies" name="reviewCopies" checked />
+        <label for="reviewCopies" title="{{localize "SWFFG.ImportReview.Option.ReviewHint"}}"> {{localize "SWFFG.ImportReview.Option.Review"}}</label><br />
+      </div>
+    </div>
+    <div style="display: flex; gap: 6px;">
+      <div style="white-space: nowrap;">
+        <button type="button" data-action="reviewCopies" title="{{localize "SWFFG.ImportReview.Option.OpenHint"}}">
+          <i class="fa-solid fa-list-check"></i>
+          {{ localize "SWFFG.ImportReview.Option.Open" }}
+        </button>
+      </div>
       <div style="white-space: nowrap;">
         <button type="button" id="importAll" data-action="selectAll" disabled>
           <i class="fa-solid fa-lasso"></i>

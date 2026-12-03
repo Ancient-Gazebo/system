@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `5.0.2`, compatibility minimum 13 /
+(`system.json`: id `starwarsffg`, version `5.0.3`, compatibility minimum 13 /
 verified `"14.370"` — it runs on **both V13 and V14**). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -68,6 +68,16 @@ on purpose — they are not build output to be regenerated.
     flagged `fixedDamage`, which the weapon card, Apply Damage and Blast honour
     by not adding a later roll's successes),
     `settings/defense-skills-settings.js` (extra skills that face defence),
+    `apps/import-review.js` + `helpers/copy-sync.js` (Review Updates after an OggDude import: copies in
+    the Items directory and on sheets that the import left out of date, approved by the GM and updated in
+    place. A three-way compare: the importer records a hash of each changed field's old value in the entry's
+    `flags.starwarsffg.importPrevious`, so a copy equal to an earlier version is out of date and one equal
+    to neither is customized and kept. Modifiers compare by value, never by key. The importer also keeps
+    non-default compendium images, flags the entries a run adds (`importAdded`), and skips entries the GM
+    deleted from an import compendium (world setting `importDeletedEntries`, recorded by delete hooks).
+    Without Item Modifier compendiums (`oggdude*mods`) named qualities cannot be looked up: the import keeps
+    an entry's stored ones and the review compares and writes only "Unique Mod N" qualities, or it would
+    strip Stun Setting and the like from every copy),
     `apps/npc-generator.js` (builds a minion group / rival / nemesis in one window over an item
     browser read from compendium indexes, `getIndex({fields})`, never whole documents; World Items
     shadow compendium entries of the same type and name (`shadowKey`) or copied from them; its NPCs keep

@@ -98,6 +98,8 @@ import Hazards from "./helpers/hazards.js";
 import TalentUses from "./helpers/talent-uses.js";
 import ForceDuel from "./apps/force-duel.js";
 import NpcGenerator from "./apps/npc-generator.js";
+import ImportReview from "./apps/import-review.js";
+import { registerCopySync } from "./helpers/copy-sync.js";
 import StrainRecovery from "./helpers/strain-recovery.js";
 
 import { GuardedDialogV2 as DialogV2 } from "./helpers/dialog-helpers.js";
@@ -210,6 +212,8 @@ Hooks.once("init", async function () {
     ForceDuel,
     // `game.ffg.NpcGenerator.open()` opens the minion / rival / nemesis builder.
     NpcGenerator,
+    // `game.ffg.ImportReview.open()` lists the copies an OggDude import left out of date (GM).
+    ImportReview,
     ForcePoints,
     TalentUses,
     AttackModifiers,
@@ -231,6 +235,9 @@ Hooks.once("init", async function () {
   registerToolControls();
   // The NPC Generator's Actors directory button; the sidebar is drawn before `ready`.
   NpcGenerator.register();
+  // The import review's settings (the last run, entries deleted from import compendiums) and the hooks
+  // that record those deletions.
+  registerCopySync();
 
   // Define custom log prefix and logger
   CONFIG.module = "Starwars FFG";

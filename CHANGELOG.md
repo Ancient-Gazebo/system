@@ -32,6 +32,20 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`5.0.3`
+* Review Updates: after an OggDude import, a window lists the copies the import left out of date, in the Items directory and on every character, NPC and vehicle, for the GM to approve. It opens when the import finishes (the importer's Review Copies After the Import box, on by default), from the importer's Review Copies button, or with `game.ffg.ImportReview.open()`.
+  * Each copy is compared field by field with its compendium entry. A field that still holds what an earlier version of the entry held is out of date; one that holds something else was customized on the copy and is kept, unless its row's override is ticked. Rows are grouped by where the copy lives and say what changes: a rename, wording, tree connections and costs, modifiers, or stats. Copies that differ with no earlier version on record (customized, or copied before 5.0.3) are listed separately and are not ticked.
+  * Updates are made in place: the same item, image and module data (Automated Animations included), purchased tree boxes and upgrades kept. A replaced modifier list gets its Active Effects rebuilt with the system's own code, so learned, equipped and duplicate-talent state stay right. A tree box that now holds a different talent takes that talent's name, text, link and modifiers, and a bought one is flagged in the list. Every update is checked once written; any that did not land is listed with a Retry button.
+  * Weapon, armour and attachment qualities: replacing them rebuilds the effects that apply them (a quality kept is kept with its effect, a removed one loses its effect, a new one takes the compendium entry's). In a world with no Item Modifier compendiums the compendium cannot vouch for named qualities (Blast, Stun Setting...), since earlier imports dropped them from many entries: only the text-only "Unique Mod" entries are compared and updated, and a copy keeps its named qualities.
+  * Covers talents, specializations, Force powers, signature abilities, weapons, armour, gear, attachments, item modifiers, careers, species, backgrounds, motivations and obligations. Never changed: quantity, equipped and carried state, installed attachments, ammunition and images.
+  * Entries an import added are listed too: keep them, copy them into the Items directory, or delete them (an entry you had deleted from the compendium that came back).
+* The OggDude importer:
+  * Keeps the images set on compendium entries when it updates them; only a default icon is replaced (Keep Compendium Images box). Updating an entry used to reset its image to the data set's default.
+  * Leaves out entries deleted from an import compendium, instead of adding them back (Skip Entries Deleted from the Compendiums box). Deletions are remembered from now on; Review Updates lists them and can forget one so the next import adds it back.
+  * No longer strips named qualities. With no Item Modifier compendiums (WeaponMods, ArmorMods...) it cannot look them up, and an updated weapon, armour or attachment lost every named quality it had. It now keeps them and takes the data set's "Unique Mod" entries, and says how many entries it did this for.
+  * Records what each changed entry held before, which is how Review Updates tells out-of-date copies from customized ones. Copies of entries changed before 5.0.3 have no such record and show as differing.
+  * Delete Existing Compendiums is no longer ticked by default. It gives every entry a new id, brings back deleted entries, and leaves Review Updates nothing to compare against.
+
 `5.0.2`
 * NPC Generator: the Items directory is the source of truth in the item browser. An item that is both in World Items and in a compendium (same type and name, ignoring case, spacing and "..." against "…", or a World Item copied from that compendium entry) is listed once, as the World Item, instead of twice. A compendium entry with no World Item twin is still listed. A player who cannot see a World Item still gets the compendium's.
 

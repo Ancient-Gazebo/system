@@ -2745,3 +2745,167 @@ body > .ffg-combat-carousel {
   text-transform: uppercase;
   letter-spacing: 0.05em;
 }
+
+/* -------------------------------------------- */
+/*  Review Updates (apps/import-review.js)      */
+/* -------------------------------------------- */
+.ffg-import-review {
+  --review-line: color-mix(in srgb, currentColor 18%, transparent);
+  --review-tint: color-mix(in srgb, currentColor 6%, transparent);
+  --review-accent: #e0a526;
+  --review-warn: #e06a26;
+}
+.ffg-import-review .window-content {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+.ffg-import-review .ffg-review-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.ffg-import-review button {
+  line-height: normal;
+  width: auto;
+  flex: 0 0 auto;
+  padding: 2px 10px;
+}
+.ffg-import-review .ffg-review-head,
+.ffg-import-review .ffg-review-footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--review-line);
+}
+.ffg-import-review .ffg-review-footer {
+  border-bottom: none;
+  border-top: 1px solid var(--review-line);
+}
+.ffg-import-review .ffg-review-head-text,
+.ffg-import-review .ffg-review-footer .ffg-review-status {
+  flex: 1;
+}
+.ffg-import-review .ffg-review-head p {
+  margin: 0 0 3px;
+}
+.ffg-import-review .ffg-review-content {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 10px;
+}
+.ffg-import-review .ffg-review-dim {
+  opacity: 0.7;
+}
+.ffg-import-review .ffg-review-hint {
+  margin: 2px 0 6px;
+  font-size: 0.85em;
+  opacity: 0.8;
+}
+.ffg-import-review details.ffg-review-section {
+  margin-bottom: 8px;
+  border: 1px solid var(--review-line);
+  border-radius: 4px;
+  padding: 4px 8px;
+}
+.ffg-import-review details.ffg-review-section > summary {
+  cursor: pointer;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ffg-import-review details.ffg-review-group {
+  margin: 2px 0 4px;
+}
+.ffg-import-review details.ffg-review-group > summary {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  background: var(--review-tint);
+  border-radius: 3px;
+}
+.ffg-import-review .ffg-review-group-name {
+  font-weight: 600;
+}
+.ffg-import-review .ffg-review-count {
+  opacity: 0.75;
+  font-variant-numeric: tabular-nums;
+}
+.ffg-import-review .ffg-review-tools {
+  margin-left: auto;
+  display: inline-flex;
+  gap: 10px;
+  font-weight: 400;
+  font-size: 0.85em;
+}
+.ffg-import-review .ffg-review-tools a,
+.ffg-import-review a.ffg-review-name,
+.ffg-import-review .ffg-review-failed a {
+  cursor: pointer;
+  text-decoration: underline dotted;
+}
+.ffg-import-review .ffg-review-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 4px 3px 22px;
+  border-bottom: 1px solid var(--review-line);
+}
+.ffg-import-review .ffg-review-row img {
+  width: 24px;
+  height: 24px;
+  border: none;
+  object-fit: cover;
+}
+.ffg-import-review .ffg-review-row select {
+  margin-left: auto;
+  width: auto;
+}
+.ffg-import-review .ffg-review-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: auto;
+}
+.ffg-import-review .ffg-review-chip {
+  font-size: 0.78em;
+  padding: 0 6px;
+  border-radius: 8px;
+  border: 1px solid var(--review-line);
+  background: var(--review-tint);
+  white-space: nowrap;
+}
+.ffg-import-review .ffg-review-chip-name {
+  border-color: var(--review-accent);
+}
+.ffg-import-review .ffg-review-notes {
+  flex-basis: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 52px;
+  font-size: 0.85em;
+}
+.ffg-import-review .ffg-review-override span {
+  opacity: 0.8;
+}
+.ffg-import-review .ffg-review-warn {
+  color: var(--review-warn) !important;
+  font-weight: 600;
+}
+.ffg-import-review .ffg-review-report {
+  font-weight: 600;
+}
+.ffg-import-review .ffg-review-failed ul {
+  margin: 2px 0 4px;
+  max-height: 120px;
+  overflow-y: auto;
+}

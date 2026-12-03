@@ -3,6 +3,8 @@ import OggDude from "./oggdude/oggdude.js";
 import SupersededFilter from "./oggdude/superseded-filter.js";
 import { loadImporterLibs } from "../helpers/lazy-libs.js";
 import { relinkCareers, relinkSpecies, repairCareerSkills } from "../helpers/career-relink.js";
+import { ImportRun } from "../helpers/copy-sync.js";
+import ImportReview from "../apps/import-review.js";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api
 
@@ -22,6 +24,7 @@ export default class DataImporter extends HandlebarsApplicationMixin(Application
     actions: {
       loadFile: DataImporter._loadFile,
       selectAll: DataImporter._enableImportAll,
+      reviewCopies: DataImporter._openReview,
     },
   }
 
@@ -107,6 +110,11 @@ export default class DataImporter extends HandlebarsApplicationMixin(Application
     // Scoped for the same reason as _loadFile: never touch another window's checkboxes.
     const scope = this.element ?? document;
     scope.querySelectorAll("input[type='checkbox'][name='imports']").forEach(el => el.checked = true);
+  }
+
+  /** Open the import review: copies to bring up to date, entries the last import added. */
+  static _openReview(event, target) {
+    ImportReview.open();
   }
 
   static async _readFile(scope = document) {
@@ -221,6 +229,14 @@ export default class DataImporter extends HandlebarsApplicationMixin(Application
       }
     }
 
+    // What this run keeps (images), skips (entries deleted from a compendium) and records (earlier
+    // versions of changed entries, the entries it adds) - see helpers/copy-sync.js.
+    ImportRun.begin({
+      keepImages: scope.querySelector("#keepImages")?.checked ?? true,
+      skipDeleted: scope.querySelector("#skipDeleted")?.checked ?? true,
+      types: importFiles,
+    });
+
     // Work out which records this export supersedes before any phase runs, so the specialization
     // and Force power importers can skip them. Stashed on CONFIG.temporary for the same reason the
     // skills cache is: it is the only channel the per-type importers share.
@@ -283,6 +299,8 @@ export default class DataImporter extends HandlebarsApplicationMixin(Application
       this._importLogger(`Done importing phase ${cur_phase}!`);
     }
     this._importLogger("Done with import!");
+    this._importLogger(`Import run: ${JSON.stringify(ImportRun.counts)}`);
+    await ImportRun.finish();
 
     // Careers copied onto characters still point at the compendium entries they were copied from,
     // which Delete Existing Compendiums has just replaced: point them at the new ones. Species link
@@ -319,7 +337,11 @@ export default class DataImporter extends HandlebarsApplicationMixin(Application
     }
 
     CONFIG.temporary = {};
+    const review = scope.querySelector("#reviewCopies")?.checked ?? true;
     this.close();
+    // Copies in the Items directory and on sheets still hold what they were copied with: list the ones
+    // this import left out of date, for the GM to approve.
+    if (review) ImportReview.open();
   }
 
   /**

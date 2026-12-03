@@ -267,7 +267,10 @@ export class ItemFFG extends ItemBaseFFG {
     } else {
       CONFIG.logger.debug("Unable to locate any inherent effect. This may be expected.");
     }
-    if (itemEffect && Object.keys(changed).includes("system") && Object.keys(changed.system).includes("attributes")) {
+    // The import review (helpers/copy-sync.js) replaces whole modifier lists and rebuilds their effects
+    // itself once the update is in; the per-key effect edits below would race that rebuild.
+    const copySync = Boolean(options.ffgCopySync);
+    if (!copySync && itemEffect && Object.keys(changed).includes("system") && Object.keys(changed.system).includes("attributes")) {
       const newChanges = foundry.utils.deepClone(itemEffect.changes);
       for (const updateKey of Object.keys(changed.system.attributes)) {
         const existingChange = newChanges.find(c => c.key.startsWith(`system.attributes.${updateKey}`));
@@ -279,7 +282,7 @@ export class ItemFFG extends ItemBaseFFG {
     }
 
     // iterate over the changed data to look for any changes to attributes
-    if (changed?.system?.attributes) {
+    if (!copySync && changed?.system?.attributes) {
       for (const attrKey of Object.keys(changed.system.attributes)) {
         const existingEffect = existingEffects.find(i => i.name === attrKey);
         const attr = this.system.attributes[attrKey];

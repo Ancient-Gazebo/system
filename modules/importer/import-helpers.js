@@ -5,6 +5,7 @@ import ModifierHelpers from "../helpers/modifiers.js";
 import { AE_MODES } from "../config/ffg-active-effect-modes.js";
 import { loadImporterLibs } from "../helpers/lazy-libs.js";
 import { markRemovedKeys } from "../helpers/update-operators.js";
+import { ImportRun, ADDED_FLAG, recordImportHistory, isUniqueQuality } from "../helpers/copy-sync.js";
 import { careerSkillChanges, systemSkillKey } from "../helpers/skill-keys.js";
 
 export default class ImportHelpers {
@@ -2358,6 +2359,19 @@ export default class ImportHelpers {
     }
 
     if (!entry) {
+      // An entry the GM deleted from this compendium stays out (the deletion ledger, helpers/copy-sync.js).
+      if (ImportRun.shouldSkip(pack.collection, data.flags?.starwarsffg?.ffgimportid)) {
+        CONFIG.logger.debug(`Skipping ${type} ${dataType} ${data.name}: it was deleted from ${pack.collection}`);
+        ImportRun.counts.skipped += 1;
+        return null;
+      }
+      // Marked with the run, so the import review can list what this import added.
+      if (ImportRun.active) {
+        data.flags ??= {};
+        data.flags.starwarsffg ??= {};
+        data.flags.starwarsffg[ADDED_FLAG] = ImportRun.id;
+        ImportRun.counts.created += 1;
+      }
       let compendiumItem;
       CONFIG.logger.debug(`Importing ${type} ${dataType} ${data.name}`);
       data._id = foundry.utils.randomID();
@@ -2437,6 +2451,31 @@ export default class ImportHelpers {
           if (incoming && stored[field]) markRemovedKeys(stored[field], incoming);
         }
 
+        // An entry's own image survives the update; only a default icon is replaced. The data set's
+        // value is a default icon for most entries, which wiped every image set in the compendium.
+        const live = pack.get(entry._id);
+        const storedImg = live?._source?.img ?? entry.img;
+        if (updateData.img !== undefined && updateData.img !== storedImg && ImportRun.keepImage(storedImg)) {
+          delete updateData.img;
+          ImportRun.counts.imagesKept += 1;
+        }
+        // Named qualities (Blast, Pierce...) are looked up in the Item Descriptors compendiums; without
+        // them every quality key goes unresolved and the update would drop the entry's qualities. Keep
+        // the stored named ones then, and take the data set's text-only "Unique Mod" entries as they come.
+        const incomingMods = updateData.system?.itemmodifier ?? updateData.data?.itemmodifier;
+        const storedMods = live?._source?.system?.itemmodifier ?? entry.system?.itemmodifier;
+        if (type === "Item" && Array.isArray(incomingMods) && !ImportRun.hasDescriptors()) {
+          const named = (storedMods ?? []).filter((mod) => !isUniqueQuality(mod));
+          if (named.length) {
+            const merged = [...foundry.utils.deepClone(named), ...incomingMods.filter(isUniqueQuality)];
+            if (updateData.system?.itemmodifier) updateData.system.itemmodifier = merged;
+            if (updateData.data?.itemmodifier) updateData.data.itemmodifier = merged;
+            ImportRun.counts.qualitiesKept += 1;
+          }
+        }
+        // What the entry held before, so copies still holding it can be told apart from customized ones.
+        const before = type === "Item" ? (live?.toObject?.() ?? foundry.utils.deepClone(entry)) : null;
+
         upd = foundry.utils.duplicate(entry);
         updateData = migrateDataToSystem(updateData);
         CONFIG.logger.debug(`Updating ${type} ${dataType} ${data.name} : ${JSON.stringify(updateData)}`);
@@ -2451,7 +2490,10 @@ export default class ImportHelpers {
           // the old name and data, so a career linked a renamed specialization under its old name,
           // and a specialization imported in the same run was built from its talents' old text.
           const updatedItem = await pack.get(updateData._id);
-          if (type === "Item") await ImportHelpers.resyncImportedEffects(updatedItem);
+          if (type === "Item") {
+            await ImportHelpers.resyncImportedEffects(updatedItem);
+            if (await recordImportHistory(updatedItem, before)) ImportRun.counts.changed += 1;
+          }
           upd = foundry.utils.duplicate(updatedItem);
           upd.uuid = updatedItem.uuid;
         } catch (e) {

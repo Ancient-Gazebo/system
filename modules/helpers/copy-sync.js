@@ -1,0 +1,1107 @@
+/**
+ * Copy sync (5.0.3): bring the copies of imported compendium entries up to date after an OggDude import.
+ *
+ * An import only ever changes the compendiums. The copies of their entries - in the Items directory and
+ * on characters, NPCs and vehicles - keep the data they were copied with. This file finds them, works out
+ * which of their fields are out of date, and updates them in place (same id, image and flags, so
+ * Automated Animations and every other module's data stays), without touching what was customized.
+ *
+ * How "out of date" is told apart from "customized": a three-way comparison. While an import updates a
+ * compendium entry, the importer records what each changed field held before
+ * (`recordImportHistory`, a hash per old value in `flags.starwarsffg.importPrevious`). A copy whose field
+ * equals the compendium's is up to date; one that equals a recorded earlier version is out of date; one
+ * that equals neither was changed on the copy, and is kept unless the GM asks for the compendium's.
+ *
+ * Modifiers are compared by value, never by key: every import gives them new keys. A modifier list that
+ * is replaced gets its Active Effects rebuilt with the system's own code (ModifierHelpers /
+ * ItemHelpers), which keeps learned, equipped and cross-tree duplicate state right. A tree box that now
+ * holds a different talent takes the new talent's text, link and modifiers whole, even over custom text
+ * (the old text describes a talent the box no longer holds).
+ *
+ * Also here: the run record of the latest import (`ImportRun`: images kept, entries it added, entries it
+ * skipped), and the ledger of import entries deleted from the compendiums, which later imports skip so a
+ * trimmed compendium stays trimmed.
+ */
+import ModifierHelpers from "./modifiers.js";
+import ItemHelpers from "./item-helpers.js";
+import TalentTree from "./talent-tree.js";
+import { markDeleted, markRemovedKeys } from "./update-operators.js";
+
+const SYSTEM = "starwarsffg";
+export const HISTORY_FLAG = "importPrevious";
+export const ADDED_FLAG = "importAdded";
+const HISTORY_DEPTH = 5;
+const LEDGER_SETTING = "importDeletedEntries";
+const RUN_SETTING = "importReviewLastRun";
+
+/* -------------------------------------------- */
+/*  What is compared                            */
+/* -------------------------------------------- */
+
+/** Tree items: where their boxes live and which box fields are wording. */
+const BOXES = {
+  specialization: {
+    field: "talents",
+    pattern: /^talent\d+$/,
+    wording: ["name", "description", "activation", "activationLabel", "isRanked", "isForceTalent", "isConflictTalent"],
+  },
+  forcepower: { field: "upgrades", pattern: /^upgrade\d+$/, wording: ["name", "description"] },
+  signatureability: { field: "upgrades", pattern: /^upgrade\d+$/, wording: ["name", "description"] },
+};
+const BOX_WORDING_KIND = {
+  name: "str",
+  description: "text",
+  activation: "str",
+  activationLabel: "str",
+  isRanked: "bool",
+  isForceTalent: "bool",
+  isConflictTalent: "bool",
+};
+
+const field = (id, path, kind, group = "stats") => ({ id, path, kind, group });
+const NAME = field("name", "name", "str", "name");
+const DESCRIPTION = field("description", "system.description", "text", "wording");
+const MODIFIERS = { id: "modifiers", scope: "system.attributes", kind: "mods", group: "modifiers" };
+const BASIC = [
+  field("encumbrance", "system.encumbrance.value", "num"),
+  field("price", "system.price.value", "num"),
+  field("rarity", "system.rarity.value", "num"),
+  field("restricted", "system.rarity.isrestricted", "bool"),
+];
+const HARDPOINTS = field("hardpoints", "system.hardpoints.value", "num");
+const QUALITIES = field("qualities", "system.itemmodifier", "qualities");
+
+/**
+ * The fields compared per item type. Never compared: quantity, equipped / carried state, installed
+ * attachments, ammunition, purchased boxes, images and every flag.
+ */
+const TYPE_FIELDS = {
+  talent: [
+    NAME, DESCRIPTION,
+    field("activation", "system.activation", "activation", "wording"),
+    field("ranked", "system.ranks.ranked", "bool"),
+    field("forceTalent", "system.isForceTalent", "bool"),
+    field("conflictTalent", "system.isConflictTalent", "bool"),
+    field("tier", "system.tier", "num"),
+    MODIFIERS,
+  ],
+  specialization: [NAME, DESCRIPTION, field("careerSkills", "system.careerSkills", "json"), field("universal", "system.universal", "bool"), MODIFIERS],
+  forcepower: [NAME, DESCRIPTION, field("baseCost", "system.base_cost", "num"), field("forceRating", "system.required_force_rating", "num"), MODIFIERS],
+  signatureability: [NAME, DESCRIPTION, field("baseCost", "system.base_cost", "num"), field("uplinks", "system.uplink_nodes", "json"), MODIFIERS],
+  weapon: [
+    NAME, DESCRIPTION,
+    field("skill", "system.skill.value", "skill"),
+    field("useBrawn", "system.skill.useBrawn", "bool"),
+    field("characteristic", "system.characteristic.value", "str"),
+    field("damage", "system.damage.value", "num"),
+    field("crit", "system.crit.value", "num"),
+    field("range", "system.range.value", "str"),
+    field("special", "system.special.value", "text"),
+    ...BASIC, HARDPOINTS, QUALITIES, MODIFIERS,
+  ],
+  armour: [NAME, DESCRIPTION, field("soak", "system.soak.value", "num"), field("defence", "system.defence.value", "num"), ...BASIC, HARDPOINTS, QUALITIES, MODIFIERS],
+  gear: [NAME, DESCRIPTION, ...BASIC, MODIFIERS],
+  itemattachment: [NAME, DESCRIPTION, field("attachmentType", "system.type", "str"), ...BASIC, HARDPOINTS, QUALITIES, MODIFIERS],
+  itemmodifier: [NAME, DESCRIPTION, field("modifierType", "system.type", "str"), field("rank", "system.rank", "num"), MODIFIERS],
+  career: [NAME, DESCRIPTION, field("careerSkills", "system.careerSkills", "json")],
+  species: [NAME, DESCRIPTION],
+  background: [NAME, DESCRIPTION],
+  motivation: [NAME, DESCRIPTION],
+  obligation: [NAME, DESCRIPTION],
+};
+
+/** Item types whose copies are reviewed. */
+export const COPY_TYPES = Object.keys(TYPE_FIELDS);
+
+/** Change groups, in the order the review shows them. */
+export const FIELD_GROUPS = ["name", "wording", "layout", "modifiers", "stats"];
+
+/** Images the importer gives entries that have none of their own. A stored image matching one is replaced. */
+const DEFAULT_IMAGE_PARTS = ["/images/defaults/", "icons/svg/", "/images/mod-", "icons/sundries/scrolls/"];
+
+/* -------------------------------------------- */
+/*  Normalising                                 */
+/* -------------------------------------------- */
+
+/** A JSON string with sorted keys, so two equal values always serialise the same way. */
+function stable(value) {
+  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
+  if (value && typeof value === "object") {
+    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stable(value[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value ?? null);
+}
+
+/** OggDude's dice and symbol tags, long and short, by the name the system's HTML uses for them. */
+const SYMBOL_TAGS = {
+  BO: "boost", BOOST: "boost", SE: "setback", SETBACK: "setback",
+  AB: "ability", ABILITY: "ability", PR: "proficiency", PROFICIENCY: "proficiency",
+  DI: "difficulty", DIFFICULTY: "difficulty", CH: "challenge", CHALLENGE: "challenge",
+  FO: "force", FORCE: "force", SU: "success", SUCCESS: "success", FA: "failure", FAILURE: "failure",
+  AD: "advantage", ADVANTAGE: "advantage", TH: "threat", THREAT: "threat",
+  TR: "triumph", TRIUMPH: "triumph", DE: "despair", DESPAIR: "despair",
+  LI: "light", LIGHT: "light", DA: "dark", DARK: "dark", FP: "forcepoint", FORCEPOINT: "forcepoint",
+  RE: "remsetback", REMSETBACK: "remsetback",
+};
+/** Formatting tags: they change how text looks, not what it says. */
+const FORMAT_TAGS = new Set(["B", "I", "U", "H1", "H2", "H3", "H4", "H5", "H6"]);
+const BREAK_TAGS = new Set(["P", "BR"]);
+const ENTITIES = { "&nbsp;": " ", "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": "\"", "&#39;": "'", "&#039;": "'", "&apos;": "'" };
+
+/**
+ * A description reduced to what it says. The same text is stored in several shapes: the data set's
+ * tags ("[P]", "[B]...[b]", "[DI]"), the HTML an older importer turned them into ("<br>",
+ * `<span class="bold">`, `<span class="dietype starwars difficulty">d</span>`), and whatever the
+ * sheet's editor wraps around it on save ("<p>", whitespace, entities). Paragraph breaks and dice
+ * symbols are kept as tokens; bold, italics and headings are not.
+ */
+function plainText(value) {
+  let text = String(value ?? "");
+  text = text.replace(/<span class="dietype starwars ([a-z]+)">[^<]*<\/span>/gi, (_m, name) => ` ⟦${name.toLowerCase()}⟧ `);
+  text = text.replace(/\[([A-Za-z0-9]{1,12})\]/g, (match, tag) => {
+    const upper = tag.toUpperCase();
+    if (SYMBOL_TAGS[upper]) return ` ⟦${SYMBOL_TAGS[upper]}⟧ `;
+    if (BREAK_TAGS.has(upper)) return "¶";
+    if (FORMAT_TAGS.has(upper)) return "";
+    return match;
+  });
+  text = text.replace(/<\s*(br|p|\/p|div|\/div|li|\/li|h\d|\/h\d|ul|\/ul|ol|\/ol)\b[^>]*>/gi, "¶");
+  text = text.replace(/<[^>]+>/g, "");
+  text = text.replace(/&[a-z#0-9]+;/gi, (entity) => ENTITIES[entity.toLowerCase()] ?? entity);
+  text = text.replace(/\s+/g, " ");
+  // runs of breaks (and the spaces around them) are one break; none at either end
+  text = text.replace(/\s*¶[\s¶]*/g, "¶").replace(/^¶|¶$/g, "");
+  return text.replace(/ ?(⟦[a-z]+⟧) ?/g, "$1").trim();
+}
+
+/** A text-only quality the importer builds from the data set ("Unique Mod 1"), not a named one (Blast). */
+export function isUniqueQuality(quality) {
+  return /^Unique Mod \d+$/.test(quality?.name ?? "");
+}
+
+/**
+ * Whether named qualities are compared and copied. Without an Item Modifier compendium the importer
+ * cannot look them up, so it keeps the ones an entry had, and imports from before that left many
+ * compendium entries with none. The compendium is then no authority on them: only the "Unique Mod"
+ * entries are compared, and a copy keeps its named ones. Set at each entry point (import, scan, apply).
+ */
+let namedQualities = true;
+function refreshQualityMode() {
+  namedQualities = ImportRun.hasDescriptors();
+}
+
+const NORM = {
+  text: (v) => plainText(v),
+  str: (v) => String(v ?? "").trim(),
+  num: (v) => {
+    if (v === null || v === undefined || v === "") return "0";
+    const n = Number(v);
+    return Number.isFinite(n) ? String(n) : String(v).trim();
+  },
+  bool: (v) => String(TalentTree._bool(v)),
+  // "Ranged: Light" and "Ranged-Light" name the same skill (helpers/skill-keys.js)
+  skill: (v) => String(v ?? "").toLowerCase().replace(/[^a-z0-9]/g, ""),
+  json: (v) => stable(v ?? null),
+  mods: (attrs) => stable(modifierList(attrs)),
+  qualities: (list) => stable((Array.isArray(list) ? list : Object.values(list ?? {}))
+    .filter((q) => namedQualities || isUniqueQuality(q))
+    .map((q) => stable([NORM.str(q?.name), NORM.num(q?.system?.rank ?? q?.rank), NORM.text(q?.system?.description ?? q?.description), modifierList(q?.system?.attributes ?? q?.attributes)]))
+    .sort()),
+};
+
+/** A modifier list by value: keys are new on every import, so only what the modifiers do counts. */
+function modifierList(attrs) {
+  return Object.entries(attrs ?? {})
+    .filter(([key, attr]) => key.startsWith("attr") && attr && typeof attr === "object")
+    .map(([, attr]) => `${attr.modtype ?? ""}|${attr.mod ?? ""}|${NORM.num(attr.value)}|${attr.exclude ?? ""}`)
+    .sort();
+}
+
+/**
+ * The connections, size, visibility and (Force powers only) cost of a tree box. Missing connections
+ * count as off, a missing size as single and a missing visibility as shown, as the item reads them.
+ * Specialization and signature ability box costs are not stored data: ItemFFG#prepareData works them
+ * out from the box's row whatever is saved.
+ */
+function boxLayout(type, box) {
+  const out = {};
+  for (const [key, value] of Object.entries(box ?? {})) {
+    if (key.startsWith("links-") && TalentTree._bool(value)) out[key] = true;
+  }
+  if (type === "forcepower" && box?.cost !== undefined && box?.cost !== null && box?.cost !== "") out.cost = NORM.num(box.cost);
+  out.size = NORM.str(box?.size ?? "single") || "single";
+  out.visible = box?.visible === undefined ? "true" : NORM.bool(box.visible);
+  return out;
+}
+
+/** A 53-bit string hash (cyrb53); the history stores these rather than whole old values. */
+export function hashString(str) {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507);
+  h1 ^= Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507);
+  h2 ^= Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+}
+
+/* -------------------------------------------- */
+/*  Describing an item                          */
+/* -------------------------------------------- */
+
+/** The descriptors of every tree box in `data`, four per box (the name one is internal). */
+function boxDescriptors(type, data) {
+  const boxes = BOXES[type];
+  if (!boxes) return [];
+  const out = [];
+  for (const key of Object.keys(data?.system?.[boxes.field] ?? {})) {
+    if (!boxes.pattern.test(key)) continue;
+    out.push(
+      { id: `${key}.wording`, box: key, part: "wording", group: "wording", kind: "boxWording" },
+      { id: `${key}.name`, box: key, part: "name", group: "wording", kind: "str", internal: true },
+      { id: `${key}.layout`, box: key, part: "layout", group: "layout", kind: "boxLayout" },
+      { id: `${key}.modifiers`, box: key, part: "mods", group: "modifiers", kind: "mods", scope: `system.${boxes.field}.${key}.attributes` },
+    );
+  }
+  return out;
+}
+
+function rawValue(desc, type, data) {
+  if (desc.box) {
+    const box = data?.system?.[BOXES[type].field]?.[desc.box];
+    if (desc.part === "mods") return box?.attributes;
+    if (desc.part === "name") return box?.name;
+    return box;
+  }
+  return foundry.utils.getProperty(data, desc.scope ?? desc.path);
+}
+
+function normalise(desc, type, raw) {
+  switch (desc.kind) {
+    case "boxWording": {
+      const keys = BOXES[type].wording;
+      return stable(Object.fromEntries(keys.map((key) => [key, NORM[BOX_WORDING_KIND[key]](raw?.[key])])));
+    }
+    case "boxLayout":
+      return stable(boxLayout(type, raw));
+    case "activation":
+      return stable({ value: NORM.str(raw?.value), label: NORM.str(raw?.label) });
+    default:
+      return NORM[desc.kind](raw);
+  }
+}
+
+/**
+ * Every compared field of an item's data, as `id -> {desc, norm}`. A box field is present only when
+ * the item has that box.
+ * @param {string} type
+ * @param {object} data - the item's source data (`toObject()`)
+ */
+export function describe(type, data) {
+  const out = new Map();
+  const fields = TYPE_FIELDS[type];
+  if (!fields || !data) return out;
+  for (const desc of [...fields, ...boxDescriptors(type, data)]) {
+    if (desc.box && !data.system?.[BOXES[type].field]?.[desc.box]) continue;
+    out.set(desc.id, { desc, norm: normalise(desc, type, rawValue(desc, type, data)) });
+  }
+  return out;
+}
+
+/* -------------------------------------------- */
+/*  History of compendium entries               */
+/* -------------------------------------------- */
+
+/** The recorded earlier versions of an entry's fields: `fieldId -> [hash, ...]`, newest first. */
+export function readHistory(docOrData) {
+  const raw = docOrData?._source?.flags?.[SYSTEM]?.[HISTORY_FLAG] ?? docOrData?.flags?.[SYSTEM]?.[HISTORY_FLAG];
+  if (!raw) return {};
+  try {
+    const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+    return parsed?.f && typeof parsed.f === "object" ? parsed.f : {};
+  } catch (err) {
+    return {};
+  }
+}
+
+/**
+ * After an import updated a compendium entry, record what each field that changed held before.
+ * Stored as a JSON string: an object keyed by field ids would have its dotted keys expanded.
+ * @param {Item} doc - the compendium entry, already updated
+ * @param {object} before - its source data from before the update
+ * @returns {Promise<boolean>} whether anything changed
+ */
+export async function recordImportHistory(doc, before) {
+  if (!doc || !COPY_TYPES.includes(doc.type) || !before) return false;
+  refreshQualityMode();
+  const after = doc.toObject();
+  const old = describe(doc.type, before);
+  const now = describe(doc.type, after);
+  const history = foundry.utils.deepClone(readHistory(doc));
+  let changed = false;
+  for (const [id, current] of now.entries()) {
+    const previous = old.get(id);
+    if (!previous || previous.norm === current.norm) continue;
+    const oldHash = hashString(previous.norm);
+    const newHash = hashString(current.norm);
+    // A value that returns to an earlier version is current again, not out of date.
+    const list = (history[id] ?? []).filter((hash) => hash !== oldHash && hash !== newHash);
+    list.unshift(oldHash);
+    history[id] = list.slice(0, HISTORY_DEPTH);
+    changed = true;
+  }
+  if (!changed) return false;
+  await doc.update({ [`flags.${SYSTEM}.${HISTORY_FLAG}`]: JSON.stringify({ v: 1, f: history }) }, { ffgImport: true, render: false });
+  return true;
+}
+
+/* -------------------------------------------- */
+/*  The import run, images, deleted entries     */
+/* -------------------------------------------- */
+
+/** Whether an image is one the importer hands out by default (Forge-hosted paths included). */
+export function isDefaultImage(img) {
+  if (!img) return true;
+  const path = String(img);
+  if (path === CONFIG.Item?.documentClass?.DEFAULT_ICON || path === "icons/svg/item-bag.svg") return true;
+  return DEFAULT_IMAGE_PARTS.some((part) => path.includes(part));
+}
+
+/** Whether a pack holds OggDude imports: a world compendium the importer created. */
+export function isImportPack(pack) {
+  return pack?.metadata?.packageType === "world" && String(pack.metadata.name ?? "").startsWith("oggdude");
+}
+
+/**
+ * The import that is running, if any. The importer starts and finishes it; addImportItemToCompendium
+ * consults it for each entry.
+ */
+export const ImportRun = {
+  active: false,
+  id: null,
+  options: { keepImages: true, skipDeleted: true },
+  counts: { created: 0, changed: 0, skipped: 0, imagesKept: 0, qualitiesKept: 0 },
+  types: [],
+  ledger: {},
+
+  /**
+   * @param {object} options
+   * @param {boolean} [options.keepImages=true] - keep an entry's own image when it is updated
+   * @param {boolean} [options.skipDeleted=true] - do not add back entries deleted from a compendium
+   * @param {string[]} [options.types] - the item types being imported, for the review's header
+   */
+  begin({ keepImages = true, skipDeleted = true, types = [] } = {}) {
+    this.active = true;
+    this.id = `${Date.now().toString(36)}${foundry.utils.randomID(4)}`;
+    this.options = { keepImages, skipDeleted };
+    this.counts = { created: 0, changed: 0, skipped: 0, imagesKept: 0, qualitiesKept: 0 };
+    this.types = types;
+    this.ledger = foundry.utils.deepClone(readLedger());
+  },
+
+  /** Whether an entry the data set has, but the compendium lacks, was deleted there and is to stay out. */
+  shouldSkip(packCollection, importId) {
+    if (!this.active || !this.options.skipDeleted || !importId) return false;
+    return Boolean(this.ledger?.[packCollection]?.[importId]);
+  },
+
+  /**
+   * Whether any Item Descriptors compendium exists: weapon, armour and attachment qualities are looked
+   * up there by key, and without one every quality of an updated entry would be dropped.
+   */
+  hasDescriptors() {
+    return game.packs.some((pack) => isImportPack(pack) && /mods$/.test(pack.metadata.name) && pack.index.size > 0);
+  },
+
+  /** Whether an update should leave the entry's image alone. */
+  keepImage(storedImg) {
+    if (this.active && !this.options.keepImages) return false;
+    return !isDefaultImage(storedImg);
+  },
+
+  async finish() {
+    if (!this.active) return;
+    this.active = false;
+    if (this.counts.qualitiesKept) {
+      // Not permanent: Review Updates opens next and repeats it in its header, where it does not cover the window.
+      ui.notifications.warn(game.i18n.format("SWFFG.ImportReview.QualitiesKept", { count: this.counts.qualitiesKept }));
+    }
+    try {
+      await game.settings.set(SYSTEM, RUN_SETTING, {
+        id: this.id,
+        at: Date.now(),
+        types: this.types,
+        counts: this.counts,
+      });
+    } catch (err) {
+      CONFIG.logger?.warn?.("Import review: could not record the import run", err);
+    }
+  },
+};
+
+/** The last import's record: `{id, at, types, counts}`, or an empty object. */
+export function lastImportRun() {
+  try {
+    return game.settings.get(SYSTEM, RUN_SETTING) ?? {};
+  } catch (err) {
+    return {};
+  }
+}
+
+/** Entries deleted from import compendiums: `{packCollection: {importId: name}}`. */
+export function readLedger() {
+  try {
+    const value = game.settings.get(SYSTEM, LEDGER_SETTING);
+    return value && typeof value === "object" ? value : {};
+  } catch (err) {
+    return {};
+  }
+}
+
+let pendingLedger = null;
+const flushLedger = foundry.utils.debounce(async () => {
+  const pending = pendingLedger;
+  pendingLedger = null;
+  if (!pending) return;
+  const ledger = foundry.utils.deepClone(readLedger());
+  for (const [pack, entries] of Object.entries(pending)) {
+    ledger[pack] ??= {};
+    Object.assign(ledger[pack], entries);
+  }
+  await game.settings.set(SYSTEM, LEDGER_SETTING, ledger);
+}, 400);
+
+/** Remember that an import entry was deleted from its compendium (batched: a bulk delete fires per entry). */
+export function rememberDeleted(packCollection, importId, name) {
+  if (!game.user?.isGM || !packCollection || !importId) return;
+  pendingLedger ??= {};
+  pendingLedger[packCollection] ??= {};
+  pendingLedger[packCollection][importId] = name ?? importId;
+  flushLedger();
+}
+
+/**
+ * Forget deleted entries, so the next import adds them back.
+ * @param {Array<{pack: string, importId: string}>} entries
+ */
+export async function forgetDeleted(entries) {
+  const ledger = foundry.utils.deepClone(readLedger());
+  for (const { pack, importId } of entries) {
+    if (!ledger[pack]) continue;
+    delete ledger[pack][importId];
+    if (!Object.keys(ledger[pack]).length) delete ledger[pack];
+  }
+  // Replace the whole object: a merge would keep the keys just removed.
+  await game.settings.set(SYSTEM, LEDGER_SETTING, ledger);
+}
+
+/** Settings and hooks; called during init. */
+export function registerCopySync() {
+  game.settings.register(SYSTEM, LEDGER_SETTING, {
+    scope: "world",
+    config: false,
+    type: Object,
+    default: {},
+  });
+  game.settings.register(SYSTEM, RUN_SETTING, {
+    scope: "world",
+    config: false,
+    type: Object,
+    default: {},
+  });
+  // A GM deleting an import entry from its compendium: later imports leave it out.
+  const onDelete = (doc, options, userId) => {
+    if (userId !== game.user?.id || !game.user?.isGM) return;
+    const pack = game.packs.get(doc?.pack);
+    if (!isImportPack(pack)) return;
+    const importId = doc.flags?.[SYSTEM]?.ffgimportid;
+    if (importId) rememberDeleted(pack.collection, importId, doc.name);
+  };
+  Hooks.on("deleteItem", onDelete);
+  Hooks.on("deleteActor", onDelete);
+  Hooks.on("deleteJournalEntry", onDelete);
+}
+
+/* -------------------------------------------- */
+/*  Finding and comparing copies                */
+/* -------------------------------------------- */
+
+/** Group an actor sorts under in the review, in display order. */
+const ACTOR_ORDER = ["character", "nemesis", "rival", "minion", "vehicle", "homestead"];
+
+/**
+ * Read every import compendium's entries into lookup tables. Only packs holding a type some copy has
+ * are read.
+ */
+async function loadSources(types, onProgress) {
+  const maps = { byUuid: new Map(), byImport: new Map(), byName: new Map(), docs: [] };
+  const packs = game.packs.filter((pack) => isImportPack(pack) && pack.documentName === "Item");
+  let done = 0;
+  for (const pack of packs) {
+    onProgress?.({ stage: "sources", done, total: packs.length, label: pack.metadata.label });
+    done += 1;
+    const index = await pack.getIndex({ fields: ["type"] });
+    if (!index.some((entry) => types.has(entry.type))) continue;
+    const docs = await pack.getDocuments();
+    for (const doc of docs) {
+      if (!COPY_TYPES.includes(doc.type)) continue;
+      maps.docs.push(doc);
+      maps.byUuid.set(doc.uuid, doc);
+      const importId = doc.flags?.[SYSTEM]?.ffgimportid;
+      if (importId) {
+        if (!maps.byImport.has(doc.type)) maps.byImport.set(doc.type, new Map());
+        const byId = maps.byImport.get(doc.type);
+        if (!byId.has(importId)) byId.set(importId, doc);
+      }
+      const nameKey = `${doc.type}|${doc.name}`;
+      if (!maps.byName.has(nameKey)) maps.byName.set(nameKey, []);
+      maps.byName.get(nameKey).push(doc);
+    }
+  }
+  return maps;
+}
+
+/**
+ * The compendium entry a copy came from: its recorded source (followed through a World Item it was
+ * dragged from), then its import id, then - only when exactly one entry of its type has its name - by name.
+ * @returns {{doc: Item, via: "link"|"name"}|null}
+ */
+function resolveSource(item, maps, depth = 0) {
+  const source = item._stats?.compendiumSource;
+  if (source?.startsWith("Compendium.")) {
+    const doc = maps.byUuid.get(source);
+    if (doc && doc.type === item.type) return { doc, via: "link" };
+  } else if (source?.startsWith("Item.") && depth < 3) {
+    const worldItem = game.items.get(source.slice(5));
+    if (worldItem && worldItem !== item && worldItem.type === item.type) {
+      const found = resolveSource(worldItem, maps, depth + 1);
+      if (found?.via === "link") return found;
+    }
+  }
+  const importId = item.flags?.[SYSTEM]?.ffgimportid;
+  if (importId) {
+    const doc = maps.byImport.get(item.type)?.get(importId);
+    if (doc) return { doc, via: "link" };
+  }
+  if (depth === 0) {
+    const named = maps.byName.get(`${item.type}|${item.name}`);
+    if (named?.length === 1) return { doc: named[0], via: "name" };
+  }
+  return null;
+}
+
+/** Per-entry cache of the compendium side of the comparison. */
+function sourceInfo(doc, cache) {
+  let info = cache.get(doc.uuid);
+  if (!info) {
+    const data = doc.toObject();
+    info = { doc, data, fields: describe(doc.type, data), history: readHistory(doc) };
+    cache.set(doc.uuid, info);
+  }
+  return info;
+}
+
+/**
+ * Compare a copy with its compendium entry.
+ * @returns {{fields: Array<{id, group, status: "outdated"|"custom", forced?: boolean, replacedText?: boolean}>,
+ *            boxChanges: Array<{box, from, to, learned}>}}
+ */
+function compare(copyData, info) {
+  const type = info.doc.type;
+  const copy = describe(type, copyData);
+  const statuses = new Map();
+  for (const [id, current] of info.fields.entries()) {
+    const mine = copy.get(id);
+    if (!mine || mine.norm === current.norm) continue;
+    const outdated = (info.history[id] ?? []).includes(hashString(mine.norm));
+    const entry = { id, group: current.desc.group, status: outdated ? "outdated" : "custom", internal: current.desc.internal };
+    if (current.desc.box) {
+      entry.box = current.desc.box;
+      entry.part = current.desc.part;
+      entry.boxName = info.data.system?.[BOXES[type].field]?.[current.desc.box]?.name ?? current.desc.box;
+    }
+    statuses.set(id, entry);
+  }
+
+  // A box that now holds a different talent or upgrade takes the new one's wording and modifiers whole:
+  // custom text or modifiers there describe something the box no longer holds.
+  const boxChanges = [];
+  const boxes = BOXES[type];
+  if (boxes) {
+    for (const [id, entry] of statuses.entries()) {
+      if (!entry.internal || entry.status !== "outdated") continue;
+      const box = id.slice(0, -".name".length);
+      const wording = statuses.get(`${box}.wording`);
+      if (wording) {
+        if (wording.status === "custom") wording.replacedText = true;
+        wording.status = "outdated";
+        wording.forced = true;
+      }
+      const mods = statuses.get(`${box}.modifiers`);
+      if (mods) {
+        mods.status = "outdated";
+        mods.forced = true;
+      }
+      const copyBox = copyData.system?.[boxes.field]?.[box];
+      const newBox = info.data.system?.[boxes.field]?.[box];
+      // The same talent under a new name (its link is unchanged) is a rename, not a different talent.
+      const renamed = Boolean(copyBox?.itemId) && copyBox.itemId === newBox?.itemId;
+      boxChanges.push({ box, from: copyBox?.name ?? "", to: newBox?.name ?? "", learned: TalentTree._bool(copyBox?.islearned), renamed });
+    }
+  }
+  const fields = [...statuses.values()].filter((entry) => !entry.internal);
+  return { fields, boxChanges };
+}
+
+/** Every item the review looks at: World Items, then each actor's. */
+function* copyCandidates() {
+  for (const item of game.items) {
+    if (COPY_TYPES.includes(item.type)) yield item;
+  }
+  for (const actor of game.actors) {
+    for (const item of actor.items) {
+      if (COPY_TYPES.includes(item.type)) yield item;
+    }
+  }
+}
+
+/**
+ * Find every copy that differs from its compendium entry.
+ * @param {object} [options]
+ * @param {Function} [options.onProgress] - called with `{stage, done, total, label}`
+ * @returns {Promise<{rows: object[], added: object[], stats: object}>}
+ *   rows: `{uuid, itemId, actorId, name, type, img, groupKey, groupLabel, groupOrder, sourceUuid, via,
+ *   outdated: [...], custom: [...], boxChanges: [...], rename}`; added: the last import's new entries.
+ */
+export async function scanCopies({ onProgress } = {}) {
+  refreshQualityMode();
+  const candidates = [...copyCandidates()];
+  const types = new Set(candidates.map((item) => item.type));
+  const maps = await loadSources(types, onProgress);
+  const cache = new Map();
+  const rows = [];
+  const stats = { copies: 0, upToDate: 0, unlinked: 0 };
+
+  let done = 0;
+  for (const item of candidates) {
+    if (done % 250 === 0) {
+      onProgress?.({ stage: "copies", done, total: candidates.length });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    done += 1;
+    const source = resolveSource(item, maps);
+    if (!source) {
+      stats.unlinked += 1;
+      continue;
+    }
+    stats.copies += 1;
+    const info = sourceInfo(source.doc, cache);
+    const { fields, boxChanges } = compare(item.toObject(), info);
+    const outdated = fields.filter((entry) => entry.status === "outdated");
+    const custom = fields.filter((entry) => entry.status === "custom");
+    if (!fields.length) {
+      stats.upToDate += 1;
+      continue;
+    }
+    // A copy matched only by name, with nothing recorded as out of date, is most likely not a copy.
+    if (!outdated.length && source.via === "name") continue;
+    const actor = item.parent;
+    rows.push({
+      uuid: item.uuid,
+      itemId: item.id,
+      actorId: actor?.id ?? null,
+      name: item.name,
+      type: item.type,
+      img: item.img,
+      groupKey: actor ? `actor:${actor.id}` : "world",
+      groupLabel: actor ? actor.name : null,
+      groupType: actor ? actor.type : "world",
+      groupOrder: actor ? 1 + Math.max(0, ACTOR_ORDER.indexOf(actor.type)) : 0,
+      sourceUuid: source.doc.uuid,
+      sourceName: source.doc.name,
+      via: source.via,
+      outdated,
+      custom,
+      boxChanges: boxChanges.filter((change) => outdated.some((entry) => entry.id === `${change.box}.wording`)),
+      rename: outdated.some((entry) => entry.id === "name") ? source.doc.name : null,
+    });
+  }
+
+  // The last import's new entries (flagged with its run id as they were created).
+  const run = lastImportRun();
+  const added = new Map();
+  if (run?.id) {
+    for (const doc of maps.docs) {
+      if (doc.flags?.[SYSTEM]?.[ADDED_FLAG] !== run.id) continue;
+      added.set(doc.uuid, addedRow(doc));
+    }
+    // Entries of types no copy has were not read above; their indexes are enough.
+    for (const pack of game.packs.filter((p) => isImportPack(p) && p.documentName === "Item")) {
+      const index = await pack.getIndex({ fields: ["type", `flags.${SYSTEM}.${ADDED_FLAG}`, `flags.${SYSTEM}.ffgimportid`] });
+      for (const entry of index) {
+        if (foundry.utils.getProperty(entry, `flags.${SYSTEM}.${ADDED_FLAG}`) !== run.id) continue;
+        const uuid = pack.getUuid(entry._id);
+        if (added.has(uuid)) continue;
+        added.set(uuid, addedRow({ ...entry, uuid, pack: pack.collection, id: entry._id }));
+      }
+    }
+  }
+
+  onProgress?.({ stage: "done", done: candidates.length, total: candidates.length });
+  return { rows, added: [...added.values()], stats };
+}
+
+function addedRow(doc) {
+  const pack = game.packs.get(doc.pack);
+  const inWorld = game.items.some((item) => item.type === doc.type && item.name === doc.name);
+  return {
+    uuid: doc.uuid,
+    id: doc.id ?? doc._id,
+    name: doc.name,
+    type: doc.type,
+    img: doc.img,
+    pack: doc.pack,
+    packLabel: pack?.metadata?.label ?? doc.pack,
+    importId: doc.flags?.[SYSTEM]?.ffgimportid ?? foundry.utils.getProperty(doc, `flags.${SYSTEM}.ffgimportid`) ?? null,
+    inWorld,
+  };
+}
+
+/* -------------------------------------------- */
+/*  Applying                                    */
+/* -------------------------------------------- */
+
+/** Get (creating as needed) the nested object at `keys` inside an update being built by hand. */
+function branch(update, keys) {
+  let node = update;
+  for (const key of keys) {
+    node[key] ??= {};
+    node = node[key];
+  }
+  return node;
+}
+
+/**
+ * Write a modifier list into an update: the new entries, and every old "attr*" key marked deleted.
+ * Built by hand, never through mergeObject: V14's mergeObject drops deletions (see update-operators.js).
+ */
+function writeModifiers(parent, oldAttrs, newAttrs, removedKeys) {
+  const next = {};
+  for (const [key, attr] of Object.entries(newAttrs ?? {})) {
+    if (key.startsWith("attr")) next[key] = foundry.utils.deepClone(attr);
+  }
+  for (const key of Object.keys(oldAttrs ?? {})) {
+    if (!key.startsWith("attr") || key in next) continue;
+    markDeleted(next, key);
+    removedKeys.add(key);
+  }
+  parent.attributes = next;
+}
+
+/** The pack a talent id belongs to, for a box that records one. */
+function talentPackOf(itemId) {
+  for (const pack of game.packs) {
+    if (pack.documentName === "Item" && pack.index?.has(itemId)) return pack.collection;
+  }
+  return null;
+}
+
+/** The "attr*" modifiers of a quality (an embedded itemmodifier). */
+function qualityAttrs(quality) {
+  return Object.entries(quality?.system?.attributes ?? {}).filter(([key, attr]) => key.startsWith("attr") && attr && typeof attr === "object");
+}
+
+/**
+ * What replacing a copy's qualities means for the effects that apply them. A quality added through the
+ * item sheet brings effects named after its modifier keys, and the data set's version of the same
+ * quality has other keys: such an effect is renamed to the new key, an effect of a quality that is gone
+ * is deleted, and a new quality takes the compendium entry's effect where it has one (a fresh copy
+ * would get exactly that).
+ */
+function qualityEffectPlan(oldQualities, newQualities) {
+  const plan = { renames: [], deletes: [], creates: [] };
+  const incoming = (newQualities ?? []).flatMap((quality) => qualityAttrs(quality)
+    .map(([key, attr]) => ({ key, sig: `${quality?.name}|${attr.modtype}|${attr.mod}`, claimed: false })));
+  for (const quality of oldQualities ?? []) {
+    for (const [key, attr] of qualityAttrs(quality)) {
+      const match = incoming.find((entry) => !entry.claimed && entry.sig === `${quality?.name}|${attr.modtype}|${attr.mod}`);
+      if (match) {
+        match.claimed = true;
+        if (match.key !== key) plan.renames.push({ from: key, to: match.key });
+      } else {
+        plan.deletes.push(key);
+      }
+    }
+  }
+  for (const entry of incoming) {
+    if (!entry.claimed) plan.creates.push(entry.key);
+  }
+  return plan;
+}
+
+/**
+ * The update that gives a copy the compendium's version of some fields.
+ * @returns {{update: object, removedKeys: Set<string>, qualityPlan: ?object}}
+ */
+function buildUpdate(item, info, fieldIds) {
+  const type = item.type;
+  const copy = item.toObject();
+  const fresh = info.data;
+  const update = { _id: item.id };
+  const removedKeys = new Set();
+  let qualityPlan = null;
+  const boxes = BOXES[type];
+  for (const id of fieldIds) {
+    const desc = info.fields.get(id)?.desc;
+    if (!desc) continue;
+    if (desc.box) {
+      const newBox = fresh.system?.[boxes.field]?.[desc.box];
+      const oldBox = copy.system?.[boxes.field]?.[desc.box];
+      if (!newBox || !oldBox) continue;
+      const target = branch(update, ["system", boxes.field, desc.box]);
+      if (desc.part === "wording") {
+        for (const key of boxes.wording) {
+          if (newBox[key] !== undefined) target[key] = foundry.utils.deepClone(newBox[key]);
+          else if (key === "description") target[key] = "";
+        }
+        // A box now holding a different talent links to that talent.
+        if (type === "specialization" && newBox.name !== oldBox.name && newBox.itemId) {
+          target.itemId = newBox.itemId;
+          if (oldBox.pack) target.pack = talentPackOf(newBox.itemId) ?? oldBox.pack;
+        }
+      } else if (desc.part === "layout") {
+        const linkKeys = new Set([...Object.keys(newBox), ...Object.keys(oldBox)].filter((key) => key.startsWith("links-")));
+        for (const key of linkKeys) target[key] = TalentTree._bool(newBox[key]);
+        // a specialization or signature ability box's cost comes from its row, not from what is stored
+        for (const key of type === "forcepower" ? ["cost", "size", "visible"] : ["size", "visible"]) {
+          if (newBox[key] !== undefined) target[key] = newBox[key];
+        }
+      } else if (desc.part === "mods") {
+        writeModifiers(target, oldBox.attributes, newBox.attributes, removedKeys);
+      }
+    } else if (desc.scope) {
+      writeModifiers(branch(update, ["system"]), copy.system?.attributes, fresh.system?.attributes, removedKeys);
+    } else if (desc.path === "name") {
+      update.name = fresh.name;
+    } else {
+      let value = foundry.utils.deepClone(foundry.utils.getProperty(fresh, desc.path));
+      const stored = foundry.utils.getProperty(copy, desc.path);
+      if (desc.kind === "qualities") {
+        // the copy keeps its named qualities when the compendium cannot vouch for them (namedQualities)
+        if (!namedQualities) {
+          value = [...foundry.utils.deepClone((stored ?? []).filter((q) => !isUniqueQuality(q))), ...(value ?? []).filter(isUniqueQuality)];
+        }
+        qualityPlan = qualityEffectPlan(copy.system?.itemmodifier, value);
+      }
+      // An object field (career skills, uplinks) is replaced, not merged into.
+      if (value && typeof value === "object" && !Array.isArray(value)) markRemovedKeys(stored, value);
+      const keys = desc.path.split(".");
+      const last = keys.pop();
+      branch(update, keys)[last] = value;
+    }
+  }
+  return { update, removedKeys, qualityPlan };
+}
+
+/**
+ * Rebuild a copy's modifier effects after its modifier lists or qualities were replaced, with the
+ * system's own code.
+ * @param {Item} item - the copy, already updated
+ * @param {Set<string>} removedKeys - modifier keys the update removed
+ * @param {?object} qualityPlan - from qualityEffectPlan, when the qualities were replaced
+ * @param {Item} source - the compendium entry
+ */
+async function syncEffects(item, removedKeys, qualityPlan, source) {
+  const used = new Set(ModifierHelpers.attributeScopes(item).flatMap((scope) => Object.keys(scope.attrs ?? {})));
+  for (const quality of item.system?.itemmodifier ?? []) {
+    for (const [key] of qualityAttrs(quality)) used.add(key);
+  }
+  for (const attachment of item.system?.itemattachment ?? []) {
+    for (const key of Object.keys(attachment?.system?.attributes ?? {})) used.add(key);
+    for (const quality of attachment?.system?.itemmodifier ?? []) {
+      for (const [key] of qualityAttrs(quality)) used.add(key);
+    }
+  }
+  const stale = new Set(item.effects.filter((effect) => removedKeys.has(effect.name) && !used.has(effect.name)).map((effect) => effect.id));
+  if (qualityPlan) {
+    for (const { from, to } of qualityPlan.renames) {
+      const effect = item.effects.find((e) => e.name === from);
+      if (effect && !item.effects.some((e) => e.name === to)) await effect.update({ name: to });
+    }
+    for (const key of qualityPlan.deletes) {
+      if (used.has(key)) continue;
+      for (const effect of item.effects.filter((e) => e.name === key)) stale.add(effect.id);
+    }
+    const toCreate = [];
+    for (const key of qualityPlan.creates) {
+      if (item.effects.some((e) => e.name === key)) continue;
+      const model = source?.effects?.find((e) => e.name === key);
+      const changes = foundry.utils.deepClone(model?._source?.changes ?? []);
+      if (changes.length) toCreate.push({ name: key, img: item.img, changes, disabled: false });
+    }
+    if (toCreate.length) await item.createEmbeddedDocuments("ActiveEffect", toCreate);
+  }
+  if (stale.size) await item.deleteEmbeddedDocuments("ActiveEffect", [...stale]);
+  await ModifierHelpers.reconcileAttributeEffects(item);
+  if (item.isEmbedded && ["weapon", "armour", "gear"].includes(item.type) && typeof item._syncEquipEffects === "function") {
+    // equip gating, and (through syncAEStatus) quality effects scaled by rank
+    await item._syncEquipEffects();
+  } else if (BOXES[item.type] || ["weapon", "armour"].includes(item.type)) {
+    await ItemHelpers.syncAEStatus(item, item.getEmbeddedCollection("ActiveEffect"));
+  }
+}
+
+/** Modifier keys of an item that should have an effect but have none. */
+function missingEffects(item) {
+  const missing = [];
+  for (const scope of ModifierHelpers.attributeScopes(item)) {
+    for (const [key, attr] of Object.entries(scope.attrs ?? {})) {
+      if (!key.startsWith("attr") || typeof attr?.mod !== "string" || !attr?.modtype) continue;
+      let applies = false;
+      try {
+        applies = (ModifierHelpers.explodeMod(attr.modtype, attr.mod, item.type) ?? [])
+          .some((mod) => ModifierHelpers.getModKeyPath(mod.modType, mod.mod));
+      } catch (err) {
+        applies = false;
+      }
+      if (applies && !item.effects.some((effect) => effect.name === key)) missing.push(key);
+    }
+  }
+  return [...new Set(missing)];
+}
+
+/**
+ * Apply chosen updates.
+ * @param {Array<{uuid: string, sourceUuid: string, fieldIds: string[]}>} requests
+ * @param {object} [options]
+ * @param {Function} [options.onProgress] - called with `{done, total}`
+ * @returns {Promise<{updated: number, failed: Array<{uuid, name, reason}>}>}
+ */
+export async function applyCopyUpdates(requests, { onProgress } = {}) {
+  refreshQualityMode();
+  const cache = new Map();
+  const failed = [];
+  let updated = 0;
+
+  // One batched write per actor, then one for the Items directory.
+  const groups = new Map();
+  for (const request of requests) {
+    const item = await fromUuid(request.uuid);
+    const source = await fromUuid(request.sourceUuid);
+    if (!item || !source) {
+      failed.push({ uuid: request.uuid, name: request.name ?? request.uuid, reason: "missing" });
+      continue;
+    }
+    const key = item.parent ? item.parent.uuid : "world";
+    if (!groups.has(key)) groups.set(key, { actor: item.parent ?? null, jobs: [] });
+    groups.get(key).jobs.push({ item, info: sourceInfo(source, cache), fieldIds: request.fieldIds, request });
+  }
+
+  const total = requests.length;
+  let done = failed.length;
+  for (const { actor, jobs } of groups.values()) {
+    const built = jobs.map((job) => ({ ...job, ...buildUpdate(job.item, job.info, job.fieldIds) }));
+    try {
+      const updates = built.map((job) => job.update);
+      if (actor) await actor.updateEmbeddedDocuments("Item", updates, { ffgCopySync: true });
+      else await CONFIG.Item.documentClass.updateDocuments(updates, { ffgCopySync: true });
+    } catch (err) {
+      CONFIG.logger?.error?.("Import review: an update failed", err);
+      for (const job of built) failed.push({ uuid: job.item.uuid, name: job.item.name, reason: err.message ?? String(err) });
+      done += built.length;
+      onProgress?.({ done, total });
+      continue;
+    }
+    let anyTree = false;
+    for (const job of built) {
+      const item = actor ? actor.items.get(job.item.id) : game.items.get(job.item.id);
+      try {
+        if (!item) throw new Error("gone after the update");
+        await syncEffects(item, job.removedKeys, job.qualityPlan, job.info.doc);
+        if (item.type === "specialization") anyTree = true;
+        // Verify: every field asked for now matches the compendium, and no modifier lacks its effect.
+        const after = compare(item.toObject(), job.info);
+        const still = after.fields.filter((entry) => job.fieldIds.includes(entry.id)).map((entry) => entry.id);
+        const noEffect = missingEffects(item);
+        if (still.length || noEffect.length) {
+          const reasons = [];
+          if (still.length) reasons.push(`still differs: ${still.join(", ")}`);
+          if (noEffect.length) reasons.push(`modifiers without an effect: ${noEffect.join(", ")}`);
+          failed.push({ uuid: item.uuid, name: item.name, reason: reasons.join("; "), request: job.request });
+        } else {
+          updated += 1;
+        }
+      } catch (err) {
+        CONFIG.logger?.error?.(`Import review: could not finish ${job.item.name}`, err);
+        failed.push({ uuid: job.item.uuid, name: job.item.name, reason: err.message ?? String(err), request: job.request });
+      }
+      done += 1;
+      if (done % 10 === 0) onProgress?.({ done, total });
+    }
+    // Which copy of an unranked talent learned in several trees applies is decided per actor.
+    if (actor && anyTree) {
+      try {
+        await ItemHelpers.syncActorTreeAEs(actor);
+      } catch (err) {
+        CONFIG.logger?.warn?.(`Import review: syncActorTreeAEs failed for ${actor.name}`, err);
+      }
+    }
+  }
+  onProgress?.({ done: total, total });
+  return { updated, failed };
+}
+
+/**
+ * Delete entries an import added back from their compendiums, and remember them so later imports skip them.
+ * @param {Array<{uuid: string}>} entries
+ * @returns {Promise<number>} how many were deleted
+ */
+export async function deleteAddedEntries(entries) {
+  const byPack = new Map();
+  for (const entry of entries) {
+    const pack = game.packs.get(entry.pack ?? foundry.utils.parseUuid(entry.uuid)?.collection?.collection);
+    if (!pack || !isImportPack(pack)) continue;
+    if (!byPack.has(pack)) byPack.set(pack, []);
+    byPack.get(pack).push(entry);
+  }
+  let deleted = 0;
+  for (const [pack, list] of byPack.entries()) {
+    for (const entry of list) {
+      if (entry.importId) rememberDeleted(pack.collection, entry.importId, entry.name);
+    }
+    const ids = list.map((entry) => {
+      const parsed = foundry.utils.parseUuid(entry.uuid);
+      return entry.id ?? parsed?.documentId ?? parsed?.id;
+    }).filter(Boolean);
+    await pack.documentClass.deleteDocuments(ids, { pack: pack.collection });
+    deleted += ids.length;
+  }
+  return deleted;
+}
+
+/**
+ * Copy new compendium entries into the Items directory, in a folder named after today.
+ * @param {Array<{uuid: string}>} entries
+ * @param {string} folderName
+ * @returns {Promise<number>} how many were copied
+ */
+export async function copyAddedToWorld(entries, folderName) {
+  if (!entries.length) return 0;
+  let folder = game.folders.find((f) => f.type === "Item" && f.name === folderName && !f.folder);
+  if (!folder) folder = await Folder.create({ name: folderName, type: "Item" });
+  const data = [];
+  for (const entry of entries) {
+    const doc = await fromUuid(entry.uuid);
+    if (!doc) continue;
+    const copy = game.items.fromCompendium(doc);
+    copy.folder = folder.id;
+    data.push(copy);
+  }
+  if (data.length) await CONFIG.Item.documentClass.createDocuments(data);
+  return data.length;
+}

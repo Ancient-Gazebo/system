@@ -167,11 +167,13 @@ export default class EncounterRecovery {
         </li>`
       )
       .join("");
+    // The title is not an <h3>: Chat Portrait takes an h3 plus an <img> for an item card and
+    // moves the first image (the top row's portrait) into the heading.
     await ChatMessage.create({
       speaker: { alias: game.i18n.localize("SWFFG.EncounterRecovery.Card.Speaker") },
       content: `
         <div class="ffg-recovery-card" data-encounter="${encounter}">
-          <h3><i class="fa-solid fa-flag-checkered"></i> ${loc("SWFFG.EncounterRecovery.Card.Title")}</h3>
+          <div class="ffg-recovery-title" role="heading" aria-level="3"><i class="fa-solid fa-flag-checkered"></i> ${loc("SWFFG.EncounterRecovery.Card.Title")}</div>
           <p>${loc("SWFFG.EncounterRecovery.Card.Hint")}</p>
           <ul>${rows}</ul>
         </div>`,

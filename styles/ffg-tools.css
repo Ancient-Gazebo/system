@@ -1982,9 +1982,19 @@ body > .ffg-combat-carousel {
   font-weight: 600;
 }
 
-.ffg-recovery-card h3 {
+/* Old cards kept the <h3>; new ones use a div styled the same, out of Chat Portrait's reach. */
+.ffg-recovery-card h3,
+.ffg-recovery-card .ffg-recovery-title {
   margin: 0 0 4px;
   border-bottom: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+}
+.ffg-recovery-card .ffg-recovery-title {
+  font-family: var(--font-h3);
+  font-size: var(--font-h3-size);
+  font-weight: 700;
+  line-height: 1;
+  padding-bottom: 2px;
+  color: var(--color-text-primary);
 }
 .ffg-recovery-card p {
   margin: 0 0 6px;

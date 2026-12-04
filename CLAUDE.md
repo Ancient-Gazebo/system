@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `5.0.8`, compatibility minimum 13 /
+(`system.json`: id `starwarsffg`, version `5.0.9`, compatibility minimum 13 /
 verified `"14.370"` — it runs on **both V13 and V14**). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -186,6 +186,9 @@ npx eslint modules
   drops it. Apply Damage / Apply Crit are caught by one capture-phase listener
   per document (`helpers/attack-card-buttons.js`); give any new card button the
   same treatment.
+- **No `<h3>` in a chat card that has pictures.** Chat Portrait (installed in the user's worlds)
+  takes any `.message-content h3` plus `img` for an item card and moves the first image into the
+  heading. Use a styled `div` title instead (see the Encounter Over card, `.ffg-recovery-title`).
 - **A ChatMessage's flags keep only plain data.** A class instance in them (a `DicePoolFFG`) is stored
   as `{}`, and a sheet's render context (what the roll dialog gets as `roll.data`) makes creating the
   message throw ("Cannot assign to read only property 'window'"). Store a JSON copy, and references

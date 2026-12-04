@@ -7,9 +7,13 @@
  * right-click context menu of the public card.
  */
 import { applyToTargetActor } from "./gm-bridge.js";
+import IonRules from "./ion.js";
 import { attackTarget, ownTargetsOnly, playersMayApply } from "./attack-target.js";
 import WeaponQualities, { hasFixedDamage } from "./weapon-qualities.js";
 import { strainTrack } from "./status-effects.js";
+import TwoWeapon from "./two-weapon.js";
+import Ramming from "./ramming.js";
+import { escapeHTML } from "./html.js";
 
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
 
@@ -29,6 +33,73 @@ const BLOCK_TIERS = [
 /** Strain the defender pays per use of Block / Deflect. 3 is the printed cost;
  * unarmed Block is 2, and 1 is left available for further talent reductions. */
 const STRAIN_PER_USE_OPTIONS = [3, 2, 1];
+
+/**
+ * How a weapon's damage meets a target's soak: Pierce / Breach ranks and the scale rules between
+ * personal and vehicle weapons and targets. Used by Apply Damage and by Blast (helpers/blast.js).
+ * @param {object} itemData           the weapon copy the attack card embeds
+ * @param {boolean} isVehicleTarget
+ * @returns {{isVehicleTarget: boolean, armourMultiplier: number, scaleDamageMultiplier: number,
+ *   scaleDownDivisor: number, pierceRanks: number, breachRanks: number, autoPierce: number}}
+ */
+export function scaleProfile(itemData, isVehicleTarget) {
+  const itemSystem = itemData?.system || {};
+  // The rendered qualities live at system.doNotSubmit.qualities with computed
+  // totalRanks (including attachment stacking). Names may carry a suffix like
+  // " Quality" (e.g. "Pierce Quality"); substring match handles both forms.
+  const qualities = itemSystem.doNotSubmit?.qualities || [];
+  let pierceRanks = 0;
+  let breachRanks = 0;
+  for (const q of qualities) {
+    const name = (q?.name || "").toLowerCase();
+    const ranks = Number(q?.totalRanks ?? 0) || 0;
+    if (name.includes("pierce")) pierceRanks += ranks;
+    else if (name.includes("breach")) breachRanks += ranks;
+  }
+  // Scale. A vehicle's Armour is not soak in the same units: against a personal-scale weapon
+  // each point of Armour is worth 10 soak, while a ship-scale weapon trades with it 1:1 (a
+  // 6-damage ship weapon against 2 Armour deals 4). Previously the raw Armour value was used as
+  // soak for both, so personal weapons chewed through vehicles as if Armour 2 were soak 2.
+  //
+  // The two mitigating qualities are not interchangeable here either:
+  //   Breach X - ignores X points of Armour (equivalently 10 soak per rank).
+  //   Pierce X - ignores X soak, and does NOT reduce Armour at all.
+  // So against a vehicle only Breach applies, and it is subtracted from Armour BEFORE the scale
+  // multiplier. Against a personal-scale target the existing behaviour is correct: Breach is
+  // worth 10 soak per rank and stacks with Pierce.
+  const isShipScaleWeapon = itemData.type === "shipweapon";
+  // House rule: a personal weapon can be flagged to deal vehicle-scale damage TO VEHICLES
+  // (sheet options -> "Counts as a vehicle weapon", personal weapons only). Deliberately scoped
+  // to vehicle targets: the flag is about punching through Armour, not about the weapon becoming
+  // a starship cannon, so it must not pick up the x5 multiplier against people below.
+  const countsAsVehicleWeapon =
+    itemData.type === "weapon" && !!itemData.flags?.starwarsffg?.config?.countsAsVehicleWeapon;
+  const vehicleScaleVsVehicle = isShipScaleWeapon || countsAsVehicleWeapon;
+  const armourMultiplier = isVehicleTarget ? (vehicleScaleVsVehicle ? 1 : 10) : 1;
+  // Crossing scales in either direction:
+  //   ship weapon -> personal target: damage x5.
+  //   personal weapon -> vehicle: 10 unsoaked damage per point of Hull Trauma / System Strain,
+  //     so a hit that gets fewer than 10 past Armour does nothing at all.
+  // Same-scale attacks leave both of these at 1.
+  // Note the asymmetry: the scale-UP check uses isShipScaleWeapon (a genuine ship weapon), while
+  // the vehicle-facing scale-DOWN uses vehicleScaleVsVehicle so the house-rule flag counts.
+  const scaleDamageMultiplier = !isVehicleTarget && isShipScaleWeapon ? 5 : 1;
+  const scaleDownDivisor = isVehicleTarget && !vehicleScaleVsVehicle ? 10 : 1;
+  const autoPierce = isVehicleTarget ? breachRanks : pierceRanks + 10 * breachRanks;
+  return { isVehicleTarget, armourMultiplier, scaleDamageMultiplier, scaleDownDivisor, pierceRanks, breachRanks, autoPierce };
+}
+
+/**
+ * Damage one hit lands after soak, in the scale rules of scaleProfile.
+ * @returns {{unsoaked: number, applied: number, effectiveSoak: number, scaledDamage: number}}
+ */
+export function resolveHitDamage(damage, soak, pierce, profile, mitigation = 0) {
+  const scaledDamage = damage * profile.scaleDamageMultiplier;
+  const effectiveSoak = Math.max(0, soak - pierce) * profile.armourMultiplier;
+  const unsoaked = Math.max(0, Math.max(0, scaledDamage - mitigation) - effectiveSoak);
+  const applied = profile.scaleDownDivisor > 1 ? Math.floor(unsoaked / profile.scaleDownDivisor) : unsoaked;
+  return { unsoaked, applied, effectiveSoak, scaledDamage };
+}
 
 export class ApplyDamage {
   /** Apply Damage dialogs currently open, by message id, so repeated clicks on the chat button
@@ -143,12 +214,27 @@ export class ApplyDamage {
    * Resolve the weapon and the targeted token, open the dialog, perform the
    * damage math on Apply, and post the chat messages.
    * @param {ChatMessage} message
+   * @param {?("primary"|"second")} [weapon]  which weapon of a two-weapon attack; asked when not given
    */
-  static async show(message) {
+  static async show(message, weapon = null) {
     if (ApplyDamage._openDialogs.has(message.id)) {
       ApplyDamage._openDialogs.get(message.id)?.bringToFront?.();
       return;
     }
+
+    // A two-weapon attack (helpers/two-weapon.js): each weapon's hits are applied on their own, with
+    // that weapon's damage and qualities, so ask which one first.
+    const pair = TwoWeapon.of(message);
+    if (pair && !weapon) {
+      ApplyDamage._openDialogs.set(message.id, null);
+      try {
+        weapon = await TwoWeapon.pickWeapon(message, "damage");
+      } finally {
+        ApplyDamage._openDialogs.delete(message.id);
+      }
+      if (!weapon) return;
+    }
+    const second = Boolean(pair) && weapon === "second";
 
     // The weapon attack chat message embeds the rendered/adjusted weapon data
     // directly on the roll (see modules/dice/roll.js render() — it assigns
@@ -156,7 +242,7 @@ export class ApplyDamage {
     // doNotSubmit.qualities with totalRanks and damage.adjusted, so we don't
     // need to re-resolve the live item via fromUuid — which can fail when the
     // item lived on an unlinked-token actor or was deleted.
-    const itemData = message.rolls?.[0]?.data;
+    const itemData = second ? pair.data : message.rolls?.[0]?.data;
     if (!itemData) {
       ui.notifications.warn(game.i18n.localize("SWFFG.ApplyDamage.ItemMissing"));
       return;
@@ -168,8 +254,23 @@ export class ApplyDamage {
       ui.notifications.warn(game.i18n.localize(ownTargetsOnly(message) ? "SWFFG.ApplyDamage.NoOwnTarget" : "SWFFG.ApplyDamage.NoTarget"));
       return;
     }
+    // Spitfire, Guns Blazing (Improved), and a hit going somewhere it may not reach
+    const twoWeaponNotes = pair ? TwoWeapon.damageNotes(message, second ? "second" : "primary", target, itemData) : [];
     const a = target.actor;
     const type = a?.type;
+    // a vehicle's ram (helpers/ramming.js): people and creatures only, and not after the driver took the Critical instead
+    const ram = Ramming.of(message);
+    if (ram) {
+      // held open while it may ask, so a second click cannot stack a second dialog behind the question
+      ApplyDamage._openDialogs.set(message.id, null);
+      let go;
+      try {
+        go = await Ramming.checkDamage(message, a);
+      } finally {
+        ApplyDamage._openDialogs.delete(message.id);
+      }
+      if (!go) return;
+    }
 
     let woundLabel, strainLabel, soakValue, soakWord, woundPath, strainPath, canChoosePool;
     if (type === "vehicle") {
@@ -212,49 +313,8 @@ export class ApplyDamage {
     const successes = hasFixedDamage(itemData) ? 0 : Number(message.rolls?.[0]?.ffg?.success) || 0;
     const autoDamage = baseDamage + successes;
 
-    // The rendered qualities live at system.doNotSubmit.qualities with computed
-    // totalRanks (including attachment stacking). Names may carry a suffix like
-    // " Quality" (e.g. "Pierce Quality"); substring match handles both forms.
-    const qualities = itemSystem.doNotSubmit?.qualities || [];
-    let pierceRanks = 0;
-    let breachRanks = 0;
-    for (const q of qualities) {
-      const name = (q?.name || "").toLowerCase();
-      const ranks = Number(q?.totalRanks ?? 0) || 0;
-      if (name.includes("pierce")) pierceRanks += ranks;
-      else if (name.includes("breach")) breachRanks += ranks;
-    }
-    // Scale. A vehicle's Armour is not soak in the same units: against a personal-scale weapon
-    // each point of Armour is worth 10 soak, while a ship-scale weapon trades with it 1:1 (a
-    // 6-damage ship weapon against 2 Armour deals 4). Previously the raw Armour value was used as
-    // soak for both, so personal weapons chewed through vehicles as if Armour 2 were soak 2.
-    //
-    // The two mitigating qualities are not interchangeable here either:
-    //   Breach X - ignores X points of Armour (equivalently 10 soak per rank).
-    //   Pierce X - ignores X soak, and does NOT reduce Armour at all.
-    // So against a vehicle only Breach applies, and it is subtracted from Armour BEFORE the scale
-    // multiplier. Against a personal-scale target the existing behaviour is correct: Breach is
-    // worth 10 soak per rank and stacks with Pierce.
-    const isVehicleTarget = type === "vehicle";
-    const isShipScaleWeapon = itemData.type === "shipweapon";
-    // House rule: a personal weapon can be flagged to deal vehicle-scale damage TO VEHICLES
-    // (sheet options -> "Counts as a vehicle weapon", personal weapons only). Deliberately scoped
-    // to vehicle targets: the flag is about punching through Armour, not about the weapon becoming
-    // a starship cannon, so it must not pick up the x5 multiplier against people below.
-    const countsAsVehicleWeapon =
-      itemData.type === "weapon" && !!itemData.flags?.starwarsffg?.config?.countsAsVehicleWeapon;
-    const vehicleScaleVsVehicle = isShipScaleWeapon || countsAsVehicleWeapon;
-    const armourMultiplier = isVehicleTarget ? (vehicleScaleVsVehicle ? 1 : 10) : 1;
-    // Crossing scales in either direction:
-    //   ship weapon -> personal target: damage x5.
-    //   personal weapon -> vehicle: 10 unsoaked damage per point of Hull Trauma / System Strain,
-    //     so a hit that gets fewer than 10 past Armour does nothing at all.
-    // Same-scale attacks leave both of these at 1.
-    // Note the asymmetry: the scale-UP check uses isShipScaleWeapon (a genuine ship weapon), while
-    // the vehicle-facing scale-DOWN uses vehicleScaleVsVehicle so the house-rule flag counts.
-    const scaleDamageMultiplier = !isVehicleTarget && isShipScaleWeapon ? 5 : 1;
-    const scaleDownDivisor = isVehicleTarget && !vehicleScaleVsVehicle ? 10 : 1;
-    const autoPierce = isVehicleTarget ? breachRanks : pierceRanks + 10 * breachRanks;
+    // Pierce / Breach and the scale rules (shared with Blast, see scaleProfile below)
+    const { isVehicleTarget, armourMultiplier, scaleDamageMultiplier, scaleDownDivisor, autoPierce } = scaleProfile(itemData, type === "vehicle");
 
     const damageLabel = game.i18n.localize("SWFFG.ApplyDamage.DamagePerHit");
     const hitsLabel = game.i18n.localize("SWFFG.ApplyDamage.Hits");
@@ -286,12 +346,21 @@ export class ApplyDamage {
          <div><strong>${woundLabel}</strong></div>`;
     // Extra hits bought from Spend Results (Auto-fire, Linked) are resolved as their own hits here,
     // each against soak, which is exactly what the Hits field already does.
-    const defaultHits = 1 + (Math.max(0, parseInt(message.getFlag(game.system.id, "spend")?.extraHits, 10)) || 0);
+    let defaultHits = 1 + (Math.max(0, parseInt(message.getFlag(game.system.id, "spend")?.extraHits, 10)) || 0);
+    // A two-weapon attack counts each weapon's hits apart, and what Apply Damage has applied of them,
+    // so hits shared out between targets (Spitfire) default to the ones still to go.
+    if (pair) {
+      const hits = TwoWeapon.hits(message);
+      defaultHits = second ? Math.max(1, hits.second - hits.appliedSecond) : Math.max(1, hits.primary - hits.appliedPrimary);
+    }
 
     const blockOptions = BLOCK_TIERS.map((t) => `<option value="${t.value}">${game.i18n.localize(t.label)}</option>`).join("");
     const strainOptions = STRAIN_PER_USE_OPTIONS.map((n) => `<option value="${n}">${n}</option>`).join("");
 
-    const content = `
+    const notes = twoWeaponNotes
+      .map((note) => `<p style="margin:0 0 6px;${note.warning ? " color:#b5651d;" : ""}"><i class="fa-solid ${note.warning ? "fa-triangle-exclamation" : "fa-circle-info"}"></i> ${escapeHTML(note.text)}</p>`)
+      .join("");
+    const content = `${notes}
       <div style="display:grid; grid-template-columns: 170px 1fr; gap:6px 10px; align-items:center;">
         ${poolRow}
         <label>${hitsLabel}:</label>
@@ -511,6 +580,11 @@ export class ApplyDamage {
               content: publicContent,
               flags: { [game.system.id]: { damageBreakdown: breakdown } },
             });
+            if (pair) await TwoWeapon.recordApplied(message, second ? "second" : "primary", hits);
+            // the ram's damage is taken, so its Critical in place of it no longer is
+            if (ram) await Ramming.mark(message, "damage");
+            // damage through to a vehicle lets a personal Ion weapon hit a component (helpers/ion.js)
+            if (applied > 0 && a.type === "vehicle") await IonRules.recordVehicleDamage(message, a);
           },
         },
         {

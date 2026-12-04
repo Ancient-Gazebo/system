@@ -351,6 +351,8 @@ export default class RollRequestApp extends HandlebarsApplicationMixin(Applicati
       fear: request.fear ?? null,
       // so does a fall's softening check (helpers/hazards.js)
       hazard: request.hazard ?? null,
+      // and an Ion check (helpers/ion.js): the item at stake, shut down on a failure
+      ion: request.ion ?? null,
     };
 
     const dice = document.createElement("div");
@@ -362,7 +364,7 @@ export default class RollRequestApp extends HandlebarsApplicationMixin(Applicati
 
     const content = `
       <div class="ffg-roll-request-card">
-        <div class="ffg-rr-card-title"><i class="fa-solid ${data.fear ? "fa-face-scream" : "fa-dice"}"></i> ${escapeHTML(game.i18n.localize(data.fear ? "SWFFG.FearCheck.Card.Request" : "SWFFG.RollRequest.Card.Title"))}</div>
+        <div class="ffg-rr-card-title"><i class="fa-solid ${data.fear ? "fa-face-scream" : data.ion ? "fa-bolt" : "fa-dice"}"></i> ${escapeHTML(game.i18n.localize(data.fear ? "SWFFG.FearCheck.Card.Request" : data.ion ? "SWFFG.Ion.RequestTitle" : "SWFFG.RollRequest.Card.Title"))}</div>
         <div class="ffg-rr-card-body">
           <img src="${escapeHTML(actor?.img ?? "icons/svg/mystery-man.svg")}" alt="" />
           <div>
@@ -390,6 +392,10 @@ export default class RollRequestApp extends HandlebarsApplicationMixin(Applicati
     if (request?.fear) {
       const { default: FearCheck } = await import("./fear-check.js");
       return FearCheck.openRoll(request);
+    }
+    if (request?.ion) {
+      const { default: IonRules } = await import("../helpers/ion.js");
+      return IonRules.openRoll(request);
     }
     if (request?.hazard) {
       const { default: Hazards } = await import("../helpers/hazards.js");

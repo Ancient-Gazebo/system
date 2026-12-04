@@ -89,6 +89,8 @@ const APPLY_EVENT = "ffgApplyToTarget";
  * @param {boolean} [op.onceEffects] For "roll-costs": delete the actor's one-time statuses.
  * @param {boolean} [op.actionStrain] For "roll-costs": charge At the Brink's strain, if it is due.
  * @param {string} [op.ammoItemId]   For "roll-costs": the weapon (on this actor) that fired one round.
+ * @param {string} [op.itemId]       For "ion-item": a weapon, armour or gear item on this actor.
+ * @param {?object} [op.state]       For "ion-item": `{encounter, time}` to shut it down, null to bring it back.
  * @returns {Promise<void>}
  */
 async function performApply(actor, op) {
@@ -142,6 +144,13 @@ async function performApply(actor, op) {
     if (actor.type === "vehicle" && op.state && typeof op.state === "object") await actor.setFlag("starwarsffg", "vehiclePilot", op.state);
   } else if (op.type === "roll-costs") {
     await spendRollCosts(actor, op);
+  } else if (op.type === "ion-item") {
+    // an Ion hit shutting an item down, or a repair bringing it back (helpers/ion.js); only that flag
+    const item = actor.items.get(op.itemId);
+    if (item && ["weapon", "armour", "gear"].includes(item.type)) {
+      const state = op.state && typeof op.state === "object" ? { encounter: Number(op.state.encounter) || 1, time: Number(op.state.time) || Date.now() } : null;
+      await item.update({ "flags.starwarsffg.ionDisabled": state });
+    }
   }
 }
 

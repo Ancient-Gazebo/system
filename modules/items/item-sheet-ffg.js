@@ -762,6 +762,15 @@ export class ItemSheetFFG extends FFGDocumentSheet {
           type: "Boolean",
           default: false,
         });
+        // Ion house rules (helpers/ion.js): the item can still be the one an Ion hit lands on, to no effect
+        if (game.settings.get("starwarsffg", "enableIonRules")) {
+          this.sheetoptions.register("ionResistant", {
+            name: game.i18n.localize("SWFFG.SheetOptions2.ionResistant.Name"),
+            hint: game.i18n.localize("SWFFG.SheetOptions2.ionResistant.Hint"),
+            type: "Boolean",
+            default: false,
+          });
+        }
       }
 
       // Personal weapons only. Ship weapons are already vehicle-scale, and gear/armour deal no

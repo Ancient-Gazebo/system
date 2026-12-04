@@ -7,8 +7,16 @@
   {{!-- One-attack changes from the roll dialog's Attack Boosts (helpers/attack-boosts.js); the numbers below include them. --}}
   <div class="ffg-attack-boost-line"><i class="fa-solid fa-bolt"></i> <span>{{system.flags.starwarsffg.attackBoosts.summary}}{{#if system.flags.starwarsffg.attackBoosts.note}} <em>({{system.flags.starwarsffg.attackBoosts.note}})</em>{{/if}}</span></div>
   {{/if}}
+  {{#if system.flags.starwarsffg.critReduction.summary}}
+  {{!-- Sorry About the Mess against a target that had not acted yet (helpers/first-strike.js); the Critical below includes it. --}}
+  <div class="ffg-attack-boost-line"><i class="fa-solid fa-hourglass-start"></i> <span>{{system.flags.starwarsffg.critReduction.summary}}</span></div>
+  {{/if}}
   {{#if ffg.success}}
-  {{#if system.flags.starwarsffg.fixedDamage}}
+  {{#if system.flags.starwarsffg.ram}}
+  {{!-- A vehicle's ram (helpers/ramming.js): Speed x 5 (+5 per silhouette above 1) + successes; no Critical rating. --}}
+  <h4 class="item-damage">{{localize "SWFFG.ItemsDamage"}}: <input class="damage-value" type="text" value="{{system.system.damage.value}} + {{ffg.success}} = {{math system.system.damage.value '+' ffg.success}}" disabled /></h4>
+  <h4 class="item-critical">{{localize "SWFFG.WeaponCardCritical"}}: <span class="ffg-ram-crit">{{system.flags.starwarsffg.ram.critLabel}}</span></h4>
+  {{else if system.flags.starwarsffg.fixedDamage}}
   {{!-- A device built by Improvised Detonation: its damage already counts the check that built it. --}}
   <h4 class="item-damage">{{localize "SWFFG.ItemsDamage"}}: <input class="damage-value" type="text" value="{{#iff system.system.damage.adjusted '!=' 0 }}{{system.system.damage.adjusted}}{{else}}{{system.system.damage.value}}{{/iff}}" disabled /></h4>
   <h4 class="item-critical">{{localize "SWFFG.WeaponCardCritical"}}: <input class="damage-value" type="text" value="{{#iff system.system.crit.adjusted '!=' 0 }}{{system.system.crit.adjusted}}{{else}}{{system.system.crit.value}}{{/iff}}" disabled /></h4>
@@ -18,6 +26,28 @@
   {{#iff system.system.damage.adjusted '==' 0 }}<h4 class="item-damage">{{localize "SWFFG.ItemsDamage"}}: <input class="damage-value" type="text" value="{{system.system.damage.value}} + {{ffg.success}} = {{math system.system.damage.value '+' ffg.success}}" disabled /></h4>
   <h4 class="item-critical">{{localize "SWFFG.WeaponCardCritical"}}: <input class="damage-value" type="text" value="{{system.system.crit.value}}" disabled /></h4>{{/iff}}
   {{/if}}
+  {{#if twoWeapon}}
+  {{!-- Two-Weapon Combat (helpers/two-weapon.js): the second weapon hits once its hit is bought on Spend Results. --}}
+  <div class="ffg-two-weapon-card">
+    <div class="ffg-two-weapon-title"><i class="fa-regular fa-hand"></i> <span>{{localize "SWFFG.TwoWeapon.Card.Second"}}: <strong>{{twoWeapon.name}}</strong></span></div>
+    <h4 class="item-damage">{{localize "SWFFG.ItemsDamage"}}: <input class="damage-value" type="text" value="{{twoWeapon.damage}}" disabled /></h4>
+    <h4 class="item-critical">{{localize "SWFFG.WeaponCardCritical"}}: <input class="damage-value" type="text" value="{{twoWeapon.crit}}" disabled /></h4>
+    <div class="ffg-two-weapon-cost">{{{ffgDiceSymbols twoWeapon.cost}}}</div>
+    {{#if twoWeapon.critNote}}<div class="ffg-two-weapon-cost"><i class="fa-solid fa-hourglass-start"></i> {{twoWeapon.critNote}}</div>{{/if}}
+    {{#if twoWeapon.gunsBlazing}}<div class="ffg-two-weapon-cost">{{twoWeapon.gunsBlazing}}</div>{{/if}}
+    {{#if twoWeapon.qualities.length}}
+    <div class="specials">
+      <h5>
+        {{#each twoWeapon.qualities as |item id|}}
+          <div class="item-pill-hover hover-tooltip" data-item-type="itemmodifier" data-item-embed-name="{{ name }}" data-item-embed-img="{{ item.img }}" data-desc="{{ item.description }}" data-item-ranks="{{ item.totalRanks }}" data-tooltip="Loading...">
+            {{{name}}} {{ item.totalRanks }}
+          </div>
+        {{/each}}
+      </h5>
+    </div>
+    {{/if}}
+  </div>
+  {{/if}}
   <div class="ffg-chat-actions">
     <button type="button" class="ffg-apply-damage">
       <i class="fas fa-burst"></i> {{localize "SWFFG.ApplyDamage.Button"}}
@@ -25,9 +55,30 @@
     <button type="button" class="ffg-apply-crit">
       <i class="fas fa-skull-crossbones"></i> {{localize "SWFFG.ApplyCrit.Button"}}
     </button>
+    {{#if blast}}
+    {{!-- removed by the render hook until Blast is activated on Spend Results (helpers/blast.js) --}}
+    <button type="button" class="ffg-apply-blast">
+      <i class="fas fa-explosion"></i> {{localize "SWFFG.Blast.Button"}}
+    </button>
+    {{/if}}
+    {{#if ion}}
+    {{!-- Ion house rules (helpers/ion.js): the hit's effect on equipment, cybernetics or a vehicle's components --}}
+    <button type="button" class="ffg-apply-ion">
+      <i class="fas fa-bolt"></i> {{localize "SWFFG.Ion.Button"}}
+    </button>
+    {{/if}}
   </div>
   {{else}}
   <h4 class="item-miss">Miss!</h4>
+  {{#if twoWeapon}}<div class="ffg-two-weapon-title"><i class="fa-regular fa-hand"></i> <span>{{localize "SWFFG.TwoWeapon.Card.Second"}}: <strong>{{twoWeapon.name}}</strong></span></div>{{/if}}
+  {{#if blast}}
+  {{!-- Blast can be activated on a miss (3 advantage); removed by the render hook until it is --}}
+  <div class="ffg-chat-actions">
+    <button type="button" class="ffg-apply-blast">
+      <i class="fas fa-explosion"></i> {{localize "SWFFG.Blast.Button"}}
+    </button>
+  </div>
+  {{/if}}
   {{/if}}
   {{#if system.system.doNotSubmit.qualities}}
   <div class="specials">

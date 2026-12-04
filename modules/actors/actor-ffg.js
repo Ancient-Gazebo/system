@@ -1098,6 +1098,12 @@ export class ActorFFG extends Actor {
         if (actorData.type !== "vehicle" && item.system?.equippable && !item.system.equippable.carried) {
           return;
         }
+        // Vehicle-scale weapons and attachments are mounted on a vehicle, never carried by a person.
+        // Ones that reached a character before drops were checked (enforceActorItemRules) are not
+        // shown on the character sheet, so their weight could not even be found, let alone removed.
+        if (actorData.type !== "vehicle" && ["shipweapon", "shipattachment"].includes(item.type)) {
+          return;
+        }
         // Calculate encumbrance, only if encumbrance value exists
         if (item.system?.encumbrance?.adjusted !== undefined || item.system?.encumbrance?.value !== undefined) {
           if (item.type === "armour" && item?.system?.equippable?.equipped) {

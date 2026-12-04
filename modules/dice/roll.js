@@ -3,6 +3,18 @@ import { ForceDie } from "./dietype/ForceDie.js";
 import {migrateDataToSystem} from "../helpers/migration.js";
 import {ItemFFG} from "../items/item-ffg.js";
 import AttackBoosts from "../helpers/attack-boosts.js";
+import TwoWeapon from "../helpers/two-weapon.js";
+import WeaponQualities from "../helpers/weapon-qualities.js";
+import FirstStrike from "../helpers/first-strike.js";
+
+/** Whether the Ion table tool is on (helpers/ion.js); read when a card is drawn, never at load. */
+function ionRulesOn() {
+  try {
+    return Boolean(game.settings.get("starwarsffg", "enableIonRules"));
+  } catch (err) {
+    return false;
+  }
+}
 
 /**
  * New extension of the core DicePool class for evaluating rolls with the FFG DiceTerms
@@ -283,6 +295,13 @@ export class RollFFG extends Roll {
       }
       // The boosts entered for this attack in the roll dialog go over the weapon copy just rebuilt.
       if (this.attackBoosts) this.data = AttackBoosts.applyToItemData(this.data, this.attackBoosts);
+      // a two-weapon attack's second weapon, rebuilt from the live weapon the same way
+      if (this.twoWeapon) this.twoWeapon = await TwoWeapon.refresh(this.twoWeapon);
+      // Sorry About the Mess: a lower Critical rating on every weapon of the attack
+      if (this.critReduction) {
+        this.data = FirstStrike.applyToItemData(this.data, this.critReduction);
+        if (this.twoWeapon?.data) this.twoWeapon.data = FirstStrike.applyToItemData(this.twoWeapon.data, this.critReduction);
+      }
       this.data.additionalFlavorText = this.flavorText;
     } else {
       this.data = {
@@ -317,6 +336,11 @@ export class RollFFG extends Roll {
       data: this.data,
       addedResults: this.addedResults,
       publicRoll: !chatOptions.isPrivate,
+      twoWeapon: isPrivate ? null : TwoWeapon.cardData(this.twoWeapon, this.ffg),
+      // the Apply Blast button (helpers/blast.js), drawn when either weapon has Blast
+      blast: !isPrivate && Boolean(WeaponQualities.qualities(this.data)?.blast || (this.twoWeapon?.data && WeaponQualities.qualities(this.twoWeapon.data)?.blast)),
+      // the Apply Ion button (helpers/ion.js), drawn when either weapon has Ion and the Ion rules are on
+      ion: !isPrivate && ionRulesOn() && Boolean(WeaponQualities.qualities(this.data)?.ion || (this.twoWeapon?.data && WeaponQualities.qualities(this.twoWeapon.data)?.ion)),
     };
     if (chatData?.data?.flags?.starwarsffg.hasOwnProperty('crew')) {
       chatData.data.crew = chatData.data.flags.starwarsffg.crew;
@@ -407,6 +431,8 @@ export class RollFFG extends Roll {
     json.addedResults = this.addedResults;
     json.flavorText = this.flavorText;
     if (this.attackBoosts) json.attackBoosts = this.attackBoosts;
+    if (this.twoWeapon) json.twoWeapon = this.twoWeapon;
+    if (this.critReduction) json.critReduction = this.critReduction;
     return json;
   }
 
@@ -419,10 +445,18 @@ export class RollFFG extends Roll {
     roll.data = data.data;
     roll.addedResults = data.addedResults;
     roll.flavorText = data.flavorText;
+    if (data.twoWeapon) roll.twoWeapon = data.twoWeapon;
     if (data.attackBoosts) {
       roll.attackBoosts = data.attackBoosts;
       // a message read before it is drawn (Apply Damage on a card scrolled out of the log) sees them too
       roll.data = AttackBoosts.applyToItemData(roll.data, roll.attackBoosts);
+    }
+    // after the boosts, as render lays them
+    if (data.critReduction) {
+      roll.critReduction = data.critReduction;
+      // a message read before it is drawn sees it too
+      roll.data = FirstStrike.applyToItemData(roll.data, roll.critReduction);
+      if (roll.twoWeapon?.data) roll.twoWeapon.data = FirstStrike.applyToItemData(roll.twoWeapon.data, roll.critReduction);
     }
     return roll;
   }

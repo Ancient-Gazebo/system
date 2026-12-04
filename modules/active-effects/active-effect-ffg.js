@@ -77,6 +77,15 @@ function isSwitchedOffCrit(effect) {
   return !!holder?.items?.get?.(flags.critSource)?.flags?.starwarsffg?.critSuppressed;
 }
 
+/** Whether the Ion table tool is on (read lazily: settings exist only once init has run). */
+function ionRulesOn() {
+  try {
+    return Boolean(game.settings.get("starwarsffg", "enableIonRules"));
+  } catch (err) {
+    return false;
+  }
+}
+
 /**
  * Extend the basic ActiveEffect
  * @extends {ActiveEffect}
@@ -133,6 +142,8 @@ export class ActiveEffectFFG extends ActiveEffect {
       return true;
     }
     if (isSwitchedOffCrit(this)) return true;
+    // an item shut down by an Ion hit (helpers/ion.js) gives nothing until it is repaired or the encounter ends
+    if (item instanceof Item && item.flags?.starwarsffg?.ionDisabled && ionRulesOn()) return true;
     return super.isSuppressed;
   }
 

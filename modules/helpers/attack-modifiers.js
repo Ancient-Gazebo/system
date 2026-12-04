@@ -22,6 +22,12 @@
  *     engaged with the character, from a Hard base difficulty.
  * The tick boxes change the dice at once; their strain is charged when the roll is made.
  *
+ * Targets that have not acted yet this encounter (helpers/first-strike.js):
+ *   - Quick Strike (talent): a boost die per rank.
+ *   - Sorry About the Mess (talent): noted here; the Critical rating is lowered when the roll is made.
+ *   - Shoot First (talent): a tick box, offered when the targets HAVE acted, that counts them as not
+ *     having acted for this attack (the boosts go on at once; Sorry About the Mess follows at the roll).
+ *
  * Ship weapons (setting enableShipSilhouetteDifficulty, Age of Rebellion Table 7-5): the difficulty
  * comes from the firing vessel's silhouette against the target's, not from range: Average within one
  * silhouette either way, Easy when the target is 2 or more bigger, Hard / Daunting / Formidable when it
@@ -34,6 +40,7 @@ import RangeBands from "./range-bands.js";
 import { STATUS, findStatusEffect, stackCount, strainTrack } from "./status-effects.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { escapeHTML } from "./html.js";
+import { QUICK_STRIKE, SHOOT_FIRST, SHOOT_FIRST_OPTION, SORRY_ABOUT_THE_MESS, allFresh } from "./first-strike.js";
 
 /** Concealment's status; each stack is one setback die, at most three. */
 export const CONCEALED = "starwarsffg-concealed";
@@ -184,6 +191,21 @@ export default class AttackModifiers {
           }
         }
 
+        // targets that have not acted yet this encounter, or Shoot First to count them so
+        const quick = talentRanks(actor, QUICK_STRIKE);
+        const mess = talentRanks(actor, SORRY_ABOUT_THE_MESS) > 0;
+        if (quick > 0 || mess) {
+          if (allFresh(targets)) {
+            if (quick > 0) {
+              out.boost += quick;
+              out.lines.push(t("QuickStrike", { count: quick }));
+            }
+            if (mess) out.lines.push(t("SorryAboutTheMess"));
+          } else if (talentRanks(actor, SHOOT_FIRST) > 0) {
+            out.options.push({ key: SHOOT_FIRST_OPTION, name: SHOOT_FIRST, label: t("Option.ShootFirst"), strain: 0, difficulty: 0, boost: quick, actorUuid: actor.uuid });
+          }
+        }
+
         // size, the hardest target
         const own = silhouetteOf(actor, token);
         let worst = null;
@@ -198,7 +220,7 @@ export default class AttackModifiers {
         }
       }
 
-      if (!out.difficulty && !out.boost && !out.setback && !out.warnings.length && !out.lines.length) return null;
+      if (!out.difficulty && !out.boost && !out.setback && !out.warnings.length && !out.lines.length && !out.options.length) return null;
       return out;
     } catch (err) {
       CONFIG.logger?.warn?.("Attack modifiers: could not read the situation", err);
@@ -264,8 +286,11 @@ export default class AttackModifiers {
           const before = app.dicePool.difficulty;
           app.dicePool.difficulty = Math.max(0, before + option.difficulty);
           app._attackChoices[option.key] = app.dicePool.difficulty - before;
+          // Shoot First brings Quick Strike's boost dice with it
+          if (option.boost) app.dicePool.boost += option.boost;
         } else if (!event.currentTarget.checked && option.key in app._attackChoices) {
           app.dicePool.difficulty = Math.max(0, app.dicePool.difficulty - app._attackChoices[option.key]);
+          if (option.boost) app.dicePool.boost = Math.max(0, app.dicePool.boost - option.boost);
           delete app._attackChoices[option.key];
         }
         app._initializeInputs(html);
@@ -281,6 +306,7 @@ export default class AttackModifiers {
       const before = app.dicePool.difficulty;
       app.dicePool.difficulty = Math.max(0, before + option.difficulty);
       app._attackChoices[key] = app.dicePool.difficulty - before;
+      if (option.boost) app.dicePool.boost += option.boost;
     }
   }
 

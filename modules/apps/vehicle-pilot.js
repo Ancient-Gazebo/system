@@ -18,6 +18,8 @@
  *   Damage Control           a Mechanics check, difficulty by how damaged the vehicle is: system strain
  *                            (1 per success), hull trauma (1 per success, once per encounter) or a
  *                            Critical Hit (difficulty its severity; repaired on a success)
+ *   Ram                      house rule: the driver's combat check against the one targeted person or
+ *                            creature, rolled as a weapon (helpers/ramming.js); the pilot's action
  * The maneuver statuses are read by the roll builder (DiceHelpers.vehicleManeuvers).
  *
  * Writes to a vehicle the user does not own go through the GM bridge.
@@ -29,6 +31,8 @@ import { VEHICLE_STATUS, findStatusEffect, statusLabel } from "../helpers/status
 import { activeCombat } from "../helpers/combat-turns.js";
 import { escapeHTML, loc } from "../helpers/html.js";
 import { GuardedDialogV2 as DialogV2 } from "../helpers/dialog-helpers.js";
+import Ramming from "../helpers/ramming.js";
+import RangeBands from "../helpers/range-bands.js";
 
 const FLAG = "vehiclePilot";
 const COUNTER = "recoveryEncounter";
@@ -145,6 +149,7 @@ export default class VehiclePilot {
         <div class="ffg-pilot-grid">
           ${button("advantage", t("GainAdvantage"), "fa-solid fa-chess-knight", { disabled: !small || speed < 4 || state.action, tooltip: t("GainAdvantageHint") })}
           ${button("damage-control", t("DamageControl"), "fa-solid fa-screwdriver-wrench", { tooltip: t("DamageControlHint") })}
+          ${button("ram", game.i18n.localize("SWFFG.Ram.Button"), "fa-solid fa-car-burst", { disabled: speed <= 0 || state.action, tooltip: game.i18n.format("SWFFG.Ram.ButtonHint", Ramming.numbers(speed, this.silhouette(vehicle))) })}
         </div>
       </section>
 
@@ -235,6 +240,8 @@ export default class VehiclePilot {
         return this.gainAdvantage(vehicle);
       case "vehicle-damage-control":
         return this.damageControl(vehicle);
+      case "vehicle-ram":
+        return this.ram(vehicle);
     }
   }
 
@@ -405,6 +412,102 @@ export default class VehiclePilot {
             await applyToTargetActor(fresh, { type: "heal-crit", itemIds: [crit.id] });
             return this.announce(fresh, t("Said.RepairCrit", { vehicle: fresh.name, name: mechanic.name, crit: crit.name }));
           }
+        },
+      }
+    );
+  }
+
+  /**
+   * Ram (house rule, helpers/ramming.js): the driver's combat check against the one targeted person or
+   * creature, rolled as a weapon so the card's Apply Damage / Apply Crit / Spend Results / Apply Blast work.
+   */
+  static async ram(vehicle) {
+    // one ram at a time per vehicle: the pilot's action is only marked once the check is rolled
+    if (this._ramming.has(vehicle.uuid)) return;
+    this._ramming.add(vehicle.uuid);
+    try {
+      return await this._ram(vehicle);
+    } finally {
+      this._ramming.delete(vehicle.uuid);
+    }
+  }
+
+  static _ramming = new Set();
+
+  static async _ram(vehicle) {
+    const r = (key, data) => (data ? game.i18n.format(`SWFFG.Ram.${key}`, data) : game.i18n.localize(`SWFFG.Ram.${key}`));
+    // exactly the one token: the roll records every target, and Apply Damage / Apply Blast act on the first
+    const targets = Array.from(game.user.targets ?? []);
+    const target = targets[0];
+    if (targets.length !== 1 || !target?.actor || target.actor.uuid === vehicle.uuid || target.actor === vehicle) {
+      return ui.notifications.warn(r("Errors.OneTarget"));
+    }
+    if (!Ramming.allowedTarget(target.actor)) return Ramming.refuseVehicle();
+    const speed = n(vehicle.system?.stats?.speed?.value);
+    if (speed < 1) return ui.notifications.warn(r("Errors.Stopped"));
+    if (this.state(vehicle).action) return ui.notifications.warn(t("Errors.ActionUsed"));
+
+    const silhouette = this.silhouette(vehicle);
+    const numbers = Ramming.numbers(speed, silhouette);
+    const strain = Ramming.strainFor(vehicle, target);
+    // a tick box: whether the vehicle is big enough to hit several is the table's call; it starts ticked
+    // against a minion group, or for a vehicle of silhouette 3 or more
+    const blastDefault = target.actor.type === "minion" || silhouette >= 3;
+    const details = [
+      r("Dialog.Damage", { damage: numbers.damage, speed, silhouette }),
+      r("Dialog.Critical", { bonus: numbers.critBonus }),
+      strain ? r("Dialog.Strain", { vehicle: vehicle.name, strain, target: target.name }) : r("Dialog.NoStrain", { vehicle: vehicle.name }),
+    ];
+    const answer = await DialogV2.wait({
+      window: { title: r("Dialog.Title", { target: target.name }) },
+      classes: ["dialog", "starwarsffg"],
+      content: `${details.map((line) => `<p style="margin:0 0 4px;">${escapeHTML(line)}</p>`).join("")}
+        <div class="form-group"><label><input type="checkbox" name="blast" ${blastDefault ? "checked" : ""} /> ${escapeHTML(r("Dialog.Blast", { rank: numbers.blast }))}</label></div>
+        <p class="notes">${escapeHTML(r("Dialog.BlastHint"))}</p>`,
+      buttons: [
+        { action: "ok", icon: "fas fa-car-burst", label: r("Button"), default: true, callback: (_e, _b, dialog) => ({ blast: !!dialog.element.querySelector("[name=blast]")?.checked }) },
+        { action: "cancel", icon: "fas fa-times", label: game.i18n.localize("SWFFG.Cancel"), callback: () => null },
+      ],
+      rejectClose: false,
+    });
+    if (!answer || typeof answer !== "object") return;
+
+    const driver = await this.chooseCrew(vehicle, { piloting: true, title: r("Button") });
+    if (!driver) return;
+    const itemData = Ramming.itemData(vehicle, { speed, silhouette, blast: answer.blast, target });
+
+    // the vehicle's piloting check (handling included), facing the target as a melee attack does
+    const pool = await buildPilotRoll(vehicle, driver.id, 2);
+    const melee = { value: "Melee" };
+    const asAttack = { type: "weapon", actor: vehicle };
+    pool.setback += DiceHelpers.getDefenseDice(melee, asAttack);
+    pool.upgradeDifficulty(DiceHelpers.getDefenseUpgrades(melee, asAttack));
+    pool.upgrade(DiceHelpers.getAbilityUpgrades(melee, asAttack));
+
+    const warnings = [];
+    try {
+      const token = RangeBands.tokenFor(vehicle);
+      if (token && RangeBands.measure(token, target).band !== "engaged") warnings.push(r("Notice.NotEngaged", { vehicle: vehicle.name, target: target.name }));
+    } catch (err) {
+      // nothing measured, nothing said
+    }
+    const skill = Ramming.skillFor(vehicle);
+    const label = itemData.name;
+    await DiceHelpers.displayRollDialog(
+      await driver.sheet.getData(),
+      pool,
+      `${game.i18n.localize("SWFFG.Rolling")} ${label}`,
+      skill,
+      itemData,
+      r("Flavor", { vehicle: vehicle.name, target: target.name }),
+      undefined,
+      {
+        rangeNotice: { lines: [r("Notice.Melee"), ...details.slice(0, 1)], warnings },
+        onRolled: async (message, roll) => {
+          // the pilot's action is spent once the check is actually made
+          const fresh = (await fromUuid(vehicle.uuid)) ?? vehicle;
+          await this.saveState(fresh, { ...this.state(fresh), action: true });
+          await Ramming.afterRoll(fresh, message, roll, (actor, text) => this.announce(actor, text));
         },
       }
     );

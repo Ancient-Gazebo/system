@@ -60,6 +60,8 @@ import CurrencySettings from "./settings/currency-settings.js";
 import { ApplyDamage } from "./helpers/apply-damage.js";
 import { ApplyCrit } from "./helpers/apply-crit.js";
 import { registerAttackCardButtons } from "./helpers/attack-card-buttons.js";
+import Blast from "./helpers/blast.js";
+import IonRules from "./helpers/ion.js";
 import { registerChatFollow, registerChatFollowSettings } from "./helpers/chat-follow.js";
 import { registerGMBridge } from "./helpers/gm-bridge.js";
 import { migrateLegacyScope, promptLegacyScopeMigration } from "./helpers/legacy-scope-migration.js";
@@ -217,6 +219,8 @@ Hooks.once("init", async function () {
     ForcePoints,
     TalentUses,
     AttackModifiers,
+    // Ion house rules: `game.ffg.IonRules.repair(actor, item)`, `game.ffg.IonRules.state(actor)`.
+    IonRules,
     // Critical item and table repairs (run by the 4.0.7 / 4.0.8 migrations; safe to run again).
     repairCriticalItems,
     repairCriticalTables,
@@ -1593,6 +1597,14 @@ Hooks.on("renderChatMessageHTML", async (app, html, messageData) => {
   // ChatMessage document; both binders expect (message, jQuery html).
   ApplyDamage.bindChatMessage(app, html);
   ApplyCrit.bindChatMessage(app, html);
+  // Apply Blast: kept once Blast has been activated on Spend Results (helpers/blast.js)
+  Blast.bindChatMessage(app, html);
+  // Apply Ion and the Ion result cards' buttons (helpers/ion.js)
+  try {
+    IonRules.bindChatMessage(app, html);
+  } catch (err) {
+    CONFIG.logger.warn("Failed to decorate a chat message with the Ion rules", err);
+  }
   // Roll-request cards and the unspent-results strip. Bound here, after the content rewrite above,
   // because that rewrite replaces the card's markup and would take these with it. Guarded so that a
   // card these cannot decorate still gets the listeners bound below.
@@ -2214,6 +2226,7 @@ Hooks.once("ready", async () => {
   RangeBands.register();
   ForcePoints.register();
   FearCheck.register();
+  IonRules.register();
   Hazards.register();
   TalentUses.register();
   ForceDuel.register();

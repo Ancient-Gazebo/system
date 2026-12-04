@@ -529,6 +529,20 @@ export default class DiceHelpers {
     let setback = 0;
     let difficulty = 0;
 
+    // shut down by an Ion hit (helpers/ion.js) until it is repaired or the encounter ends
+    if (item?.type === "weapon" && item.flags?.starwarsffg?.ionDisabled) {
+      let ionOn = false;
+      try {
+        ionOn = game.settings.get("starwarsffg", "enableIonRules");
+      } catch (err) {
+        ionOn = false;
+      }
+      if (ionOn) {
+        ui.notifications.error(game.i18n.format("SWFFG.Ion.Errors.WeaponDown", { item: item.name }));
+        return null;
+      }
+    }
+
     if ((item.type === "weapon" || item.type === "shipweapon" ) && item?.system?.status && item.system.status !== "None") {
       const status = CONFIG.FFG.itemstatus[item.system.status].attributes.find((i) => i.mod === "Setback");
 

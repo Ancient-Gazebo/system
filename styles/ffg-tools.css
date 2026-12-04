@@ -398,6 +398,35 @@
 }
 
 /* -------------------------------------------- */
+/*  Two-Weapon Combat (roll dialog + card)      */
+/* -------------------------------------------- */
+.ffg-quality-panel .ffg-two-weapon-choice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+}
+.ffg-quality-panel .ffg-two-weapon-choice select {
+  flex: 1;
+  min-width: 0;
+}
+.ffg-two-weapon-card {
+  margin: 4px 0;
+  padding-top: 4px;
+  border-top: 1px dashed color-mix(in srgb, currentColor 30%, transparent);
+}
+.ffg-two-weapon-title {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 2px 0 4px;
+}
+.ffg-two-weapon-cost {
+  margin: 2px 0;
+  font-size: 0.9em;
+}
+
+/* -------------------------------------------- */
 /*  Spend Results                               */
 /* -------------------------------------------- */
 
@@ -1982,6 +2011,42 @@ body > .ffg-combat-carousel {
   font-weight: 600;
 }
 
+/* Apply Blast's card button, sized like Apply Damage / Apply Crit beside it (whose rules are in the
+   unlayered theme stylesheet, hence !important here) */
+.ffg-chat-actions .ffg-apply-blast {
+  flex: 1 1 0 !important;
+  font-size: 0.85em !important;
+  padding: 2px 8px !important;
+  cursor: pointer;
+}
+.ffg-chat-actions .ffg-apply-blast i.fas {
+  margin-right: 4px;
+}
+
+/* Apply Blast (helpers/blast.js): the result card (a div title, out of Chat Portrait's reach) and the dialog's table */
+.ffg-blast-card .ffg-blast-title {
+  margin: 0 0 4px;
+  padding-bottom: 2px;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+  font-family: var(--font-h3);
+  font-size: var(--font-h3-size);
+  font-weight: 700;
+  line-height: 1;
+  color: var(--color-text-primary);
+}
+.ffg-blast-card p {
+  margin: 0 0 4px;
+  font-size: 0.9em;
+}
+.ffg-blast-table th,
+.ffg-blast-table td {
+  padding: 2px 4px;
+  vertical-align: middle;
+}
+.ffg-blast-table small {
+  opacity: 0.75;
+}
+
 /* Old cards kept the <h3>; new ones use a div styled the same, out of Chat Portrait's reach. */
 .ffg-recovery-card h3,
 .ffg-recovery-card .ffg-recovery-title {
@@ -3031,4 +3096,79 @@ body > .ffg-combat-carousel {
   margin: 2px 0 4px;
   max-height: 120px;
   overflow-y: auto;
+}
+
+/* -------------------------------------------- */
+/*  Ion house rules (helpers/ion.js)            */
+/* -------------------------------------------- */
+
+/* the card buttons, sized like Apply Damage / Apply Crit beside them (unlayered theme rules: !important) */
+.ffg-chat-actions .ffg-apply-ion,
+.ffg-ion-card .ffg-chat-actions .ffg-ion-action {
+  flex: 1 1 0 !important;
+  font-size: 0.85em !important;
+  padding: 2px 8px !important;
+  cursor: pointer;
+}
+.ffg-ion-card .ffg-chat-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+.ffg-ion-dialog .ffg-ion-note {
+  margin: 0 0 6px;
+  font-size: 0.9em;
+}
+.ffg-ion-dialog .ffg-ion-list {
+  margin: 0 0 6px;
+  padding-left: 0;
+  list-style: none;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.ffg-ion-dialog .ffg-ion-list li {
+  padding: 1px 0;
+}
+.ffg-ion-dialog .ffg-ion-list small {
+  opacity: 0.75;
+}
+.ffg-ion-dialog .ffg-ion-row {
+  display: grid;
+  grid-template-columns: 9em 1fr;
+  gap: 6px;
+  align-items: center;
+  margin: 0 0 6px;
+}
+.ffg-ion-dialog .ffg-ion-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* the roll dialog's Called Shot row */
+.ffg-quality-panel.ffg-ion-called .ffg-ion-called-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  align-items: center;
+}
+.ffg-quality-panel.ffg-ion-called .ffg-ion-called-row span {
+  font-weight: 700;
+}
+
+/* a shut-down item on a sheet: the mark opens the repair */
+li.item.ffg-ion-disabled > .item-name {
+  font-style: italic;
+}
+li.item.ffg-ion-disabled .ffg-ion-badge {
+  margin-left: 4px;
+  color: #3f8fd2 !important;
+  cursor: pointer;
+}
+
+/* A vehicle's ram on the attack card (helpers/ramming.js): its Critical is a note, not a rating */
+.ffg-ram-crit {
+  font-size: 0.85em;
+  font-weight: normal;
 }

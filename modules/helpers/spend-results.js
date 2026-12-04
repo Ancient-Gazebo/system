@@ -24,6 +24,7 @@
  */
 import PopoutEditor from "../popout-editor.js";
 import WeaponQualities from "./weapon-qualities.js";
+import TwoWeapon, { SECOND_CRIT_OPTION } from "./two-weapon.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { NEXT_CHECK, STATUS, applyNextCheckLocal, nextCheckCount, statusLabel, strainTrack } from "./status-effects.js";
 import { activeCombat, combatantDisposition, slotClaimant, usesSlots } from "./combat-turns.js";
@@ -162,6 +163,8 @@ export default class SpendResults {
       spent,
       history: Array.isArray(flag.history) ? flag.history.slice(-50) : [],
       extraHits: Math.max(0, Math.trunc(Number(flag.extraHits) || 0)),
+      // hits of a two-weapon attack's second weapon (helpers/two-weapon.js): its own hit, then Linked
+      secondHits: Math.max(0, Math.trunc(Number(flag.secondHits) || 0)),
     };
   }
 
@@ -174,9 +177,14 @@ export default class SpendResults {
     return out;
   }
 
-  /** How many times the weapon's Critical rating has been triggered from this roll. */
-  static critActivations(message) {
-    return this.state(message).history.filter((entry) => entry.option === CRIT_OPTION).length;
+  /**
+   * How many times the weapon's Critical rating has been triggered from this roll.
+   * @param {ChatMessage} message
+   * @param {"primary"|"second"} [weapon="primary"]  the second weapon of a two-weapon attack has its own
+   */
+  static critActivations(message, weapon = "primary") {
+    const id = weapon === "second" ? SECOND_CRIT_OPTION : CRIT_OPTION;
+    return this.state(message).history.filter((entry) => entry.option === id).length;
   }
 
   static _isInitiative(message) {
@@ -343,17 +351,22 @@ export default class SpendResults {
     if (attack) {
       const targetActor = this.targetChoices(message, "target")[0]?.actor ?? null;
       options.push(...WeaponQualities.spendOptions(message, targetActor));
-      if (attack.hit && attack.crit > 0) {
+      // a vehicle's ram (helpers/ramming.js) has no Critical rating: only a triumph triggers one (table ruling)
+      const ram = Boolean(attack.item?.flags?.starwarsffg?.ram);
+      if (attack.hit && (attack.crit > 0 || ram)) {
         options.push({
           id: CRIT_OPTION,
           group: "weapon",
-          title: game.i18n.localize("SWFFG.Spend.Options.criticalInjury.Title"),
+          // a two-weapon attack says whose Critical rating it is
+          title: game.i18n.localize("SWFFG.Spend.Options.criticalInjury.Title") + (attack.pair ? ` (${attack.name})` : ""),
           description: game.i18n.format("SWFFG.Spend.Options.criticalInjury.Description", {
             vicious: attack.qualities.vicious ? game.i18n.format("SWFFG.Spend.Options.criticalInjury.Vicious", { bonus: attack.qualities.vicious.rank * 10 }) : "",
           }).trim(),
-          costs: { advantage: attack.crit, triumph: 1 },
+          costs: ram ? { triumph: 1 } : { advantage: attack.crit, triumph: 1 },
         });
       }
+      // the second weapon's hit, Critical and qualities, and Guns Blazing (Improved)
+      if (attack.pair) options.push(...TwoWeapon.spendOptions(message, attack, { targetActor, roller: this.rollerActor(message) }));
     }
 
     const rollerIsVehicle = this.rollerActor(message)?.type === "vehicle";
@@ -389,6 +402,8 @@ export default class SpendResults {
    */
   static unavailableReason(message, option) {
     const automation = option?.automation;
+    // once per encounter (helpers/two-weapon.js)
+    if (automation?.type === "gunsBlazingImproved") return TwoWeapon.gunsBlazingImprovedBlocked(this.rollerActor(message));
     if (automation?.type !== "strain") return null;
     const roller = this.targetChoices(message, "self")[0];
     if (!roller) return game.i18n.localize("SWFFG.Spend.Errors.NoRoller");
@@ -529,6 +544,7 @@ export default class SpendResults {
 
       state.spent[symbol] += cost;
       state.extraHits += result?.extraHits ?? 0;
+      state.secondHits += result?.secondHits ?? 0;
       state.history.push({ option: option.id, title: option.title, symbol, cost, user: user.id, target: target?.name ?? null, time: Date.now() });
       await message.update({ [`flags.starwarsffg.${FLAG}`]: state });
       await this._announce(message, user, option, symbol, cost, result?.summary ?? null);
@@ -543,7 +559,7 @@ export default class SpendResults {
 
   /**
    * Apply an option's mechanical effect.
-   * @returns {Promise<?{summary: ?string, extraHits?: number}>}
+   * @returns {Promise<?{summary: ?string, extraHits?: number, secondHits?: number}>}
    */
   static async _automate(message, option, target, mode) {
     const automation = option.automation;
@@ -551,6 +567,7 @@ export default class SpendResults {
     const noGM = () => new Error(game.i18n.localize("SWFFG.GMBridge.NoGM"));
 
     if (automation.type === "quality") return WeaponQualities.applyQuality(message, automation, target);
+    if (automation.type === "twoWeaponHit" || automation.type === "gunsBlazingImproved") return TwoWeapon.automate(message, automation, this.rollerActor(message));
 
     if (automation.type === "strain") {
       const actor = target?.actor;

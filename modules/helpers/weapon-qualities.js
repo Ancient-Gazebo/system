@@ -214,8 +214,9 @@ export default class WeaponQualities {
     if (!item || !["weapon", "shipweapon"].includes(item.type) || !this.enabled) return;
     const root = html?.[0] ?? html;
     const anchor = root?.querySelector?.(".dice-pool-dialog .dice-pool");
-    // the talents' tick boxes (attack-modifiers.js) share the panel's look and class; only this panel counts
-    if (!anchor || root.querySelector(".ffg-quality-panel:not(.ffg-attack-options)")) return;
+    // the talents' tick boxes (attack-modifiers.js) and the second weapon (two-weapon.js) share the panel's
+    // look and class; only this panel counts
+    if (!anchor || root.querySelector(".ffg-quality-panel:not(.ffg-attack-options):not(.ffg-two-weapon)")) return;
 
     const qualities = this.qualities(item);
     const lines = [];
@@ -261,12 +262,17 @@ export default class WeaponQualities {
 
   /**
    * What an attack's chat message says about the weapon that made it.
+   *
+   * A two-weapon attack (helpers/two-weapon.js) has a second weapon on the roll: `weapon` "second"
+   * reads that one. It only counts as hitting once its hit was bought on Spend Results.
    * @param {ChatMessage} message
-   * @returns {?object} null when the message is not a weapon attack
+   * @param {"primary"|"second"} [weapon="primary"]
+   * @returns {?object} null when the message is not a weapon attack (or has no second weapon)
    */
-  static attackContext(message) {
+  static attackContext(message, weapon = "primary") {
     const roll = message?.rolls?.find?.((r) => r?.ffg && typeof r.ffg === "object");
-    const item = roll?.data;
+    const second = weapon === "second";
+    const item = second ? roll?.twoWeapon?.data : roll?.data;
     if (!item || !["weapon", "shipweapon"].includes(item.type)) return null;
     const system = item.system ?? {};
     const shown = (stat) => {
@@ -282,9 +288,12 @@ export default class WeaponQualities {
       successes,
       // what the roll adds to the damage: nothing for a device whose damage is already final
       damageSuccesses: hasFixedDamage(item) ? 0 : successes,
-      hit: successes > 0,
+      hit: successes > 0 && (!second || Number(message.flags?.starwarsffg?.spend?.secondHits) > 0),
       qualities: this.qualities(item),
-      autofireDeclared: message.flags?.starwarsffg?.attack?.autofire,
+      // Auto-fire is declared for the primary weapon only
+      autofireDeclared: second ? false : message.flags?.starwarsffg?.attack?.autofire,
+      weapon: second ? "second" : "primary",
+      pair: Boolean(roll?.twoWeapon?.data),
     };
   }
 
@@ -292,12 +301,16 @@ export default class WeaponQualities {
    * The options Spend Results offers for this attack's active qualities.
    * @param {ChatMessage} message
    * @param {?Actor} [targetActor]  the attack's target, when known (Knockdown's cost depends on it)
+   * @param {"primary"|"second"} [weapon="primary"]  which weapon of a two-weapon attack
    * @returns {object[]} option definitions in the shape SpendResults expects
    */
-  static spendOptions(message, targetActor = null) {
+  static spendOptions(message, targetActor = null, weapon = "primary") {
     if (!this.enabled) return [];
-    const context = this.attackContext(message);
+    const context = this.attackContext(message, weapon);
     if (!context) return [];
+    // a two-weapon attack names the weapon on each option, and keeps the second's apart
+    const suffix = context.pair ? ` (${context.name})` : "";
+    const prefix = context.weapon === "second" ? "quality2" : "quality";
 
     const options = [];
     for (const [key, definition] of Object.entries(ACTIVE_QUALITIES)) {
@@ -313,7 +326,9 @@ export default class WeaponQualities {
 
       let advantage = definition.advantage;
       if (key === "blast" && !context.hit) advantage = definition.missAdvantage;
-      let description = game.i18n.format(`SWFFG.Spend.Quality.${key}.Description`, this._qualityData(context, key, quality.rank));
+      // a Blast bought on a miss reaches the original target too
+      const missBlast = key === "blast" && !context.hit;
+      let description = game.i18n.format(`SWFFG.Spend.Quality.${key}.${missBlast ? "DescriptionMiss" : "Description"}`, this._qualityData(context, key, quality.rank));
       if (definition.perSilhouette) {
         const silhouette = silhouetteOf(targetActor);
         advantage += silhouette - 1;
@@ -323,14 +338,14 @@ export default class WeaponQualities {
 
       const ranked = quality.rank > 1 || ["blast", "burn", "concussive", "disorient", "ensnare", "linked", "stun", "guided"].includes(key);
       options.push({
-        id: `quality-${key}`,
+        id: `${prefix}-${key}`,
         group: "weapon",
-        title: game.i18n.format("SWFFG.Spend.Quality.Activate", { quality: ranked ? `${game.i18n.localize(`SWFFG.Qualities.Name.${key}`)} ${quality.rank}` : game.i18n.localize(`SWFFG.Qualities.Name.${key}`) }),
+        title: game.i18n.format("SWFFG.Spend.Quality.Activate", { quality: ranked ? `${game.i18n.localize(`SWFFG.Qualities.Name.${key}`)} ${quality.rank}` : game.i18n.localize(`SWFFG.Qualities.Name.${key}`) }) + suffix,
         description,
         costs: { advantage, triumph: 1 },
         max: definition.max === "rank" ? quality.rank : definition.max,
         target: definition.target ? "target" : null,
-        automation: { type: "quality", quality: key, rank: quality.rank },
+        automation: { type: "quality", quality: key, rank: quality.rank, weapon: context.weapon },
       });
     }
     return options;
@@ -350,18 +365,21 @@ export default class WeaponQualities {
    * @param {ChatMessage} message          the attack
    * @param {object} automation            `{quality, rank}` from the option
    * @param {?{actor: Actor, name: string}} target
-   * @returns {Promise<{summary: string, extraHits?: number}>}
+   * @returns {Promise<{summary: string, extraHits?: number, secondHits?: number}>}
    */
   static async applyQuality(message, automation, target) {
-    const context = this.attackContext(message);
+    const context = this.attackContext(message, automation.weapon === "second" ? "second" : "primary");
     if (!context) throw new Error(game.i18n.localize("SWFFG.Spend.Errors.NotAnAttack"));
     const key = automation.quality;
     const rank = Math.max(1, Number(automation.rank) || 1);
     const data = { ...this._qualityData(context, key, rank), target: target?.name ?? game.i18n.localize("SWFFG.Spend.Target.Unknown") };
     const summary = (suffix = "Summary") => game.i18n.format(`SWFFG.Spend.Quality.${key}.${suffix}`, data);
 
-    if (key === "autofire" || key === "linked") return { summary: summary(), extraHits: 1 };
-    if (["blast", "guided", "sunder"].includes(key)) return { summary: summary() };
+    // an extra hit of the weapon that has the quality (two-weapon attacks count the second weapon's apart)
+    if (key === "autofire" || key === "linked") return context.weapon === "second" ? { summary: summary(), secondHits: 1 } : { summary: summary(), extraHits: 1 };
+    // Blast's damage is dealt from the card's Apply Blast button (helpers/blast.js)
+    if (key === "blast") return { summary: summary(context.hit ? "Summary" : "SummaryMiss") };
+    if (["guided", "sunder"].includes(key)) return { summary: summary() };
 
     const actor = target?.actor;
     if (!actor) throw new Error(game.i18n.localize("SWFFG.Spend.Errors.TargetRequired"));

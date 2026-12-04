@@ -164,6 +164,29 @@ export class ActorSheetFFG extends FFGActorSheet {
       ui.notifications.warn(`Item type '${item.type}' cannot be added to 'vehicle' actor types.`);
       return false;
     }
+
+    // Vehicle weapons and attachments belong on vehicles. A drop from the Items directory or a
+    // compendium used to land them on a character anyway, where the sheet has no list to show them
+    // in (so they could not be found to delete) while encumbrance still counted their weight. Only
+    // the cross-actor "Transfer" drag checked this. The Adversary Sheet does list them, so an actor
+    // on that sheet keeps them.
+    if (["shipweapon", "shipattachment"].includes(item.type) && !ActorSheetFFG.acceptsVehicleItems(actor)) {
+      ui.notifications.warn(game.i18n.localize("SWFFG.DragDrop.ShipWeaponVehicleOnly"));
+      return false;
+    }
+  }
+
+  /**
+   * Whether vehicle weapons / attachments may sit on this actor: a vehicle, or an actor shown on a
+   * sheet that lists them (`static listsVehicleItems`, the Adversary Sheet). Reads the sheet CLASS,
+   * so no sheet is built for an actor nobody has opened.
+   * @param {Actor} actor
+   * @returns {boolean}
+   */
+  static acceptsVehicleItems(actor) {
+    if (actor?.type === "vehicle") return true;
+    const sheetClass = actor?._getSheetClass?.() ?? actor?._sheet?.constructor;
+    return sheetClass?.listsVehicleItems === true;
   }
 
   /** @override */
@@ -1131,6 +1154,17 @@ export class ActorSheetFFG extends FFGActorSheet {
         hint: game.i18n.localize("SWFFG.ShowTradeIconHint"),
         type: "Boolean",
         default: true,
+      });
+    }
+
+    // Ion house rules (helpers/ion.js): program storage hardened for 5,000 glass, so Ion checks are
+    // made with Computers (Sysops). Only flagged here; paying for it is up to the table.
+    if (["character", "nemesis", "rival", "minion"].includes(this.actor.type) && game.settings.get("starwarsffg", "enableIonRules")) {
+      this.sheetoptions.register("ionHardened", {
+        name: game.i18n.localize("SWFFG.Ion.Options.Hardened.Name"),
+        hint: game.i18n.localize("SWFFG.Ion.Options.Hardened.Hint"),
+        type: "Boolean",
+        default: false,
       });
     }
 
@@ -4036,9 +4070,10 @@ export class ActorSheetFFG extends FFGActorSheet {
     event._ffgTransferHandled = true;
     event.stopPropagation();
 
-    // Ship weapons are copied from one vehicle to another only; nothing else stops one landing
-    // on a character.
-    if (data.data?.type === "shipweapon" && this.actor.type !== "vehicle") {
+    // Ship weapons are copied from one vehicle to another only (or onto an Adversary Sheet, which
+    // lists them). enforceActorItemRules would refuse the create too; checking here first skips the
+    // copy attempt and its logged error.
+    if (["shipweapon", "shipattachment"].includes(data.data?.type) && !ActorSheetFFG.acceptsVehicleItems(this.actor)) {
       ui.notifications.warn(game.i18n.localize("SWFFG.DragDrop.ShipWeaponVehicleOnly"));
       return false;
     }

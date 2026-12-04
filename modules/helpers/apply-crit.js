@@ -13,6 +13,10 @@ import { isVehicleGroup } from "./minions.js";
 import { promptSetupCriticalTables } from "./crit-tables.js";
 import CriticalRollerFFG from "./critical-roller.js";
 import SpendResults from "./spend-results.js";
+import Medicine from "./medicine.js";
+import TwoWeapon from "./two-weapon.js";
+import IonRules from "./ion.js";
+import Ramming from "./ramming.js";
 
 export class ApplyCrit {
   /**
@@ -42,7 +46,8 @@ export class ApplyCrit {
     const critRating = critAdjusted !== 0 ? critAdjusted : critValue;
     const advantages = Number(roll?.ffg?.advantage) || 0;
     const triumphs = Number(roll?.ffg?.triumph) || 0;
-    const eligible = critRating > 0 && (advantages >= critRating || triumphs > 0);
+    // a vehicle's ram (helpers/ramming.js) has no Critical rating but can always trade its damage for one
+    const eligible = Ramming.of(message) ? Number(roll?.ffg?.success) > 0 : critRating > 0 && (advantages >= critRating || triumphs > 0);
 
     // Advisory only - the button stays clickable. Eligibility is computed from the dice as they
     // landed, but a crit legitimately gets activated outside that snapshot: advantages spent or
@@ -94,7 +99,14 @@ export class ApplyCrit {
    * @param {ChatMessage} message
    */
   static async show(message) {
-    const itemData = message.rolls?.[0]?.data;
+    // A two-weapon attack whose second weapon hit: the Critical is one weapon's, with its own Vicious and
+    // its own activations on Spend Results (helpers/two-weapon.js).
+    let weapon = "primary";
+    if (TwoWeapon.of(message) && TwoWeapon.secondHits(message) > 0) {
+      weapon = await TwoWeapon.pickWeapon(message, "crit");
+      if (!weapon) return;
+    }
+    const itemData = weapon === "second" ? TwoWeapon.of(message).data : message.rolls?.[0]?.data;
     if (!itemData) {
       ui.notifications.warn(game.i18n.localize("SWFFG.ApplyCrit.ItemMissing"));
       return;
@@ -112,6 +124,15 @@ export class ApplyCrit {
     if (!["character", "nemesis", "minion", "rival", "vehicle"].includes(type)) {
       ui.notifications.warn(game.i18n.localize("SWFFG.ApplyCrit.UnsupportedActor"));
       return;
+    }
+
+    // A vehicle's ram (helpers/ramming.js): the Critical the driver takes in place of the damage, or the
+    // normal one a triumph bought. People and creatures only.
+    let ramCrit = null;
+    if (Ramming.of(message)) {
+      if (!Ramming.allowedTarget(a)) return Ramming.refuseVehicle();
+      ramCrit = await Ramming.pickCrit(message, SpendResults.critActivations(message));
+      if (!ramCrit) return;
     }
 
     // Linked vs unlinked actor resolution (mirrors the macro).
@@ -154,12 +175,16 @@ export class ApplyCrit {
     }
 
     // Each time the Critical rating was triggered beyond the first adds +10 (the spend option says so).
-    const extraActivations = Math.max(0, SpendResults.critActivations(message) - 1);
+    // (not for a ram's Critical in place of its damage, which no triumph bought)
+    const extraActivations = ramCrit?.mode === "forgo" ? 0 : Math.max(0, SpendResults.critActivations(message, weapon) - 1);
 
-    // a Critical Injury bonus entered for this attack in the roll dialog's Attack Boosts
-    const bonus = Number(message.rolls?.[0]?.attackBoosts?.critRoll) || 0;
+    // Lethal Blows: the attacker's ranks, +10 each to a Critical Injury (not a vehicle's Critical Hit).
+    const lethalRanks = type === "vehicle" ? 0 : Medicine.talentRanks(SpendResults.rollerActor(message), "Lethal Blows");
 
-    await ApplyCrit.openRoller(realActor, { viciousRanks, extraActivations, sourceMessageId: message.id, isLinked, bonus });
+    // Ion house rules: an antique droid's automatic Critical Injury merges into this one as +10 (helpers/ion.js)
+    const ionBonus = IonRules.antiqueCritBonus(message, realActor);
+
+    await ApplyCrit.openRoller(realActor, { viciousRanks, lethalRanks, extraActivations, sourceMessageId: message.id, isLinked, bonus: ionBonus + (ramCrit?.bonus ?? 0) });
   }
 
   /**
@@ -170,13 +195,14 @@ export class ApplyCrit {
    * @param {Actor} realActor
    * @param {object} [options]
    * @param {number} [options.viciousRanks=0]       Vicious ranks of the attacking weapon
+   * @param {number} [options.lethalRanks=0]        the attacker's Lethal Blows ranks
    * @param {number} [options.extraActivations=0]   times the Critical rating was triggered beyond the first
    * @param {?string} [options.sourceMessageId]     the attack the crit comes from
    * @param {?boolean} [options.isLinked]           whether the actor is a linked token's (decides
    *   where Durable is read from); worked out from the actor when omitted
    * @param {number} [options.bonus=0]              a flat addition to the roll (a long fall's +50)
    */
-  static async openRoller(realActor, { viciousRanks = 0, extraActivations = 0, sourceMessageId = null, isLinked = null, bonus = 0 } = {}) {
+  static async openRoller(realActor, { viciousRanks = 0, lethalRanks = 0, extraActivations = 0, sourceMessageId = null, isLinked = null, bonus = 0 } = {}) {
     const type = realActor?.type;
     if (!["character", "nemesis", "rival", "vehicle"].includes(type)) {
       ui.notifications.warn(game.i18n.localize("SWFFG.ApplyCrit.UnsupportedActor"));
@@ -223,6 +249,7 @@ export class ApplyCrit {
         sourceMessageId,
         prefill: {
           existing: existingCrits,
+          lethal: lethalRanks,
           durable: durableRanks,
           critrating: extraActivations,
           other: viciousRanks * 10 + (Number(bonus) || 0),

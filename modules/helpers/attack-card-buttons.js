@@ -1,5 +1,5 @@
 /**
- * The Apply Damage and Apply Crit buttons of an attack card, handled once for the whole page.
+ * The Apply Damage, Apply Crit, Apply Blast and Apply Ion buttons of an attack card, handled once for the whole page.
  *
  * The weapon card is drawn inside the roll's `.dice-roll`, which carries core's
  * `data-action="expandRoll"`. A click on either button that no listener of ours stops reaches the
@@ -22,8 +22,10 @@
  */
 import { ApplyDamage } from "./apply-damage.js";
 import { ApplyCrit } from "./apply-crit.js";
+import Blast from "./blast.js";
+import IonRules from "./ion.js";
 
-const BUTTONS = ".ffg-apply-damage, .ffg-apply-crit";
+const BUTTONS = ".ffg-apply-damage, .ffg-apply-crit, .ffg-apply-blast, .ffg-apply-ion";
 
 /** @param {MouseEvent} event */
 function onClick(event) {
@@ -36,6 +38,8 @@ function onClick(event) {
   // stopped here, in the capture phase, the click never reaches the card or core's expandRoll action
   event.stopPropagation();
   if (button.classList.contains("ffg-apply-damage")) ApplyDamage.click(message);
+  else if (button.classList.contains("ffg-apply-blast")) Blast.click(message);
+  else if (button.classList.contains("ffg-apply-ion")) IonRules.click(message);
   else ApplyCrit.click(message);
 }
 

@@ -6,6 +6,12 @@ export class AdversarySheetFFG extends ActorSheetFFG {
     super(...args);
   }
 
+  /**
+   * This sheet has Vehicle Weapons / Vehicle Attachments lists (ffg-weapon-armor-gear.html), so
+   * those items may be added to an actor shown on it (ActorSheetFFG.acceptsVehicleItems).
+   */
+  static listsVehicleItems = true;
+
   /** @override */
   get template() {
     const path = "systems/starwarsffg/templates/actors";

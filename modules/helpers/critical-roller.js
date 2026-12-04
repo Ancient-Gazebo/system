@@ -5,7 +5,7 @@
  * Items, applying user-supplied modifiers (the roller never derives the modifier
  * values itself - it only asks how many of each apply and does the arithmetic).
  *
- * Per-rule modifiers (each queried, never auto-detected):
+ * Per-rule modifiers (each asked for; Apply mode pre-fills what it can find):
  *   +10  per Critical Injury / Hit the target already has
  *   +10  per rank of the Lethal Blows talent
  *   -10  per rank of the Durable talent the target possesses
@@ -16,7 +16,8 @@
  *    resolving the result onto an actor is out of scope.
  *  - Apply mode (the weapon chat card's Apply Crit button passes
  *    `options.applyContext`): the type is fixed by the target, the modifiers
- *    are pre-seeded from the attack (existing crits, Durable, Vicious, and the
+ *    are pre-seeded from the attack (existing crits, the attacker's Lethal Blows,
+ *    Durable, Vicious, and the
  *    extra Critical rating triggers bought with Spend Results), the
  *    roll draws from the world's Critical RollTable, and the resulting crit
  *    item is embedded on the target (forwarded to the GM for unowned targets
@@ -63,7 +64,7 @@ export default class CriticalRollerFFG extends FFGFormApplication {
         twice: false,
         mods: {
           existing: Math.max(0, prefill.existing ?? 0),
-          lethal: 0,
+          lethal: Math.max(0, prefill.lethal ?? 0),
           durable: Math.max(0, prefill.durable ?? 0),
           critrating: Math.max(0, prefill.critrating ?? 0),
           other: prefill.other ?? 0,

@@ -71,7 +71,7 @@ export default class SettingsHelpers {
 
     // Table tools. Each is independent and can be switched off on its own. The scene-control buttons
     // and chat hooks are wired once at load, so toggling any of these reloads every client.
-    for (const key of ["enableRollRequests", "enableSpendResults", "enableBondInvocations", "enableDestinyRerolls", "enableImprovisedDetonation", "enableWeaponQualities", "enableCritAutomation", "enableCharacterPilot", "enableCombatCarousel", "enableRelationshipWeb", "enableEncounterRecovery", "enableMedicine", "enableRangeBands", "enableRangeDifficulty", "enableAttackModifiers", "enableShipSilhouetteDifficulty", "enableForcePoints", "enableFearChecks", "enableHazards", "enableTalentUses", "enableVehiclePilot", "enableForceDuels", "enableNpcGenerator"]) {
+    for (const key of ["enableRollRequests", "enableSpendResults", "enableBondInvocations", "enableDestinyRerolls", "enableImprovisedDetonation", "enableWeaponQualities", "enableCritAutomation", "enableCharacterPilot", "enableCombatCarousel", "enableRelationshipWeb", "enableEncounterRecovery", "enableMedicine", "enableRangeBands", "enableRangeDifficulty", "enableAttackModifiers", "enableTwoWeaponCombat", "enableShipSilhouetteDifficulty", "enableForcePoints", "enableFearChecks", "enableIonRules", "enableHazards", "enableTalentUses", "enableVehiclePilot", "enableForceDuels", "enableNpcGenerator"]) {
       game.settings.register("starwarsffg", key, {
         name: game.i18n.localize(`SWFFG.Settings.tools.${key}.Name`),
         hint: game.i18n.localize(`SWFFG.Settings.tools.${key}.Hint`),

@@ -5,6 +5,9 @@ import WeaponQualities from "../helpers/weapon-qualities.js";
 import RangeBands from "../helpers/range-bands.js";
 import AttackModifiers from "../helpers/attack-modifiers.js";
 import AttackBoosts from "../helpers/attack-boosts.js";
+import TwoWeapon from "../helpers/two-weapon.js";
+import IonRules from "../helpers/ion.js";
+import FirstStrike from "../helpers/first-strike.js";
 import { actionStrainDue, adjustRollPool, chargeActionStrain } from "../helpers/crit-automation.js";
 import { applyToTargetActor, onceEffectIds } from "../helpers/gm-bridge.js";
 
@@ -76,17 +79,15 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
     this.rangeNotice = rollOptions?.rangeNotice ?? null;
     /** Talent tick boxes for the attack (Dynamic Fire, It's Personal; helpers/attack-modifiers.js). */
     this.attackOptions = rollOptions?.attackOptions ?? [];
-    /**
-     * Attack Boosts already entered by whoever sent this pool to the player (helpers/attack-boosts.js).
-     * The sent pool already holds their Accurate / Inaccurate dice, so those count as applied.
-     */
+    /** Attack Boosts already entered by whoever sent this pool to the player (helpers/attack-boosts.js). */
     const sentBoosts = AttackBoosts.normalize(rollOptions?.attackBoosts);
-    if (sentBoosts) {
-      this._attackBoosts = sentBoosts;
-      this._attackBoostDice = AttackBoosts.dice(sentBoosts);
-    }
+    if (sentBoosts) this._attackBoosts = sentBoosts;
     /** Whether Auto-fire has been declared for this attack (see WeaponQualities.decorateRollBuilder). */
     this._autoFire = false;
+    /** The second weapon of a two-weapon attack (helpers/two-weapon.js); a sent pool already holds it. */
+    this._twoWeapon = TwoWeapon.fromSent(rollOptions?.twoWeapon);
+    /** Sorry About the Mess decided by whoever sent this pool (helpers/first-strike.js). */
+    this._sentCritReduction = rollOptions?.critReduction?.amount ? { ...rollOptions.critReduction } : null;
     this.adversaryRanks = RollBuilderFFG._computeAdversaryRanks();
     // Which pool the dialog shows/rolls when an Adversary is targeted. Defaults
     // to the Adversary pool so the upgrade is applied by default. Only takes
@@ -298,7 +299,10 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
     RangeBands.decorateRollBuilder(this, html);
     AttackModifiers.decorateRollBuilder(this, html);
     WeaponQualities.decorateRollBuilder(this, html);
+    TwoWeapon.decorateRollBuilder(this, html);
     AttackBoosts.decorateRollBuilder(this, html);
+    // a Called Shot (the Aim maneuver aimed at an item or component; helpers/ion.js)
+    IonRules.decorateRollBuilder(this, html);
 
     this._refreshAdversary(html);
     // one listener per dialog, however many times it renders
@@ -406,6 +410,9 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
               dicePool: JSON.parse(JSON.stringify(rollPool)),
               description: this.description,
               attackBoosts: AttackBoosts.normalize(this._attackBoosts),
+              twoWeapon: TwoWeapon.sendable(this),
+              // Sorry About the Mess as decided here (the targets, or Shoot First ticked in this dialog)
+              critReduction: FirstStrike.forRoll(this),
             },
           },
         };
@@ -489,6 +496,20 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       } catch (error) {
         CONFIG.logger.warn("Could not read the attack boosts", error);
       }
+      // the second weapon of a two-weapon attack (helpers/two-weapon.js)
+      try {
+        const pair = await TwoWeapon.forRoll(this);
+        if (pair) roll.twoWeapon = pair;
+      } catch (error) {
+        CONFIG.logger.warn("Could not read the second weapon", error);
+      }
+      // Sorry About the Mess against a target that has not acted yet (helpers/first-strike.js)
+      try {
+        const reduction = this._sentCritReduction ?? FirstStrike.forRoll(this);
+        if (reduction) roll.critReduction = reduction;
+      } catch (error) {
+        CONFIG.logger.warn("Could not check Sorry About the Mess", error);
+      }
       // check if this is a crew roll - and it's a roll for a weapon
       if (this.roll.item && this.roll.item.hasOwnProperty('crew') && Object.keys(this.roll.item).length > 1) {
         await this.roll.item.update({"flags": {"starwarsffg": {"crew": this.roll.item.crew}}})
@@ -509,6 +530,8 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
             attack: {
               targets: Array.from(game.user.targets ?? []).map((token) => token.document?.uuid).filter(Boolean),
               autofire: this._autoFire,
+              // what a Called Shot aimed at (helpers/ion.js); Apply Ion starts on it
+              calledShot: IonRules.calledShotFor(this),
             },
           },
         },
@@ -529,6 +552,12 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
         await AttackModifiers.afterRoll(this, message);
       } catch (error) {
         CONFIG.logger.warn("Charging an attack option's strain failed", error);
+      }
+      // Guns Blazing's strain and the second weapon's ammunition
+      try {
+        await TwoWeapon.afterRoll(this, message, roll);
+      } catch (error) {
+        CONFIG.logger.warn("Charging the second weapon's costs failed", error);
       }
 
       await this.close();
@@ -606,6 +635,8 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
     const item = (sent.itemUuid ? await fromUuid(sent.itemUuid) : null) ?? sent.item ?? undefined;
     return new RollBuilderFFG(data, new DicePoolFFG(flags.dicePool), flags.description, sent.skillName, item, sent.flavor ?? undefined, sent.sound ?? undefined, {
       attackBoosts: flags.attackBoosts,
+      twoWeapon: flags.twoWeapon,
+      critReduction: flags.critReduction,
     }).render(true);
   }
 
@@ -649,8 +680,10 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       if (this._autoFire) this.dicePool.difficulty += 1;
       // so are the talents ticked for this attack
       AttackModifiers.reapply(this);
-      // and the dice of qualities added in Attack Boosts (Accurate, Inaccurate)
-      AttackBoosts.reapply(this);
+      // and a two-weapon check's extra difficulty (picking the second weapon is itself such a swap)
+      TwoWeapon.reapply(this);
+      // and a Called Shot's setback
+      IonRules.reapply(this);
       // Keep the chat card honest: the flavor line names the skill that was actually rolled.
       this.roll.skillName = rolled.label ?? this.roll.skillName;
       // The "(default - X)" characteristic option depends on the selected skill, so it is relabelled
@@ -686,6 +719,8 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
    */
   async _storeProfileSelection(html) {
     if (!this.profile?.canStore) return;
+    // a two-weapon check's pair is the lower of two weapons, not something to keep on this one
+    if (this._twoWeapon) return;
     if (!html.find(".roll-profile-remember").is(":checked")) return;
     await RollProfiles.setOverride(this.profile.item, this._profileSelection);
   }

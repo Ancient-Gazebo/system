@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `5.0.9`, compatibility minimum 13 /
+(`system.json`: id `starwarsffg`, version `5.0.10`, compatibility minimum 13 /
 verified `"14.370"` — it runs on **both V13 and V14**). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -54,8 +54,15 @@ on purpose — they are not build output to be regenerated.
     `helpers/destiny-reroll.js` (house rule: a paid, per-session reroll; a
     separate menu entry - the plain Reroll stays free for talents),
     `helpers/weapon-qualities.js` (Cumbersome, Auto-fire and
-    the active qualities), `helpers/attack-boosts.js` (the roll dialog's Attack Boosts: one-attack damage /
-    Critical / quality / crit-roll changes, kept on the roll as `RollFFG#attackBoosts` and laid over the
+    the active qualities), `helpers/blast.js` (Apply Blast on the card once Blast is bought: everyone
+    engaged with the target - the target too on a miss - each soaking it; a minion or vehicle group per
+    member, (damage - soak) x members, the member hit left out on a hit; shares Apply Damage's
+    `scaleProfile` / `resolveHitDamage`), `helpers/ramming.js` (house rule: the Vehicle Pilot's Ram button rolls the driver's piloting check
+    as a made-up weapon flagged `flags.starwarsffg.ram`, faced with melee defence, so the normal card buttons work:
+    speed x 5 damage, triumph-only Critical or one at +10 per speed in place of the damage (`ramResolved` on the
+    card), Blast speed + silhouette as a quality, the vehicle's system strain charged at the roll; people and
+    creatures only, vehicle-on-vehicle collisions are not automated), `helpers/attack-boosts.js` (the roll dialog's Attack Boosts: one-attack damage /
+    Critical / quality changes (a fixed list of 15 qualities), kept on the roll as `RollFFG#attackBoosts` and laid over the
     embedded weapon copy in `render` and `fromData`, so the card, Apply Damage / Crit and Spend Results
     follow; a marker flag stops a copy being boosted twice), `apps/character-pilot.js` (turn bookkeeping panel),
     `apps/combat-carousel.js` (initiative strip in `#ui-top`),
@@ -71,6 +78,22 @@ on purpose — they are not build output to be regenerated.
     flagged `fixedDamage`, which the weapon card, Apply Damage and Blast honour
     by not adding a later roll's successes),
     `settings/defense-skills-settings.js` (extra skills that face defence),
+    `helpers/two-weapon.js` (Two-Weapon Combat: a Second Weapon dropdown in the roll dialog that
+    rebuilds the pool through the dialog's own skill / characteristic swap and adds the extra
+    difficulty in `reapply`; the second weapon rides on the roll as `RollFFG#twoWeapon`, its hits are
+    `secondHits` in the Spend Results record, and Apply Damage / Apply Crit ask which weapon. Paired
+    Weapons counts only on BOTH weapons; the one-handed rule is ignored at this table),
+    `helpers/first-strike.js` (targets that have not acted yet: `hasActed` - a slot claimed in any
+    round, nobody outside combat or outside the tracker; Quick Strike's boost and Shoot First's tick box
+    ride on AttackModifiers.personal, Sorry About the Mess is `RollFFG#critReduction`, laid over every
+    weapon copy of the roll like Attack Boosts),
+    `helpers/ion.js` (house rules for the Ion quality: Apply Ion on the card picks one of the target's
+    equipped items (1d# or the roll dialog's Called Shot, kept as `flags.starwarsffg.attack.calledShot`),
+    then a Resilience / Mechanics / Sysops check whose difficulty steps up per success this session (the
+    destiny-session session id) or the item gets `flags.starwarsffg.ionDisabled`: its Active Effects are
+    suppressed in `ActiveEffectFFG#isSuppressed`, a weapon is refused by `getWeaponStatus`, and the
+    Encounter Recovery counter moving sweeps it back. Antique droids add a crit (+10 merged through
+    Apply Crit); vehicles get a Component Hit crit named after an AoR 7-10 / 7-11 component),
     `apps/import-review.js` + `helpers/copy-sync.js` (Review Updates after an OggDude import: copies in
     the Items directory and on sheets that the import left out of date, approved by the GM and updated in
     place. A three-way compare: the importer records a hash of each changed field's old value in the entry's

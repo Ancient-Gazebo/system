@@ -2,8 +2,8 @@
  * Attack Boosts: one-attack changes to a weapon, made in the roll dialog.
  *
  * Talents and attachments that say "your next attack deals +X damage", "reduce the Critical rating by
- * 1", "the attack gains Pierce 2", "add +10 to the Critical Injury roll" change one attack, not the
- * weapon, so they are entered in the roll dialog's Attack Boosts section and never written to the item.
+ * 1", "the attack gains Pierce 2" change one attack, not the weapon, so they are entered in the roll
+ * dialog's Attack Boosts section and never written to the item.
  *
  * They are kept on the roll (`RollFFG#attackBoosts`, serialized with it) and laid over the weapon copy
  * the roll embeds (`roll.data`) every time that copy is built: in RollFFG#render, which refetches the
@@ -13,8 +13,9 @@
  * qualities). A marker flag on the copy keeps a copy that was already boosted from being boosted twice
  * (a stored roll that is re-serialized, as Bond Invocations do).
  *
- * The Critical Injury roll bonus is not part of the weapon; Apply Crit reads it off the roll.
- * Accurate and Inaccurate change the dice, so adding them adds boost / setback dice to the pool at once.
+ * There is no Critical Injury roll bonus here: Vicious, added as a quality, is what raises that roll.
+ * Only the qualities an attack can gain for a moment are offered (QUALITIES): the ones that act on the
+ * hit, the damage or the Critical. Older rolls with other names still apply as they were stored.
  */
 import { escapeHTML } from "./html.js";
 import { bareQualityName } from "./weapon-qualities.js";
@@ -24,16 +25,37 @@ const MARK = "attackBoostsApplied";
 
 const WEAPON_TYPES = ["weapon", "shipweapon"];
 
-/** The qualities offered in the name box, besides every Item Modifier the world knows. */
-const STANDARD_QUALITIES = [
-  "Accurate", "Auto-fire", "Blast", "Breach", "Burn", "Concussive", "Cortosis", "Cumbersome", "Defensive",
-  "Deflection", "Disorient", "Ensnare", "Guided", "Inaccurate", "Inferior", "Ion", "Knockdown", "Limited Ammo",
-  "Linked", "Pierce", "Prepare", "Slow-Firing", "Stun", "Stun Damage", "Sunder", "Superior", "Tractor",
-  "Unwieldy", "Vicious",
+/**
+ * The qualities the dropdown offers, as the table uses them: the ones a talent or attachment adds to a
+ * single attack. `ranked: false` ones have no rank to enter.
+ */
+const QUALITIES = [
+  { name: "Blast", ranked: true },
+  { name: "Breach", ranked: true },
+  { name: "Burn", ranked: true },
+  { name: "Concussive", ranked: true },
+  { name: "Disorient", ranked: true },
+  { name: "Ensnare", ranked: true },
+  { name: "Guided", ranked: true },
+  { name: "Ion", ranked: false },
+  { name: "Knockdown", ranked: false },
+  { name: "Linked", ranked: true },
+  { name: "Pierce", ranked: true },
+  { name: "Stun", ranked: true },
+  { name: "Sunder", ranked: false },
+  { name: "Tractor", ranked: true },
+  { name: "Vicious", ranked: true },
 ];
 
-/** Qualities that change the dice: the pool die added per rank. */
-const DICE_QUALITIES = { accurate: "boost", inaccurate: "setback" };
+/** Whether a quality takes a rank; one not in the list (an older roll's) is treated as ranked. */
+const isRanked = (name) => QUALITIES.find((quality) => quality.name === name)?.ranked ?? true;
+
+/** A listed quality's rank as it applies: none for Ion / Knockdown / Sunder, at least 1 for the rest. */
+const rankFor = (name, rank) => {
+  const listed = QUALITIES.find((quality) => quality.name === name);
+  if (!listed) return rank;
+  return listed.ranked ? Math.max(1, rank) : 0;
+};
 
 const int = (value) => {
   const n = Math.trunc(Number(value));
@@ -51,32 +73,35 @@ const t = (key, data) => (data ? game.i18n.format(`SWFFG.AttackBoosts.${key}`, d
 export default class AttackBoosts {
   /** @returns {boolean} whether an item is something the boosts are for */
   static appliesTo(item) {
-    return WEAPON_TYPES.includes(item?.type);
+    // a vehicle's ram (helpers/ramming.js) is not a weapon a talent or attachment can boost
+    return WEAPON_TYPES.includes(item?.type) && !item?.flags?.starwarsffg?.ram;
   }
 
   /**
    * The boosts with the empty parts dropped, or null when there is nothing left.
    * @param {?object} boosts
-   * @returns {?{damage: number, crit: number, critRoll: number, qualities: object[], note: string}}
+   * @returns {?{damage: number, crit: number, qualities: object[], note: string}}
    */
   static normalize(boosts) {
     if (!boosts || typeof boosts !== "object") return null;
     const qualities = (Array.isArray(boosts.qualities) ? boosts.qualities : [])
-      .map((quality) => ({
-        name: String(quality?.name ?? "").trim(),
-        rank: Math.max(0, int(quality?.rank)),
-        description: String(quality?.description ?? ""),
-        img: quality?.img ? String(quality.img) : null,
-      }))
+      .map((quality) => {
+        const name = String(quality?.name ?? "").trim();
+        return {
+          name,
+          rank: rankFor(name, Math.max(0, int(quality?.rank))),
+          description: String(quality?.description ?? ""),
+          img: quality?.img ? String(quality.img) : null,
+        };
+      })
       .filter((quality) => quality.name);
     const out = {
       damage: int(boosts.damage),
       crit: int(boosts.crit),
-      critRoll: int(boosts.critRoll),
       qualities,
       note: String(boosts.note ?? "").trim(),
     };
-    if (!out.damage && !out.crit && !out.critRoll && !out.qualities.length) return null;
+    if (!out.damage && !out.crit && !out.qualities.length) return null;
     return out;
   }
 
@@ -88,19 +113,8 @@ export default class AttackBoosts {
     const parts = [];
     if (b.damage) parts.push(t("Summary.Damage", { value: signed(b.damage) }));
     if (b.crit) parts.push(t("Summary.Crit", { value: signed(b.crit) }));
-    if (b.critRoll) parts.push(t("Summary.CritRoll", { value: signed(b.critRoll) }));
     for (const quality of b.qualities) parts.push(quality.rank ? `${quality.name} ${quality.rank}` : quality.name);
     return parts.join(", ");
-  }
-
-  /** Boost and setback dice the boosts' Accurate / Inaccurate qualities add. */
-  static dice(boosts) {
-    const out = { boost: 0, setback: 0 };
-    for (const quality of this.normalize(boosts)?.qualities ?? []) {
-      const die = DICE_QUALITIES[bareQualityName(quality.name)];
-      if (die) out[die] += Math.max(1, quality.rank);
-    }
-    return out;
   }
 
   /* -------------------------------------------- */
@@ -122,7 +136,7 @@ export default class AttackBoosts {
     data.flags.starwarsffg ??= {};
     if (data.flags.starwarsffg[MARK]) return data;
     data.flags.starwarsffg[MARK] = true;
-    data.flags.starwarsffg.attackBoosts = { summary: this.summary(b), note: b.note, critRoll: b.critRoll };
+    data.flags.starwarsffg.attackBoosts = { summary: this.summary(b), note: b.note };
 
     const system = (data.system ??= {});
     const source = b.note || t("Title");
@@ -174,26 +188,9 @@ export default class AttackBoosts {
   /*  Roll dialog                                 */
   /* -------------------------------------------- */
 
-  /** Quality names for the name box: the standard list and every Item Modifier in the world and its compendiums. */
-  static qualityNames() {
-    const names = new Map();
-    const add = (name) => {
-      const clean = String(name ?? "").replace(/<[^>]*>/g, "").trim();
-      const key = bareQualityName(clean);
-      if (clean && key && !names.has(key)) names.set(key, clean);
-    };
-    for (const name of STANDARD_QUALITIES) add(name);
-    for (const item of game.items ?? []) if (item.type === "itemmodifier") add(item.name);
-    for (const pack of game.packs ?? []) {
-      if (pack.documentName !== "Item") continue;
-      for (const entry of pack.index ?? []) if (entry.type === "itemmodifier") add(entry.name);
-    }
-    return [...names.values()].sort((a, b) => a.localeCompare(b));
-  }
-
   /**
    * An Item Modifier of this name, for its description and image: the Items directory first, then
-   * the compendiums. Best effort; a quality typed by hand that matches nothing simply has neither.
+   * the compendiums. Best effort; a quality that matches nothing simply has neither.
    * @returns {Promise<?{description: string, img: ?string}>}
    */
   static async lookupQuality(name) {
@@ -231,10 +228,7 @@ export default class AttackBoosts {
     const anchor = buttons[buttons.length - 1];
     if (!anchor) return;
 
-    const state = (app._attackBoosts ??= { damage: 0, crit: 0, critRoll: 0, qualities: [], note: "" });
-    app._attackBoostDice ??= { boost: 0, setback: 0 };
-
-    const listId = `ffg-boost-qualities-${app.id ?? "roll"}`;
+    const state = (app._attackBoosts ??= { damage: 0, crit: 0, qualities: [], note: "" });
     const baseDamage = shown(item.system?.damage);
     const baseCrit = shown(item.system?.crit);
     const value = (n) => (n ? String(n) : "");
@@ -252,15 +246,11 @@ export default class AttackBoosts {
         <label>${escapeHTML(t("Crit"))}</label>
         <input type="number" step="1" data-boost="crit" value="${value(state.crit)}" placeholder="0" />
         <span class="ffg-boost-result" data-result="crit"></span>
-        <label>${escapeHTML(t("CritRoll"))}</label>
-        <input type="number" step="10" data-boost="critRoll" value="${value(state.critRoll)}" placeholder="+0" />
-        <span class="ffg-boost-result">${escapeHTML(t("CritRollHint"))}</span>
       </div>
       <div class="ffg-boost-qualities-label">${escapeHTML(t("Qualities"))}</div>
       <div class="ffg-boost-qualities"></div>
       <button type="button" class="ffg-boost-add"><i class="fa-solid fa-plus"></i> ${escapeHTML(t("AddQuality"))}</button>
-      <input type="text" class="ffg-boost-note" data-boost="note" value="${escapeHTML(state.note)}" placeholder="${escapeHTML(t("SourcePlaceholder"))}" />
-      <datalist id="${escapeHTML(listId)}">${this.qualityNames().map((name) => `<option value="${escapeHTML(name)}"></option>`).join("")}</datalist>`;
+      <input type="text" class="ffg-boost-note" data-boost="note" value="${escapeHTML(state.note)}" placeholder="${escapeHTML(t("SourcePlaceholder"))}" />`;
     anchor.after(panel);
 
     const rows = panel.querySelector(".ffg-boost-qualities");
@@ -275,27 +265,18 @@ export default class AttackBoosts {
       crit.textContent = state.crit && baseCrit > 0 ? `${baseCrit} → ${Math.max(1, baseCrit + state.crit)}` : baseCrit > 0 ? "" : t("NoCrit");
     };
 
-    // Accurate / Inaccurate: the pool carries exactly the dice they ask for, whatever was there before
-    const syncDice = () => {
-      const wanted = this.dice(state);
-      const applied = app._attackBoostDice;
-      let changed = false;
-      for (const die of ["boost", "setback"]) {
-        const delta = wanted[die] - applied[die];
-        if (!delta) continue;
-        app.dicePool[die] = Math.max(0, (Number(app.dicePool[die]) || 0) + delta);
-        applied[die] = wanted[die];
-        changed = true;
-      }
-      if (changed) app._initializeInputs(html);
+    const options = (selected) => {
+      const names = QUALITIES.map((quality) => quality.name);
+      // a name from a pool sent before the list was narrowed keeps its place rather than vanishing
+      if (selected && !names.includes(selected)) names.push(selected);
+      return [`<option value="">${escapeHTML(t("QualityName"))}</option>`, ...names.map((name) => `<option value="${escapeHTML(name)}" ${name === selected ? "selected" : ""}>${escapeHTML(name)}</option>`)].join("");
     };
-
     const drawRows = () => {
       rows.innerHTML = state.qualities
         .map((quality, index) => `
           <div class="ffg-boost-quality" data-index="${index}">
-            <input type="text" list="${escapeHTML(listId)}" data-field="name" value="${escapeHTML(quality.name)}" placeholder="${escapeHTML(t("QualityName"))}" />
-            <input type="number" min="0" step="1" data-field="rank" value="${value(quality.rank)}" placeholder="${escapeHTML(t("Rank"))}" title="${escapeHTML(t("Rank"))}" />
+            <select data-field="name">${options(quality.name)}</select>
+            <input type="number" min="1" step="1" data-field="rank" value="${value(quality.rank)}" placeholder="${escapeHTML(t("Rank"))}" title="${escapeHTML(t("Rank"))}" ${isRanked(quality.name) ? "" : "hidden"} />
             <a class="ffg-boost-remove" title="${escapeHTML(t("Remove"))}"><i class="fa-solid fa-xmark"></i></a>
           </div>`)
         .join("");
@@ -313,8 +294,16 @@ export default class AttackBoosts {
           // a description looked up for the old name does not belong to the new one
           quality.description = "";
           quality.img = null;
+          // Ion, Knockdown and Sunder have no rank: hide the box and record none
+          const ranked = isRanked(quality.name);
+          const rankBox = input.closest(".ffg-boost-quality")?.querySelector("[data-field='rank']");
+          if (rankBox) rankBox.hidden = !ranked;
+          if (!ranked) quality.rank = 0;
+          else if (!quality.rank) {
+            quality.rank = 1;
+            if (rankBox) rankBox.value = "1";
+          }
         } else quality.rank = Math.max(0, int(input.value));
-        syncDice();
       }
       refresh();
     });
@@ -331,22 +320,11 @@ export default class AttackBoosts {
       event.preventDefault();
       state.qualities.splice(Number(remove.closest(".ffg-boost-quality")?.dataset.index), 1);
       drawRows();
-      syncDice();
       refresh();
     });
 
     drawRows();
     refresh();
-  }
-
-  /** After the roll dialog rebuilt its pool (a skill swap): put the Accurate / Inaccurate dice back. */
-  static reapply(app) {
-    if (!app?._attackBoostDice) return;
-    const wanted = this.dice(app._attackBoosts);
-    for (const die of ["boost", "setback"]) {
-      app.dicePool[die] = Math.max(0, (Number(app.dicePool[die]) || 0) + wanted[die]);
-      app._attackBoostDice[die] = wanted[die];
-    }
   }
 
   /**

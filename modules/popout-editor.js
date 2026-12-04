@@ -1,4 +1,5 @@
 import {migrateDataToSystem} from "./helpers/migration.js";
+import { normalizeOggDudeBreaks } from "./helpers/oggdude-markup.js";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
@@ -158,7 +159,7 @@ export default class PopoutEditor extends HandlebarsApplicationMixin(Application
    * @param  {String} string
    */
   static async renderDiceImages(str, actorData) {
-    let html = str || "";
+    let html = normalizeOggDudeBreaks(str || "");
 
     html = this.replaceRollTags(html, actorData);
     try {
@@ -447,6 +448,7 @@ export default class PopoutEditor extends HandlebarsApplicationMixin(Application
    * rendered symbol markup. Synchronous.
    */
   static replaceDiceSymbols(html) {
+    html = normalizeOggDudeBreaks(html);
     const dicetheme = game.settings.get("starwarsffg", "dicetheme");
 
     const replaceValues = [

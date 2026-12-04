@@ -362,7 +362,7 @@ export default class RollRequestApp extends HandlebarsApplicationMixin(Applicati
 
     const content = `
       <div class="ffg-roll-request-card">
-        <div class="ffg-rr-card-title"><i class="fa-solid ${data.fear ? "fa-ghost" : "fa-dice"}"></i> ${escapeHTML(game.i18n.localize(data.fear ? "SWFFG.FearCheck.Card.Request" : "SWFFG.RollRequest.Card.Title"))}</div>
+        <div class="ffg-rr-card-title"><i class="fa-solid ${data.fear ? "fa-face-scream" : "fa-dice"}"></i> ${escapeHTML(game.i18n.localize(data.fear ? "SWFFG.FearCheck.Card.Request" : "SWFFG.RollRequest.Card.Title"))}</div>
         <div class="ffg-rr-card-body">
           <img src="${escapeHTML(actor?.img ?? "icons/svg/mystery-man.svg")}" alt="" />
           <div>

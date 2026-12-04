@@ -18,6 +18,7 @@ import { activeCombat } from "./combat-turns.js";
 import { strainTrack } from "./status-effects.js";
 import { escapeHTML, loc } from "./html.js";
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
+import { normalizeOggDudeBreaks } from "./oggdude-markup.js";
 
 const FLAG = "talentUses";
 const COUNTER = "recoveryEncounter";
@@ -124,7 +125,7 @@ export default class TalentUses {
     }
     if (!foundry.utils.isEmpty(update)) await actor.update(update);
 
-    const description = await foundry.applications.ux.TextEditor.implementation.enrichHTML(entry.description, { async: true });
+    const description = await foundry.applications.ux.TextEditor.implementation.enrichHTML(normalizeOggDudeBreaks(entry.description), { async: true });
     await ChatMessage.create({
       speaker: ChatMessage.getSpeaker({ actor }),
       content: `<div class="ffg-spend-card ffg-talent-use-card">

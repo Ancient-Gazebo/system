@@ -58,7 +58,7 @@ export function registerToolControls() {
 
     // GM tools for the scene: fear, environmental hazards, Force duels
     const gmTools = [
-      ["enableFearChecks", "ffgFearCheck", 105, "SWFFG.FearCheck.Title", "fa-solid fa-ghost", () => FearCheck.open()],
+      ["enableFearChecks", "ffgFearCheck", 105, "SWFFG.FearCheck.Title", "fa-solid fa-face-scream", () => FearCheck.open()],
       ["enableHazards", "ffgHazards", 106, "SWFFG.Hazards.Title", "fa-solid fa-radiation", () => Hazards.open()],
       ["enableForceDuels", "ffgForceDuel", 107, "SWFFG.ForceDuel.Title", "fa-solid fa-hand-sparkles", () => ForceDuel.start()],
     ];

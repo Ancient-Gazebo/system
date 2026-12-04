@@ -70,7 +70,8 @@ export default class ImportReview extends ApplicationV2 {
   };
 
   static emptySelection() {
-    return { updates: new Set(), overrides: new Set(), differs: new Set(), added: new Map(), forget: new Set() };
+    // `fields`: per row, the changes picked by hand (absent = the defaults, see _defaultChoices)
+    return { updates: new Set(), fields: new Map(), differs: new Set(), added: new Map(), forget: new Set() };
   }
 
   /** Macro entry point: `game.ffg.ImportReview.open()`. GM only. */
@@ -321,19 +322,62 @@ export default class ImportReview extends ApplicationV2 {
     return game.i18n.has(key) ? loc(key) : escapeHTML(entry.id);
   }
 
+  /**
+   * What can be picked on a row: one choice per field, except that a tree box's text, connections
+   * and modifiers go together (a box that now holds another talent takes all of them or none).
+   * `custom` marks a field that was changed on the copy.
+   */
+  _choices(kind, row) {
+    const choices = new Map();
+    const add = (entry, custom) => {
+      const key = entry.box ? `box:${entry.box}` : entry.id;
+      if (!choices.has(key)) {
+        const label = entry.box
+          ? escapeHTML(entry.boxName ?? entry.box)
+          : (entry.id === "name" && row.rename ? `${loc(GROUP_LABEL.name)}: ${escapeHTML(row.rename)}` : this._fieldLabel(entry));
+        choices.set(key, { key, label, group: entry.group, ids: [], parts: [], custom });
+      }
+      const choice = choices.get(key);
+      choice.ids.push(entry.id);
+      if (entry.box) choice.parts.push(this._fieldLabel(entry));
+    };
+    if (kind === "updates") {
+      for (const entry of row.outdated) add(entry, false);
+      for (const entry of row.custom) add(entry, !choices.has(entry.box ? `box:${entry.box}` : entry.id));
+    } else {
+      for (const entry of row.custom) add(entry, false);
+    }
+    const order = (choice) => FIELD_GROUPS.indexOf(choice.group);
+    return [...choices.values()].sort((a, b) => order(a) - order(b));
+  }
+
+  /** The changes a row applies unless picked by hand: the out-of-date ones, or on a differing copy, all. */
+  _defaultChoices(kind, row) {
+    return new Set(this._choices(kind, row).filter((choice) => !choice.custom).map((choice) => choice.key));
+  }
+
+  _picked(kind, row) {
+    return this._sel.fields.get(row.uuid) ?? this._defaultChoices(kind, row);
+  }
+
+  _choiceHTML(kind, row, choice, picked) {
+    const on = picked.has(choice.key);
+    const hint = loc(on ? `${L}.Choice.On` : `${L}.Choice.Off`, { group: loc(GROUP_LABEL[choice.group]) })
+      + (choice.parts.length ? ` (${choice.parts.join(", ")})` : "");
+    return `<button type="button" class="ffg-review-chip ffg-review-chip-${choice.group} ${on ? "is-on" : "is-off"}" data-review="field"
+      data-kind="${kind}" data-uuid="${escapeHTML(row.uuid)}" data-choice="${escapeHTML(choice.key)}" aria-pressed="${on}"
+      data-tooltip="${escapeHTML(hint)}">${on ? '<i class="fa-solid fa-check"></i>' : '<i class="fa-regular fa-square"></i>'} ${choice.label}</button>`;
+  }
+
   _rowHTML(kind, row) {
     const set = kind === "updates" ? this._sel.updates : this._sel.differs;
-    const fields = kind === "updates" ? row.outdated : row.custom;
-    const groups = FIELD_GROUPS.filter((group) => fields.some((entry) => entry.group === group));
-    const chips = groups.map((group) => {
-      const title = fields.filter((entry) => entry.group === group).map((entry) => this._fieldLabel(entry)).join(", ");
-      const text = group === "name" && row.rename ? `${loc(GROUP_LABEL.name)}: ${escapeHTML(row.rename)}` : loc(GROUP_LABEL[group]);
-      return `<span class="ffg-review-chip ffg-review-chip-${group}" data-tooltip="${title}">${text}</span>`;
-    }).join("");
+    const choices = this._choices(kind, row);
+    const picked = this._picked(kind, row);
+    const chips = choices.filter((choice) => !choice.custom).map((choice) => this._choiceHTML(kind, row, choice, picked)).join("");
     const notes = [];
-    if (kind === "updates" && row.custom.length) {
-      const list = row.custom.map((entry) => this._fieldLabel(entry)).join(", ");
-      notes.push(`<label class="ffg-review-override"><input type="checkbox" data-review="override" data-uuid="${escapeHTML(row.uuid)}" ${this._sel.overrides.has(row.uuid) ? "checked" : ""} /> ${loc(`${L}.Override`)} <span>${list}</span></label>`);
+    const customs = choices.filter((choice) => choice.custom);
+    if (customs.length) {
+      notes.push(`<div class="ffg-review-override"><span>${loc(`${L}.Override`)}</span> ${customs.map((choice) => this._choiceHTML(kind, row, choice, picked)).join("")}</div>`);
     }
     for (const change of row.boxChanges ?? []) {
       // A bought box that now holds a different talent changes what the character has: flag it.
@@ -341,7 +385,7 @@ export default class ImportReview extends ApplicationV2 {
       const key = change.renamed ? `${L}.BoxRenamed` : (change.learned ? `${L}.BoughtChange` : `${L}.BoxChange`);
       notes.push(`<span class="ffg-review-note ${warn ? "ffg-review-warn" : ""}">${warn ? '<i class="fa-solid fa-triangle-exclamation"></i> ' : ""}${loc(key, { from: change.from, to: change.to })}</span>`);
     }
-    if (fields.some((entry) => entry.replacedText)) notes.push(`<span class="ffg-review-note">${loc(`${L}.ReplacedText`)}</span>`);
+    if ([...row.outdated, ...row.custom].some((entry) => entry.replacedText)) notes.push(`<span class="ffg-review-note">${loc(`${L}.ReplacedText`)}</span>`);
     if (row.via === "name") notes.push(`<span class="ffg-review-note ffg-review-dim">${loc(`${L}.ViaName`)}</span>`);
     return `<div class="ffg-review-row" data-uuid="${escapeHTML(row.uuid)}">
       <input type="checkbox" data-review="row" data-kind="${kind}" data-uuid="${escapeHTML(row.uuid)}" ${set.has(row.uuid) ? "checked" : ""} />
@@ -510,6 +554,10 @@ export default class ImportReview extends ApplicationV2 {
         event.preventDefault();
         this._openReadOnly(target.dataset.uuid);
         break;
+      case "field":
+        event.preventDefault();
+        this._toggleChoice(target);
+        break;
       case "select-all":
       case "select-none":
         event.preventDefault();
@@ -538,19 +586,17 @@ export default class ImportReview extends ApplicationV2 {
     const { review: action, uuid, kind } = target.dataset;
     if (action === "row") {
       const set = kind === "updates" ? this._sel.updates : this._sel.differs;
-      if (target.checked) set.add(uuid);
-      else set.delete(uuid);
-      this._refreshGroupBox(target.closest("details.ffg-review-group"));
-    } else if (action === "override") {
       if (target.checked) {
-        this._sel.overrides.add(uuid);
-        this._sel.updates.add(uuid);
-        const rowBox = this._root.querySelector(`input[data-review="row"][data-kind="updates"][data-uuid="${CSS.escape(uuid)}"]`);
-        if (rowBox) rowBox.checked = true;
-        this._refreshGroupBox(target.closest("details.ffg-review-group"));
+        set.add(uuid);
+        // a row ticked again after every change on it was left out goes back to its defaults
+        if (this._sel.fields.get(uuid)?.size === 0) {
+          this._sel.fields.delete(uuid);
+          this._redrawRow(kind, uuid);
+        }
       } else {
-        this._sel.overrides.delete(uuid);
+        set.delete(uuid);
       }
+      this._refreshGroupBox(target.closest("details.ffg-review-group"));
     } else if (action === "group") {
       const set = kind === "updates" ? this._sel.updates : this._sel.differs;
       const rows = (kind === "updates" ? this.updateRows : this.differRows).filter((row) => row.groupKey === target.dataset.group);
@@ -568,6 +614,35 @@ export default class ImportReview extends ApplicationV2 {
     } else {
       return;
     }
+    this._paint("footer");
+  }
+
+  /** Draw one row again, where it is drawn. */
+  _redrawRow(kind, uuid) {
+    const row = this._scan?.rows.find((entry) => entry.uuid === uuid);
+    const element = this._root?.querySelector(`.ffg-review-row[data-uuid="${CSS.escape(uuid)}"]`);
+    if (!row || !element) return;
+    const holder = document.createElement("div");
+    holder.innerHTML = this._rowHTML(kind, row);
+    element.replaceWith(holder.firstElementChild);
+  }
+
+  /**
+   * Pick or leave out one change on a row. Picking one ticks the row; leaving out the last one unticks it.
+   */
+  _toggleChoice(button) {
+    const { kind, uuid, choice } = button.dataset;
+    const row = this._scan?.rows.find((entry) => entry.uuid === uuid);
+    if (!row) return;
+    const picked = new Set(this._picked(kind, row));
+    if (picked.has(choice)) picked.delete(choice);
+    else picked.add(choice);
+    this._sel.fields.set(uuid, picked);
+    const set = kind === "updates" ? this._sel.updates : this._sel.differs;
+    if (picked.size) set.add(uuid);
+    else set.delete(uuid);
+    this._redrawRow(kind, uuid);
+    this._refreshGroupBox(this._root?.querySelector(`details.ffg-review-group[data-kind="${kind}"][data-group="${CSS.escape(row.groupKey)}"]`));
     this._paint("footer");
   }
 
@@ -620,12 +695,12 @@ export default class ImportReview extends ApplicationV2 {
   _requests() {
     const requests = [];
     for (const row of this._scan?.rows ?? []) {
-      if (row.outdated.length && this._sel.updates.has(row.uuid)) {
-        const fields = this._sel.overrides.has(row.uuid) ? [...row.outdated, ...row.custom] : row.outdated;
-        requests.push({ uuid: row.uuid, sourceUuid: row.sourceUuid, name: row.name, fieldIds: fields.map((entry) => entry.id) });
-      } else if (!row.outdated.length && this._sel.differs.has(row.uuid)) {
-        requests.push({ uuid: row.uuid, sourceUuid: row.sourceUuid, name: row.name, fieldIds: row.custom.map((entry) => entry.id) });
-      }
+      const kind = row.outdated.length ? "updates" : "differs";
+      const set = kind === "updates" ? this._sel.updates : this._sel.differs;
+      if (!set.has(row.uuid)) continue;
+      const picked = this._picked(kind, row);
+      const fieldIds = this._choices(kind, row).filter((choice) => picked.has(choice.key)).flatMap((choice) => choice.ids);
+      if (fieldIds.length) requests.push({ uuid: row.uuid, sourceUuid: row.sourceUuid, name: row.name, fieldIds });
     }
     return requests;
   }

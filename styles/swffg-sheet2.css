@@ -804,6 +804,24 @@
 .starwarsffg.sheet .editor-content li::marker {
   color: inherit;
 }
+/* The same blanket padding puts 5px either side of every INLINE element too, so
+   a bold phrase or a dice symbol in an imported description sat in a wide gap
+   ("An   Average (  d  d  ) Perception check   detects"), and an item modifier's
+   line (a <div> after the text) was indented 5px from the text above it.
+   !important: the module's rule may sit in a later layer than this file. */
+.starwarsffg.sheet .editor-content :is(span, b, strong, em, i, u, s, a, code, sup, sub) {
+  padding: 0 !important;
+}
+.starwarsffg.sheet .editor-content > div,
+.starwarsffg.sheet .editor-content .ffg-mod-line {
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+}
+/* An item modifier's line under an imported description (older imports wrote a
+   bare <div>; 5.0.7 on, a classed one): a little apart from the text it follows. */
+.ffg-mod-line {
+  margin-top: 0.4em;
+}
 
 /* ---- Carried / equipped controls --------------------------------------- */
 /* The Equipped column carries TWO toggles now: carried (is it on your person at

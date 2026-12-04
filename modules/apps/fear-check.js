@@ -71,7 +71,7 @@ export default class FearCheck extends ApplicationV2 {
     id: "ffg-fear-check",
     classes: ["starwarsffg", "ffg-fear-check"],
     tag: "div",
-    window: { title: "SWFFG.FearCheck.Title", icon: "fa-solid fa-ghost", resizable: true },
+    window: { title: "SWFFG.FearCheck.Title", icon: "fa-solid fa-face-scream", resizable: true },
     position: { width: 480 },
   };
 
@@ -141,7 +141,7 @@ export default class FearCheck extends ApplicationV2 {
         <div class="form-group"><label><input type="checkbox" name="conflictInstead" ${state.conflictInstead ? "checked" : ""} /> ${loc("SWFFG.FearCheck.ConflictInstead")}</label></div>
         <div class="form-group"><label><input type="checkbox" name="stagger" ${state.stagger ? "checked" : ""} /> ${loc("SWFFG.FearCheck.Stagger")}</label></div>
       </section>
-      <footer class="ffg-fear-footer"><button type="button" data-fear-send><i class="fa-solid fa-ghost"></i> ${loc("SWFFG.FearCheck.Send")}</button></footer>`;
+      <footer class="ffg-fear-footer"><button type="button" data-fear-send><i class="fa-solid fa-face-scream"></i> ${loc("SWFFG.FearCheck.Send")}</button></footer>`;
     return root;
   }
 
@@ -216,7 +216,7 @@ export default class FearCheck extends ApplicationV2 {
       .map((row) => `<li><strong>${escapeHTML(row.name)}</strong>: ${row.result ? escapeHTML(row.result) : `<em>${loc("SWFFG.FearCheck.Waiting")}</em>`}</li>`)
       .join("");
     return `<div class="ffg-spend-card ffg-fear-card">
-      <div class="ffg-spend-card-title"><i class="fa-solid fa-ghost"></i> <strong>${loc("SWFFG.FearCheck.Card.Title", { source: spec.label || game.i18n.localize("SWFFG.FearCheck.Title") })}</strong></div>
+      <div class="ffg-spend-card-title"><i class="fa-solid fa-face-scream"></i> <strong>${loc("SWFFG.FearCheck.Card.Title", { source: spec.label || game.i18n.localize("SWFFG.FearCheck.Title") })}</strong></div>
       <div class="ffg-spend-card-desc">${(spec.upgrades ? loc("SWFFG.FearCheck.Card.Check", { difficulty, upgrades: spec.upgrades }) : loc("SWFFG.FearCheck.Card.CheckPlain", { difficulty }))}</div>
       <ul class="ffg-fear-results">${list}</ul>
       ${boost ? `<div class="ffg-spend-card-auto"><i class="fa-solid fa-plus"></i> ${loc("SWFFG.FearCheck.Card.Boost", { count: boost })}</div>` : ""}

@@ -26,6 +26,7 @@
  */
 import { FFGFormApplication } from "../apps/ffg-form-application.js";
 import { applyToTargetActor } from "./gm-bridge.js";
+import { normalizeOggDudeBreaks } from "./oggdude-markup.js";
 
 const CRIT_TYPES = {
   criticalinjury: {
@@ -442,7 +443,7 @@ export default class CriticalRollerFFG extends FFGFormApplication {
   static async _renderCriticalBlock(critType, critical, rollInfo) {
     const severity = Math.max(0, Math.min(5, parseInt(critical.system.severity, 10) || 0));
     const severitySymbols = severity > 0 ? "[DI]".repeat(severity) : "";
-    const description = await foundry.applications.ux.TextEditor.enrichHTML(critical.system.description || "");
+    const description = await foundry.applications.ux.TextEditor.enrichHTML(normalizeOggDudeBreaks(critical.system.description || ""));
     const uuid = critical.uuid;
 
     let rollLine = "";
@@ -660,7 +661,7 @@ export default class CriticalRollerFFG extends FFGFormApplication {
     const icon = CRIT_TYPES[critType].icon;
     const severity = Math.max(0, Math.min(5, parseInt(choice.severity, 10) || 0));
     const severitySymbols = severity > 0 ? "[DI]".repeat(severity) : "";
-    const description = await foundry.applications.ux.TextEditor.enrichHTML(choice.description || "");
+    const description = await foundry.applications.ux.TextEditor.enrichHTML(normalizeOggDudeBreaks(choice.description || ""));
 
     let rollLine;
     if (modifier === 0) {

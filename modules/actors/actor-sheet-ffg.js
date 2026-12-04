@@ -47,6 +47,7 @@ import { AE_MODES } from "../config/ffg-active-effect-modes.js";
 
 import { GuardedDialogV2 as DialogV2 } from "../helpers/dialog-helpers.js";
 import { toggleSuppressed } from "../helpers/crit-automation.js";
+import { normalizeOggDudeBreaks } from "../helpers/oggdude-markup.js";
 
 export class ActorSheetFFG extends FFGActorSheet {
   constructor(...args) {
@@ -2919,7 +2920,7 @@ export class ActorSheetFFG extends FFGActorSheet {
       let details = li.children(".item-details");
       details.slideUp(200, () => details.remove());
     } else {
-      let div = $(`<div class="item-details">${await foundry.applications.ux.TextEditor.enrichHTML(desc)}</div>`);
+      let div = $(`<div class="item-details">${await foundry.applications.ux.TextEditor.enrichHTML(normalizeOggDudeBreaks(desc))}</div>`);
       li.append(div.hide());
       div.slideDown(200);
     }

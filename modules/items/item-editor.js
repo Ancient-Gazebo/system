@@ -2,6 +2,7 @@ import { AE_MODES } from "../config/ffg-active-effect-modes.js";
 import ItemHelpers from "../helpers/item-helpers.js";
 import ModifierHelpers from "../helpers/modifiers.js";
 import { FFGFormApplication } from "../apps/ffg-form-application.js";
+import { normalizeOggDudeBreaks } from "../helpers/oggdude-markup.js";
 
 /**
  * mergeObject option that APPLIES `-=key` deletion markers. V12+ defaults it
@@ -183,14 +184,14 @@ export class itemEditor extends FFGFormApplication {
     let enriched = this.data;
     const co = enriched.clickedObject;
     if (co?.system?.description !== undefined) {
-      co.system.enrichedDescription = await foundry.applications.ux.TextEditor.implementation.enrichHTML(co.system.description);
+      co.system.enrichedDescription = await foundry.applications.ux.TextEditor.implementation.enrichHTML(normalizeOggDudeBreaks(co.system.description));
       for (let modification of co.system.itemmodifier ?? []) {
-        modification.system.enrichedDescription = await foundry.applications.ux.TextEditor.implementation.enrichHTML(modification.system.description);
+        modification.system.enrichedDescription = await foundry.applications.ux.TextEditor.implementation.enrichHTML(normalizeOggDudeBreaks(modification.system.description));
       }
     } else if (co?.description !== undefined) {
       // Force-power / signature upgrades (and specialization talents) carry the
       // description directly on the object, not under .system.
-      co.enrichedDescription = await foundry.applications.ux.TextEditor.implementation.enrichHTML(co.description);
+      co.enrichedDescription = await foundry.applications.ux.TextEditor.implementation.enrichHTML(normalizeOggDudeBreaks(co.description));
     }
     return enriched;
   }
@@ -1029,7 +1030,7 @@ export class talentEditor extends itemEditor {
    */
   async _enrichData() {
     let enriched = this.data;
-    enriched.clickedObject.enrichedDescription = await foundry.applications.ux.TextEditor.implementation.enrichHTML(this.data.clickedObject.description);
+    enriched.clickedObject.enrichedDescription = await foundry.applications.ux.TextEditor.implementation.enrichHTML(normalizeOggDudeBreaks(this.data.clickedObject.description));
     return enriched;
   }
 
@@ -1241,7 +1242,7 @@ export class forcePowerEditor extends itemEditor {
    */
   async _enrichData() {
     let enriched = this.data;
-    enriched.clickedObject.enrichedDescription = await foundry.applications.ux.TextEditor.implementation.enrichHTML(this.data.clickedObject.description);
+    enriched.clickedObject.enrichedDescription = await foundry.applications.ux.TextEditor.implementation.enrichHTML(normalizeOggDudeBreaks(this.data.clickedObject.description));
     return enriched;
   }
 

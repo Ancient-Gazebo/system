@@ -1,6 +1,11 @@
 import ImportHelpers from "../../import-helpers.js";
 import { systemSkillKey } from "../../../helpers/skill-keys.js";
 
+/** A weapon with a damage of its own (blasters, explosives), as opposed to one that adds to Brawn. */
+function hasFixedDamage(item) {
+  return item?.Damage !== undefined && item.Damage !== null && item.Damage !== "" && item.Damage !== "0";
+}
+
 export default class Weapons {
   static getMetaData() {
     return {
@@ -51,7 +56,8 @@ export default class Weapons {
                 isrestricted: item.Restricted === "true" ? true : false,
               },
               damage: {
-                value: parseInt(!item?.Damage ? item.DamageAdd : item.Damage, 10),
+                // a fixed Damage, or else the DamageAdd that is added to Brawn ("+5"); counted once, here
+                value: parseInt(hasFixedDamage(item) ? item.Damage : (item.DamageAdd ?? item.Damage ?? 0), 10) || 0,
               },
               crit: {
                 value: item.Crit ? parseInt(item.Crit, 10) : 0,
@@ -78,7 +84,10 @@ export default class Weapons {
             };
             //data.data.description += ImportHelpers.getSources(item?.Sources ?? item?.Source);
 
-            data.data.skill.useBrawn = ["Melee", "Brawl", "Lightsaber"].some((element) => data.data.skill.value.includes(element)) && (!item.Damage || item.Damage === "0");
+            // DamageAdd always means "Brawn +N", whatever the skill: thrown weapons (Ranged: Light) and
+            // the Survival knives carry it too, and used to get no Brawn at all.
+            data.data.skill.useBrawn = !hasFixedDamage(item)
+              && (item?.DamageAdd !== undefined || ["Melee", "Brawl", "Lightsaber"].some((element) => String(data.data.skill.value ?? "").includes(element)));
 
             //New setting to be able to use a characteristic as base damage for any weapon.
             if (data.data.skill.useBrawn) {
@@ -99,14 +108,11 @@ export default class Weapons {
               }
             }
 
-            if (item?.DamageAdd && parseInt(item.DamageAdd, 10) > 0 && data.type === "weapon") {
-              data.data.attributes[foundry.utils.randomID()] = {
-                isCheckbox: false,
-                mod: "damage",
-                modtype: "Weapon Stat",
-                value: parseInt(item.DamageAdd, 10),
-              };
-            }
+            // DamageAdd is NOT also written as a +damage modifier any more. It used to be, on top of the
+            // base damage above, so a Brawn weapon hit for Brawn + 2x its bonus (the Arg'garok's +5 came
+            // out as Brawn + 10), and an explosive's per-extra-charge bonus (Detonite Charge: 15, +10 per
+            // extra charge) was added to every single charge. Review Updates removes the modifier from
+            // copies that still hold it.
 
             // populate tags
             try {

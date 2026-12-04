@@ -8,6 +8,7 @@ import ItemHelpers from "../helpers/item-helpers.js";
 import { AE_MODES } from "../config/ffg-active-effect-modes.js";
 import { preparedSystemCopy } from "../datamodels/sheet-data.js";
 import { careerSkillChanges } from "../helpers/skill-keys.js";
+import { normalizeOggDudeBreaks } from "../helpers/oggdude-markup.js";
 
 /**
  * Extend the basic Item with some very simple modifications.
@@ -922,7 +923,7 @@ export class ItemFFG extends ItemBaseFFG {
         } else {
           upgradeDescriptions.push({
             name: up.name,
-            description: await foundry.applications.ux.TextEditor.enrichHTML(up.description),
+            description: await foundry.applications.ux.TextEditor.enrichHTML(normalizeOggDudeBreaks(up.description)),
             rank: 1,
           });
         }

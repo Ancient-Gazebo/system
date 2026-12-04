@@ -15,6 +15,7 @@ import TalentTree from "../helpers/talent-tree.js";
 
 import { GuardedDialogV2 as DialogV2 } from "../helpers/dialog-helpers.js";
 import { systemSkillKey } from "../helpers/skill-keys.js";
+import { normalizeOggDudeBreaks } from "../helpers/oggdude-markup.js";
 
 /**
  * The system's Item sheet - native ApplicationV2 DocumentSheetV2 (via the
@@ -253,11 +254,11 @@ export class ItemSheetFFG extends FFGDocumentSheet {
     }
 
     if (data?.data?.description) {
-      data.data.enrichedDescription = await foundry.applications.ux.TextEditor.enrichHTML(data.data.description);
+      data.data.enrichedDescription = await foundry.applications.ux.TextEditor.enrichHTML(normalizeOggDudeBreaks(data.data.description));
     }
 
     if (data?.data?.longDesc !== undefined) {
-      data.data.enrichedLongDesc = await foundry.applications.ux.TextEditor.enrichHTML(data.data.longDesc);
+      data.data.enrichedLongDesc = await foundry.applications.ux.TextEditor.enrichHTML(normalizeOggDudeBreaks(data.data.longDesc));
       data.data.hasLongDesc = true;
     } else {
       data.data.hasLongDesc = false;
@@ -331,7 +332,7 @@ export class ItemSheetFFG extends FFGDocumentSheet {
         }
         data.data.upgrades = ItemSheetFFG.ensureTreeNodes(data.data.upgrades, "upgrade", 16);
         for (let x = 0; x < 16; x++) {
-          data.data.upgrades[`upgrade${x}`].enrichedDescription = await foundry.applications.ux.TextEditor.enrichHTML(data.data.upgrades[`upgrade${x}`].description);
+          data.data.upgrades[`upgrade${x}`].enrichedDescription = await foundry.applications.ux.TextEditor.enrichHTML(normalizeOggDudeBreaks(data.data.upgrades[`upgrade${x}`].description));
           let upgradeSize = ItemSheetFFG.SIZE_TO_INT[data.data.upgrades[`upgrade${x}`].size];
           data.data.upgrades[`upgrade${x}`].sizeInt = upgradeSize;
 
@@ -379,7 +380,7 @@ export class ItemSheetFFG extends FFGDocumentSheet {
         }
         data.data.talents = ItemSheetFFG.ensureTreeNodes(data.data.talents, "talent", 20);
         for (let x = 0; x < 20; x++) {
-          data.data.talents[`talent${x}`].enrichedDescription = await foundry.applications.ux.TextEditor.enrichHTML(data.data.talents[`talent${x}`].description);
+          data.data.talents[`talent${x}`].enrichedDescription = await foundry.applications.ux.TextEditor.enrichHTML(normalizeOggDudeBreaks(data.data.talents[`talent${x}`].description));
 
           if (x - 4 < 0) {
             data.data.talents[`talent${x}`].isTopLearned = false;
@@ -489,7 +490,7 @@ export class ItemSheetFFG extends FFGDocumentSheet {
         }
         data.data.upgrades = ItemSheetFFG.ensureTreeNodes(data.data.upgrades, "upgrade", 8);
         for (let x = 0; x < 8; x++) {
-          data.data.upgrades[`upgrade${x}`].enrichedDescription = await foundry.applications.ux.TextEditor.enrichHTML(data.data.upgrades[`upgrade${x}`].description);
+          data.data.upgrades[`upgrade${x}`].enrichedDescription = await foundry.applications.ux.TextEditor.enrichHTML(normalizeOggDudeBreaks(data.data.upgrades[`upgrade${x}`].description));
           let upgradeSize = ItemSheetFFG.SIZE_TO_INT[data.data.upgrades[`upgrade${x}`].size];
           data.data.upgrades[`upgrade${x}`].sizeInt = upgradeSize;
 

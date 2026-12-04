@@ -334,8 +334,11 @@ export function register_oggdude_tag_enricher() {
         return element;
       }
   });
+  // Only the tag itself: the pattern used to take the text after it too, up to the next "[", and the
+  // whole match is replaced, so "[BR]Models include: X" lost its text. It also needed text after the
+  // tag in the same text node, so a [BR] just before a [B]...[b] (already its own element) stayed raw.
   CONFIG.TextEditor.enrichers.push({
-    pattern: /(\[BR\])(.[^\[]*)/gm,
+    pattern: /\[BR\]/gm,
     enricher: async (match, options) => {
         let element = document.createElement("br");
         return element;

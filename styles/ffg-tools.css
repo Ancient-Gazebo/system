@@ -2895,6 +2895,38 @@ body > .ffg-combat-carousel {
 .ffg-import-review .ffg-review-chip-name {
   border-color: var(--review-accent);
 }
+/* each chip is a toggle: picked changes are filled, left-out ones dashed and dimmed */
+.ffg-import-review button.ffg-review-chip {
+  width: auto;
+  height: auto;
+  min-height: 0;
+  line-height: 1.6;
+  margin: 0;
+  color: inherit;
+  font-family: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.ffg-import-review button.ffg-review-chip i {
+  font-size: 0.85em;
+  margin: 0;
+}
+.ffg-import-review button.ffg-review-chip.is-off {
+  background: transparent;
+  border-style: dashed;
+  opacity: 0.65;
+}
+.ffg-import-review button.ffg-review-chip.is-off:hover {
+  opacity: 1;
+}
+.ffg-import-review .ffg-review-override {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
 .ffg-import-review .ffg-review-notes {
   flex-basis: 100%;
   display: flex;

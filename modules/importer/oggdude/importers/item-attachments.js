@@ -202,7 +202,7 @@ export default class ItemAttachments {
       _id: foundry.utils.randomID(),
       system: { description: text, attributes: {}, type: "all", rank: count, showInQualities: false },
     });
-    out.description += `<div>${text || name}</div>`;
+    out.description += `<div class="ffg-mod-line">${text || name}</div>`;
     return out;
   }
 

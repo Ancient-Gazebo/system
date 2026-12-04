@@ -2876,7 +2876,7 @@ export default class ImportHelpers {
                 if (descriptor.system.rank > 1) {
                   rank = `${game.i18n.localize("SWFFG.Count")} ${descriptor.system.rank}`;
                 }
-                output.description += `<div>${descriptor.name} - ${descriptor.system.description} ${rank}</div>`;
+                output.description += `<div class="ffg-mod-line">${descriptor.name} - ${descriptor.system.description}${rank ? ` ${rank}` : ""}</div>`;
               }
             } else if (Object.keys(CONFIG.temporary.skills).includes(modifier.Key)) {
               // this is a skill upgrade
@@ -2911,7 +2911,7 @@ export default class ImportHelpers {
             rank = `${game.i18n.localize("SWFFG.Count")} ${unique.system.rank}`;
           }
 
-          output.description += `<div>${unique.system.description} ${rank}</div>`;
+          output.description += `<div class="ffg-mod-line">${unique.system.description}${rank ? ` ${rank}` : ""}</div>`;
           output.itemmodifier.push(descriptor);
         }
       });

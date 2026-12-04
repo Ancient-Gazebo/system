@@ -209,10 +209,21 @@ const NORM = {
     .sort()),
 };
 
+/**
+ * Whether a stored modifier does anything. "attr*" modifiers work through the Active Effects named after
+ * them. A weapon or armour stat modifier ("Weapon Stat" / "Armor Stat": damage, crit, soak...) is read off
+ * the item by value, whatever its key: imports before 5.0.7 wrote a weapon's Brawn bonus as one under a
+ * random key, and it counted. Other keys (an old "Brawn" characteristic entry) do nothing.
+ */
+function isLiveModifier(key, attr) {
+  if (!attr || typeof attr !== "object") return false;
+  return key.startsWith("attr") || attr.modtype === "Weapon Stat" || attr.modtype === "Armor Stat";
+}
+
 /** A modifier list by value: keys are new on every import, so only what the modifiers do counts. */
 function modifierList(attrs) {
   return Object.entries(attrs ?? {})
-    .filter(([key, attr]) => key.startsWith("attr") && attr && typeof attr === "object")
+    .filter(([key, attr]) => isLiveModifier(key, attr))
     .map(([, attr]) => `${attr.modtype ?? ""}|${attr.mod ?? ""}|${NORM.num(attr.value)}|${attr.exclude ?? ""}`)
     .sort();
 }
@@ -628,6 +639,22 @@ function compare(copyData, info) {
     statuses.set(id, entry);
   }
 
+  // A weapon copied before weapons had a damage characteristic ticks "adds Brawn" and leaves the
+  // characteristic blank, and blank adds nothing: that is the old way of saying Brawn, not a choice.
+  // Many NPC melee weapons are like this, and their old double +damage modifier was all that made up
+  // for the missing Brawn, so taking one fix without the other would leave them hitting for the bonus
+  // alone. Count it as out of date, so approving the row gives them Brawn + the bonus. Not when the
+  // modifiers were edited by hand (EMF Captain's Vibro-ax: 3 + a +5 of the GM's own): that damage was
+  // set deliberately, and Brawn on top of it would inflate it.
+  const legacyBrawn = statuses.get("characteristic");
+  if (legacyBrawn?.status === "custom"
+    && statuses.get("modifiers")?.status !== "custom"
+    && !copyData.system?.characteristic?.value
+    && copyData.system?.skill?.useBrawn === true
+    && info.data.system?.characteristic?.value === "Brawn") {
+    legacyBrawn.status = "outdated";
+  }
+
   // A box that now holds a different talent or upgrade takes the new one's wording and modifiers whole:
   // custom text or modifiers there describe something the box no longer holds.
   const boxChanges = [];
@@ -795,13 +822,13 @@ function branch(update, keys) {
 function writeModifiers(parent, oldAttrs, newAttrs, removedKeys, rewrittenKeys) {
   const next = {};
   for (const [key, attr] of Object.entries(newAttrs ?? {})) {
-    if (!key.startsWith("attr")) continue;
+    if (!isLiveModifier(key, attr)) continue;
     next[key] = foundry.utils.deepClone(attr);
     const old = oldAttrs?.[key];
     if (old && stable(modifierList({ [key]: old })) !== stable(modifierList({ [key]: attr }))) rewrittenKeys.add(key);
   }
-  for (const key of Object.keys(oldAttrs ?? {})) {
-    if (!key.startsWith("attr") || key in next) continue;
+  for (const [key, attr] of Object.entries(oldAttrs ?? {})) {
+    if (!isLiveModifier(key, attr) || key in next) continue;
     markDeleted(next, key);
     removedKeys.add(key);
   }

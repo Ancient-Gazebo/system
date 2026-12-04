@@ -33,6 +33,7 @@ import { escapeHTML, loc } from "../helpers/html.js";
 import { systemSkillKey } from "../helpers/skill-keys.js";
 import ModifierHelpers from "../helpers/modifiers.js";
 import { AE_MODES } from "../config/ffg-active-effect-modes.js";
+import { normalizeOggDudeBreaks } from "../helpers/oggdude-markup.js";
 
 const { ApplicationV2, DialogV2 } = foundry.applications.api;
 
@@ -943,7 +944,7 @@ export default class NpcGenerator extends ApplicationV2 {
       const raw = doc?.system?.description ?? "";
       if (raw) {
         const editor = foundry.applications.ux.TextEditor.implementation;
-        html = await editor.enrichHTML(raw, { secrets: Boolean(doc.isOwner), relativeTo: doc });
+        html = await editor.enrichHTML(normalizeOggDudeBreaks(raw), { secrets: Boolean(doc.isOwner), relativeTo: doc });
         html = PopoutEditor.replaceDiceSymbols(html);
       }
     } catch (err) {

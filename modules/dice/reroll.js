@@ -50,5 +50,8 @@ export function buildReroll(original, { escalate = false } = {}) {
     formula = formula ? `${formula} ${part.op} ${part.expr}` : part.op === "-" ? `-${part.expr}` : part.expr;
   }
 
-  return new RollFFG(formula, original.data, added, original.flavorText);
+  const reroll = new RollFFG(formula, original.data, added, original.flavorText);
+  // the attack's boosts are part of the attack, not of the dice (helpers/attack-boosts.js)
+  if (original.attackBoosts) reroll.attackBoosts = original.attackBoosts;
+  return reroll;
 }

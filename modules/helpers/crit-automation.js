@@ -892,24 +892,42 @@ export function adjustRollPool(pool, { actor = null, item = null } = {}) {
 }
 
 /**
+ * What At the Brink would charge an actor right now, without charging it: on its own turn in a running
+ * combat, and not yet charged this turn. Readable by any client, so one that may not write to the actor
+ * (a player rolling a pool sent for an NPC) can tell whether to ask the GM to charge it.
+ * @param {?Actor} actor
+ * @returns {?{amount: number, key: string}}
+ */
+export function actionStrainDue(actor) {
+  if (!actor || !isEnabled()) return null;
+  const combat = activeCombat();
+  if (!combat || !isActorsTurn(actor, combat)) return null;
+  const amount = turnRestrictions(actor).strainPerAction;
+  if (!amount) return null;
+  const key = turnKey(combat);
+  if (actor.flags?.starwarsffg?.critActionCharged === key) return null;
+  return { amount, key };
+}
+
+/**
  * At the Brink: 1 strain each time the character takes an action. Charged once per turn, on its own
  * turn in a running combat, by whichever comes first - the Character Pilot spending the action or the
- * first check rolled that turn.
+ * first check rolled that turn. Only a client that may write to the actor charges it; the roll dialog
+ * forwards the rest to the GM (helpers/gm-bridge.js "roll-costs").
  * @param {?Actor} actor
+ * @param {{notify?: boolean}} [options]  notify: false when the GM charges it for another user's roll
+ * @returns {Promise<number>} the strain charged
  */
-export async function chargeActionStrain(actor) {
-  if (!actor?.isOwner || !isEnabled()) return;
-  const combat = activeCombat();
-  if (!combat || !isActorsTurn(actor, combat)) return;
-  const amount = turnRestrictions(actor).strainPerAction;
-  if (!amount) return;
-  const key = turnKey(combat);
-  if (actor.flags?.starwarsffg?.critActionCharged === key) return;
-  const update = { "flags.starwarsffg.critActionCharged": key };
+export async function chargeActionStrain(actor, { notify = true } = {}) {
+  if (!actor?.isOwner) return 0;
+  const due = actionStrainDue(actor);
+  if (!due) return 0;
+  const update = { "flags.starwarsffg.critActionCharged": due.key };
   const track = strainTrack(actor, true);
-  if (track) update[`system.stats.${track}.value`] = (Number(actor.system.stats[track]?.value) || 0) + amount;
+  if (track) update[`system.stats.${track}.value`] = (Number(actor.system.stats[track]?.value) || 0) + due.amount;
   await actor.update(update);
-  ui.notifications.info(game.i18n.format("SWFFG.CritAutomation.AtTheBrinkCharged", { actor: actor.name, amount }));
+  if (notify) ui.notifications.info(game.i18n.format("SWFFG.CritAutomation.AtTheBrinkCharged", { actor: actor.name, amount: due.amount }));
+  return due.amount;
 }
 
 /**

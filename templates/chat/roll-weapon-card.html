@@ -3,6 +3,10 @@
     <img class="item-image" src="{{system.img}}" />
   {{/iff}}
   <h2 class="item-name">{{system.name}}</h2>
+  {{#if system.flags.starwarsffg.attackBoosts.summary}}
+  {{!-- One-attack changes from the roll dialog's Attack Boosts (helpers/attack-boosts.js); the numbers below include them. --}}
+  <div class="ffg-attack-boost-line"><i class="fa-solid fa-bolt"></i> <span>{{system.flags.starwarsffg.attackBoosts.summary}}{{#if system.flags.starwarsffg.attackBoosts.note}} <em>({{system.flags.starwarsffg.attackBoosts.note}})</em>{{/if}}</span></div>
+  {{/if}}
   {{#if ffg.success}}
   {{#if system.flags.starwarsffg.fixedDamage}}
   {{!-- A device built by Improvised Detonation: its damage already counts the check that built it. --}}

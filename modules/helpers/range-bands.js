@@ -22,7 +22,7 @@
  * Rings (setting enableRangeBands, shown per player with the Range Bands token tool): circles around
  * the selected token, one per band, labelled with their reach, and a line to each targeted token
  * saying which band it is in. During a combat the rings stay where the token started moving that
- * round, so it shows how far it has come; the 1 / 2 maneuver switch (Character Pilot) shades the
+ * turn, so it shows how far it has come, and come back to the token when the turn passes; the 1 / 2 maneuver switch (Character Pilot) shades the
  * Short or Medium band as the area one or two maneuvers cover. Nothing is written anywhere: the start
  * point is read from the movement Foundry reports, and kept only in memory.
  */
@@ -277,18 +277,21 @@ export default class RangeBands {
 
   static _container = null;
   static _timer = null;
-  /** token id -> where it started moving this round: {key, x, y} */
+  /** token id -> where it started moving this turn: {key, x, y} */
   static _anchors = new Map();
 
-  /** @returns {?string} the round the start points belong to, null out of combat */
-  static _roundKey() {
+  /**
+   * @returns {?string} the turn the start points belong to, null out of combat. The slot's claimant is
+   *   left out on purpose, so a token moved before its player claims the slot keeps its start point.
+   */
+  static _turnKey() {
     const combat = activeCombat();
-    return combat ? `${combat.id}:${combat.round}` : null;
+    return combat ? `${combat.id}:${combat.round}:${combat.turn}` : null;
   }
 
-  /** @returns {?{x: number, y: number}} where the token started moving this round */
+  /** @returns {?{x: number, y: number}} where the token started moving this turn */
   static anchorFor(token) {
-    const key = this._roundKey();
+    const key = this._turnKey();
     const entry = key && token ? this._anchors.get(token.id) : null;
     return entry?.key === key ? entry : null;
   }
@@ -296,16 +299,16 @@ export default class RangeBands {
   /** Start the rings from where the token stands now (the Pilot's Reset Start). */
   static resetAnchor(token) {
     if (!token) return;
-    const key = this._roundKey();
+    const key = this._turnKey();
     if (key) this._anchors.set(token.id, { key, x: token.center.x, y: token.center.y });
     else this._anchors.delete(token.id);
     this.refresh();
   }
 
-  /** Remember where a token started moving, the first time it moves in a round. */
+  /** Remember where a token started moving, the first time it moves in a turn. */
   static _onUpdateToken(document, changes) {
     if (!("x" in changes || "y" in changes)) return;
-    const key = this._roundKey();
+    const key = this._turnKey();
     if (!key || this._anchors.get(document.id)?.key === key) return;
     const origin = document.movement?.origin;
     if (!origin || !Number.isFinite(Number(origin.x)) || !Number.isFinite(Number(origin.y))) return;

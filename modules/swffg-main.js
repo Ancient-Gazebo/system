@@ -1609,13 +1609,8 @@ Hooks.on("renderChatMessageHTML", async (app, html, messageData) => {
     CONFIG.logger.warn("Failed to decorate a chat message with the table tools", err);
   }
 
-  html.on("click", ".ffg-pool-to-player", () => {
-    const poolData = messageData.message.flags.starwarsffg;
-
-    const dicePool = new DicePoolFFG(poolData.dicePool);
-
-    DiceHelpers.displayRollDialog(poolData.roll.data, dicePool, poolData.description, poolData.roll.skillName, poolData.roll.item, poolData.roll.flavor, poolData.roll.sound);
-  });
+  // the actor, token and item are looked up again here; the sender's Attack Boosts come along
+  html.on("click", ".ffg-pool-to-player", () => RollBuilderFFG.openSentPool(messageData.message.flags.starwarsffg));
 
   // collapse / expand item details
   html.find(".starwarsffg.item-card .summary").on("click", async (event) => {

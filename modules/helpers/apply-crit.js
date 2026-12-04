@@ -156,7 +156,10 @@ export class ApplyCrit {
     // Each time the Critical rating was triggered beyond the first adds +10 (the spend option says so).
     const extraActivations = Math.max(0, SpendResults.critActivations(message) - 1);
 
-    await ApplyCrit.openRoller(realActor, { viciousRanks, extraActivations, sourceMessageId: message.id, isLinked });
+    // a Critical Injury bonus entered for this attack in the roll dialog's Attack Boosts
+    const bonus = Number(message.rolls?.[0]?.attackBoosts?.critRoll) || 0;
+
+    await ApplyCrit.openRoller(realActor, { viciousRanks, extraActivations, sourceMessageId: message.id, isLinked, bonus });
   }
 
   /**

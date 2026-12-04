@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `5.0.7`, compatibility minimum 13 /
+(`system.json`: id `starwarsffg`, version `5.0.8`, compatibility minimum 13 /
 verified `"14.370"` — it runs on **both V13 and V14**). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -54,7 +54,10 @@ on purpose — they are not build output to be regenerated.
     `helpers/destiny-reroll.js` (house rule: a paid, per-session reroll; a
     separate menu entry - the plain Reroll stays free for talents),
     `helpers/weapon-qualities.js` (Cumbersome, Auto-fire and
-    the active qualities), `apps/character-pilot.js` (turn bookkeeping panel),
+    the active qualities), `helpers/attack-boosts.js` (the roll dialog's Attack Boosts: one-attack damage /
+    Critical / quality / crit-roll changes, kept on the roll as `RollFFG#attackBoosts` and laid over the
+    embedded weapon copy in `render` and `fromData`, so the card, Apply Damage / Crit and Spend Results
+    follow; a marker flag stops a copy being boosted twice), `apps/character-pilot.js` (turn bookkeeping panel),
     `apps/combat-carousel.js` (initiative strip in `#ui-top`),
     `apps/relationship-web.js` (every Stylish Relationship Tracker bond drawn as one
     web, Fabula Ultima style; reads the tracker only through its public API, and adds
@@ -183,6 +186,10 @@ npx eslint modules
   drops it. Apply Damage / Apply Crit are caught by one capture-phase listener
   per document (`helpers/attack-card-buttons.js`); give any new card button the
   same treatment.
+- **A ChatMessage's flags keep only plain data.** A class instance in them (a `DicePoolFFG`) is stored
+  as `{}`, and a sheet's render context (what the roll dialog gets as `roll.data`) makes creating the
+  message throw ("Cannot assign to read only property 'window'"). Store a JSON copy, and references
+  (uuids) for documents - see `RollBuilderFFG#_sendableRoll` / `openSentPool`.
 - **The V2 render pipeline assigns `innerHTML`, which never runs inline
   `<script>` in a template.** Several dialogs used to wire themselves that way;
   wire listeners in JS (or call `executeInlineScripts`) instead.

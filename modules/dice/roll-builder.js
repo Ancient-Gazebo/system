@@ -4,7 +4,9 @@ import RollProfiles from "../helpers/roll-profiles.js";
 import WeaponQualities from "../helpers/weapon-qualities.js";
 import RangeBands from "../helpers/range-bands.js";
 import AttackModifiers from "../helpers/attack-modifiers.js";
-import { adjustRollPool, chargeActionStrain } from "../helpers/crit-automation.js";
+import AttackBoosts from "../helpers/attack-boosts.js";
+import { actionStrainDue, adjustRollPool, chargeActionStrain } from "../helpers/crit-automation.js";
+import { applyToTargetActor, onceEffectIds } from "../helpers/gm-bridge.js";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
@@ -74,6 +76,15 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
     this.rangeNotice = rollOptions?.rangeNotice ?? null;
     /** Talent tick boxes for the attack (Dynamic Fire, It's Personal; helpers/attack-modifiers.js). */
     this.attackOptions = rollOptions?.attackOptions ?? [];
+    /**
+     * Attack Boosts already entered by whoever sent this pool to the player (helpers/attack-boosts.js).
+     * The sent pool already holds their Accurate / Inaccurate dice, so those count as applied.
+     */
+    const sentBoosts = AttackBoosts.normalize(rollOptions?.attackBoosts);
+    if (sentBoosts) {
+      this._attackBoosts = sentBoosts;
+      this._attackBoostDice = AttackBoosts.dice(sentBoosts);
+    }
     /** Whether Auto-fire has been declared for this attack (see WeaponQualities.decorateRollBuilder). */
     this._autoFire = false;
     this.adversaryRanks = RollBuilderFFG._computeAdversaryRanks();
@@ -287,6 +298,7 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
     RangeBands.decorateRollBuilder(this, html);
     AttackModifiers.decorateRollBuilder(this, html);
     WeaponQualities.decorateRollBuilder(this, html);
+    AttackBoosts.decorateRollBuilder(this, html);
 
     this._refreshAdversary(html);
     // one listener per dialog, however many times it renders
@@ -367,65 +379,12 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
         // imported from another actor, leaving the flag pointing at the source item). Repair
         // it so getItemDetails() resolves qualities from THIS item on every render.
         const tmp_item = await fromUuid(this.roll.item.uuid);
-        await tmp_item.setFlag("starwarsffg", "uuid", this.roll.item.uuid);
+        // a player rolling a pool sent for someone else's weapon cannot write to it
+        if (tmp_item?.isOwner) await tmp_item.setFlag("starwarsffg", "uuid", this.roll.item.uuid);
       }
 
-
-      try {
-        // remove one-time status effects
-        CONFIG.logger.debug("Removing one-time status effects from actor");
-        const actorData = this.roll.data.document;
-        if (actorData) {
-          if (actorData) {
-            const actorEffects = actorData.getEmbeddedCollection("ActiveEffect");
-            if (actorEffects) {
-              const toDelete = [];
-              for (const activeEffect of actorEffects.contents) {
-                // duration marker moved to flags: V14's strict ActiveEffect system model
-                // strips unknown `system` keys. Fall back to the legacy location for safety.
-                const ffgOnceDuration = activeEffect?.flags?.starwarsffg?.duration ?? activeEffect?.system?.duration;
-                if (ffgOnceDuration === "once") {
-                  toDelete.push(activeEffect._id);
-                }
-              }
-              if (toDelete.length > 0) {
-                await actorData.deleteEmbeddedDocuments("ActiveEffect", toDelete);
-              }
-            }
-          }
-        }
-      } catch (error) {
-        CONFIG.logger.warn(`Caught error in roller: ${error}`);
-      }
-
-      try {
-        // At the Brink: the first check rolled on the character's own turn is its action.
-        const roller = this.roll.data?.document;
-        if (roller instanceof Actor) await chargeActionStrain(roller);
-      } catch (error) {
-        CONFIG.logger.warn(`Caught critical injury error in roller: ${error}`);
-      }
-
-      try {
-        if (this?.roll?.item && this.roll.item.type === "weapon") {
-          const item = await foundry.utils.fromUuid(this.roll.item.uuid);
-          if (item) {
-            const ammoEnabled = item.getFlag("starwarsffg", "config.enableAmmo");
-            if (ammoEnabled) {
-              await item.update({"system.ammo.value": item.system.ammo.value - 1});
-            }
-          }
-        }
-      } catch (error) {
-        CONFIG.logger.warn(`Caught ammo error in roller: ${error}`);
-      }
-
-      try {
-        await this._storeProfileSelection(html);
-      } catch (error) {
-        CONFIG.logger.warn(`Caught roll-profile error in roller: ${error}`);
-      }
-
+      // A pool sent to another player is rolled by them: nothing is spent until they roll it (one-time
+      // statuses, At the Brink's strain, ammo), or the attack would pay for all of it twice.
       const sentToPlayer = html.find(".user-selection")?.[0]?.value;
       if (sentToPlayer) {
         let container = $(`<div class='dice-pool'></div>`)[0];
@@ -442,9 +401,11 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
           content: messageText,
           flags: {
             starwarsffg: {
-              roll: this.roll,
-              dicePool: rollPool,
+              roll: this._sendableRoll(),
+              // a plain copy: the message's flags keep only plain objects, and stored the pool itself as {}
+              dicePool: JSON.parse(JSON.stringify(rollPool)),
               description: this.description,
+              attackBoosts: AttackBoosts.normalize(this._attackBoosts),
             },
           },
         };
@@ -453,60 +414,125 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
           chatOptions.whisper = [sentToPlayer];
         }
 
-        ChatMessage.create(chatOptions);
+        try {
+          await ChatMessage.create(chatOptions);
+        } catch (error) {
+          CONFIG.logger.error("Could not send the dice pool", error);
+          ui.notifications.error(game.i18n.localize("SWFFG.SentDicePoolFailed"));
+          return;
+        }
         await this.close();
-      } else {
-        if (this.roll.crew) {
-          this.roll.item['crew'] = this.roll.crew
-        }
-        // Roll the pool snapshotted at click time (above) so the executed roll
-        // matches the on-screen preview even if targeting changed during the awaits.
-        const roll = new game.ffg.RollFFG(rollPool.renderDiceExpression(), this.roll.item, rollPool, this.roll.flavor);
-        // check if this is a crew roll - and it's a roll for a weapon
-        if (this.roll.item && this.roll.item.hasOwnProperty('crew') && Object.keys(this.roll.item).length > 1) {
-          await this.roll.item.update({"flags": {"starwarsffg": {"crew": this.roll.item.crew}}})
-        }
-        const message = await roll.toMessage({
-          user: game.user.id,
-          speaker: {
-            actor: game.actors.get(this.roll.data?.actor?._id),
-            alias: this.roll.data?.token?.name,
-            token: this.roll.data?.token?._id,
-          },
-          flavor: `${game.i18n.localize("SWFFG.Rolling")} ${game.i18n.localize(this.roll.skillName)}...`,
-          // Who the check was made against, recorded while it is still true. Spend Results and the
-          // weapon qualities act on "the target" long after the roller has clicked on something else.
-          flags: {
-            starwarsffg: {
-              ...(this.messageFlags ?? {}),
-              attack: {
-                targets: Array.from(game.user.targets ?? []).map((token) => token.document?.uuid).filter(Boolean),
-                autofire: this._autoFire,
-              },
-            },
-          },
-        }, this.rollMode ? { rollMode: this.rollMode } : undefined);
-        if (this.roll?.sound) {
-          foundry.audio.AudioHelper.play({ src: this.roll.sound }, true);
-        }
+        return;
+      }
 
-        if (this.onRolled && message) {
-          try {
-            await this.onRolled(message, roll);
-          } catch (error) {
-            CONFIG.logger.warn("A roll callback failed", error);
+
+      try {
+        // Remove one-time status effects. A player rolling a pool sent for an actor they do not own
+        // cannot delete them, so the active GM does it for them (helpers/gm-bridge.js).
+        const roller = this.roll.data?.document;
+        if (roller instanceof Actor && onceEffectIds(roller).length) {
+          await applyToTargetActor(roller, { type: "roll-costs", onceEffects: true });
+        }
+      } catch (error) {
+        CONFIG.logger.warn(`Caught error in roller: ${error}`);
+      }
+
+      try {
+        // At the Brink: the first check rolled on the character's own turn is its action.
+        const roller = this.roll.data?.document;
+        if (roller instanceof Actor && roller.isOwner) {
+          await chargeActionStrain(roller);
+        } else if (roller instanceof Actor) {
+          // a pool sent for an actor this user does not own: the active GM charges it
+          const due = actionStrainDue(roller);
+          if (due && (await applyToTargetActor(roller, { type: "roll-costs", actionStrain: true }))) {
+            ui.notifications.info(game.i18n.format("SWFFG.CritAutomation.AtTheBrinkCharged", { actor: roller.name, amount: due.amount }));
           }
         }
-        // the strain of a talent ticked in the dialog (Dynamic Fire, It's Personal)
-        try {
-          await AttackModifiers.afterRoll(this, message);
-        } catch (error) {
-          CONFIG.logger.warn("Charging an attack option's strain failed", error);
-        }
-
-        await this.close();
-        return roll;
+      } catch (error) {
+        CONFIG.logger.warn(`Caught critical injury error in roller: ${error}`);
       }
+
+      try {
+        if (this?.roll?.item && this.roll.item.type === "weapon") {
+          const item = await foundry.utils.fromUuid(this.roll.item.uuid);
+          if (item) {
+            const ammoEnabled = item.getFlag("starwarsffg", "config.enableAmmo");
+            // an NPC's weapon fired by a player it was sent to: the GM takes the round off
+            if (ammoEnabled && !item.isOwner && item.parent instanceof Actor) {
+              await applyToTargetActor(item.parent, { type: "roll-costs", ammoItemId: item.id });
+            } else if (ammoEnabled) {
+              await item.update({"system.ammo.value": item.system.ammo.value - 1});
+            }
+          }
+        }
+      } catch (error) {
+        CONFIG.logger.warn(`Caught ammo error in roller: ${error}`);
+      }
+
+      try {
+        await this._storeProfileSelection(html);
+      } catch (error) {
+        CONFIG.logger.warn(`Caught roll-profile error in roller: ${error}`);
+      }
+
+      if (this.roll.crew) {
+        this.roll.item['crew'] = this.roll.crew
+      }
+      // Roll the pool snapshotted at click time (above) so the executed roll
+      // matches the on-screen preview even if targeting changed during the awaits.
+      const roll = new game.ffg.RollFFG(rollPool.renderDiceExpression(), this.roll.item, rollPool, this.roll.flavor);
+      // one-attack damage / Critical / quality changes from the Attack Boosts section (helpers/attack-boosts.js)
+      try {
+        const boosts = await AttackBoosts.forRoll(this);
+        if (boosts) roll.attackBoosts = boosts;
+      } catch (error) {
+        CONFIG.logger.warn("Could not read the attack boosts", error);
+      }
+      // check if this is a crew roll - and it's a roll for a weapon
+      if (this.roll.item && this.roll.item.hasOwnProperty('crew') && Object.keys(this.roll.item).length > 1) {
+        await this.roll.item.update({"flags": {"starwarsffg": {"crew": this.roll.item.crew}}})
+      }
+      const message = await roll.toMessage({
+        user: game.user.id,
+        speaker: {
+          actor: game.actors.get(this.roll.data?.actor?._id),
+          alias: this.roll.data?.token?.name,
+          token: this.roll.data?.token?._id,
+        },
+        flavor: `${game.i18n.localize("SWFFG.Rolling")} ${game.i18n.localize(this.roll.skillName)}...`,
+        // Who the check was made against, recorded while it is still true. Spend Results and the
+        // weapon qualities act on "the target" long after the roller has clicked on something else.
+        flags: {
+          starwarsffg: {
+            ...(this.messageFlags ?? {}),
+            attack: {
+              targets: Array.from(game.user.targets ?? []).map((token) => token.document?.uuid).filter(Boolean),
+              autofire: this._autoFire,
+            },
+          },
+        },
+      }, this.rollMode ? { rollMode: this.rollMode } : undefined);
+      if (this.roll?.sound) {
+        foundry.audio.AudioHelper.play({ src: this.roll.sound }, true);
+      }
+
+      if (this.onRolled && message) {
+        try {
+          await this.onRolled(message, roll);
+        } catch (error) {
+          CONFIG.logger.warn("A roll callback failed", error);
+        }
+      }
+      // the strain of a talent ticked in the dialog (Dynamic Fire, It's Personal)
+      try {
+        await AttackModifiers.afterRoll(this, message);
+      } catch (error) {
+        CONFIG.logger.warn("Charging an attack option's strain failed", error);
+      }
+
+      await this.close();
+      return roll;
     });
 
     html.find(".extend-button").on("click", (event) => {
@@ -523,6 +549,64 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
         $(selector).val("");
       }
     });
+  }
+
+  /**
+   * The roll as a chat message can store it, for a pool sent to another player.
+   *
+   * `this.roll.data` is usually the actor sheet's whole render context (the sheet's options, documents,
+   * the window), which a ChatMessage cannot hold: creating the message threw "Cannot assign to read only
+   * property 'window'", so a sheet roll sent to a player never reached the chat. Only references are sent;
+   * {@link openSentPool} looks the actor, token and item up again on the receiving client.
+   * @returns {object}
+   */
+  _sendableRoll() {
+    const data = this.roll.data ?? {};
+    const actor = data.document instanceof Actor ? data.document : null;
+    const token = data.token?.uuid ? data.token : null;
+    const item = this.roll.item;
+    const itemUuid = item?.documentName === "Item" && item.uuid ? item.uuid : null;
+    // a synthetic item (a skill check's {name, type}, a crew card) is sent as it is
+    let plainItem = null;
+    if (!itemUuid && item) {
+      try {
+        plainItem = JSON.parse(JSON.stringify(item));
+      } catch (error) {
+        plainItem = { name: item.name, type: item.type };
+      }
+    }
+    return {
+      actorUuid: actor?.uuid ?? null,
+      tokenUuid: token?.uuid ?? null,
+      itemUuid,
+      item: plainItem,
+      skillName: this.roll.skillName ?? null,
+      flavor: this.roll.flavor ?? null,
+      sound: this.roll.sound ?? null,
+    };
+  }
+
+  /**
+   * Open the roll dialog for a pool another user sent to this one (the chat card's button).
+   * @param {object} flags  the message's `flags.starwarsffg`
+   */
+  static async openSentPool(flags) {
+    const sent = flags?.roll ?? {};
+    let data = sent.data ?? {};
+    if (sent.actorUuid) {
+      const actor = await fromUuid(sent.actorUuid);
+      if (!actor) {
+        ui.notifications.warn(game.i18n.localize("SWFFG.SentDicePoolActorGone"));
+        return;
+      }
+      const token = sent.tokenUuid ? await fromUuid(sent.tokenUuid) : null;
+      // what the dialog reads of a sheet's context: the actor, its data, the token for the speaker
+      data = { document: actor, actor, data: actor.system, token: token ?? actor.token ?? null };
+    }
+    const item = (sent.itemUuid ? await fromUuid(sent.itemUuid) : null) ?? sent.item ?? undefined;
+    return new RollBuilderFFG(data, new DicePoolFFG(flags.dicePool), flags.description, sent.skillName, item, sent.flavor ?? undefined, sent.sound ?? undefined, {
+      attackBoosts: flags.attackBoosts,
+    }).render(true);
   }
 
   /**
@@ -565,6 +649,8 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       if (this._autoFire) this.dicePool.difficulty += 1;
       // so are the talents ticked for this attack
       AttackModifiers.reapply(this);
+      // and the dice of qualities added in Attack Boosts (Accurate, Inaccurate)
+      AttackBoosts.reapply(this);
       // Keep the chat card honest: the flavor line names the skill that was actually rolled.
       this.roll.skillName = rolled.label ?? this.roll.skillName;
       // The "(default - X)" characteristic option depends on the selected skill, so it is relabelled

@@ -326,6 +326,78 @@
 }
 
 /* -------------------------------------------- */
+/*  Attack Boosts (roll dialog + weapon card)   */
+/* -------------------------------------------- */
+
+.ffg-attack-boosts {
+  margin: 6px 0 8px;
+  padding: 4px 8px 6px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  font-size: 0.9em;
+  text-align: left;
+}
+.ffg-attack-boosts > summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+.ffg-attack-boosts .ffg-boost-summary {
+  font-weight: 400;
+  opacity: 0.85;
+}
+.ffg-attack-boosts .ffg-boost-hint {
+  margin: 4px 0 6px;
+  font-style: italic;
+  opacity: 0.8;
+}
+.ffg-attack-boosts .ffg-boost-grid {
+  display: grid;
+  grid-template-columns: auto 5em 1fr;
+  align-items: center;
+  gap: 4px 8px;
+}
+.ffg-attack-boosts .ffg-boost-result {
+  opacity: 0.85;
+}
+.ffg-attack-boosts .ffg-boost-qualities-label {
+  margin-top: 8px;
+  font-weight: 700;
+}
+.ffg-attack-boosts .ffg-boost-quality {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 3px 0;
+}
+.ffg-attack-boosts .ffg-boost-quality [data-field="name"] {
+  flex: 1 1 auto;
+}
+.ffg-attack-boosts .ffg-boost-quality [data-field="rank"] {
+  flex: 0 0 4.5em;
+}
+.ffg-attack-boosts .ffg-boost-remove {
+  flex: 0 0 auto;
+  cursor: pointer;
+  opacity: 0.8;
+}
+.ffg-attack-boosts .ffg-boost-add {
+  margin: 4px 0;
+  line-height: 1.6;
+}
+.ffg-attack-boosts .ffg-boost-note {
+  width: 100%;
+  margin-top: 4px;
+}
+.ffg-attack-boost-line {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 2px 0 4px;
+  font-size: 0.9em;
+}
+
+/* -------------------------------------------- */
 /*  Spend Results                               */
 /* -------------------------------------------- */
 

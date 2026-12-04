@@ -2,6 +2,7 @@ import PopoutEditor from "../popout-editor.js";
 import { ForceDie } from "./dietype/ForceDie.js";
 import {migrateDataToSystem} from "../helpers/migration.js";
 import {ItemFFG} from "../items/item-ffg.js";
+import AttackBoosts from "../helpers/attack-boosts.js";
 
 /**
  * New extension of the core DicePool class for evaluating rolls with the FFG DiceTerms
@@ -280,6 +281,8 @@ export class RollFFG extends Roll {
           this.data.system = await item.getItemDetails();
         }
       }
+      // The boosts entered for this attack in the roll dialog go over the weapon copy just rebuilt.
+      if (this.attackBoosts) this.data = AttackBoosts.applyToItemData(this.data, this.attackBoosts);
       this.data.additionalFlavorText = this.flavorText;
     } else {
       this.data = {
@@ -403,6 +406,7 @@ export class RollFFG extends Roll {
     json.data = this.data;
     json.addedResults = this.addedResults;
     json.flavorText = this.flavorText;
+    if (this.attackBoosts) json.attackBoosts = this.attackBoosts;
     return json;
   }
 
@@ -415,6 +419,11 @@ export class RollFFG extends Roll {
     roll.data = data.data;
     roll.addedResults = data.addedResults;
     roll.flavorText = data.flavorText;
+    if (data.attackBoosts) {
+      roll.attackBoosts = data.attackBoosts;
+      // a message read before it is drawn (Apply Damage on a card scrolled out of the log) sees them too
+      roll.data = AttackBoosts.applyToItemData(roll.data, roll.attackBoosts);
+    }
     return roll;
   }
 

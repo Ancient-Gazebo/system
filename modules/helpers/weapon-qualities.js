@@ -214,7 +214,8 @@ export default class WeaponQualities {
     if (!item || !["weapon", "shipweapon"].includes(item.type) || !this.enabled) return;
     const root = html?.[0] ?? html;
     const anchor = root?.querySelector?.(".dice-pool-dialog .dice-pool");
-    if (!anchor || root.querySelector(".ffg-quality-panel")) return;
+    // the talents' tick boxes (attack-modifiers.js) share the panel's look and class; only this panel counts
+    if (!anchor || root.querySelector(".ffg-quality-panel:not(.ffg-attack-options)")) return;
 
     const qualities = this.qualities(item);
     const lines = [];

@@ -28,6 +28,9 @@
  *   - Shoot First (talent): a tick box, offered when the targets HAVE acted, that counts them as not
  *     having acted for this attack (the boosts go on at once; Sorry About the Mess follows at the roll).
  *
+ * Talent Automation (helpers/talent-automation.js, its own setting): Exploit Weakness's two boost dice
+ * against weakened targets and Design Flaw's advantage against droids, every target counting.
+ *
  * Ship weapons (setting enableShipSilhouetteDifficulty, Age of Rebellion Table 7-5): the difficulty
  * comes from the firing vessel's silhouette against the target's, not from range: Average within one
  * silhouette either way, Easy when the target is 2 or more bigger, Hard / Daunting / Formidable when it
@@ -41,6 +44,8 @@ import { STATUS, findStatusEffect, stackCount, strainTrack } from "./status-effe
 import { applyToTargetActor } from "./gm-bridge.js";
 import { escapeHTML } from "./html.js";
 import { QUICK_STRIKE, SHOOT_FIRST, SHOOT_FIRST_OPTION, SORRY_ABOUT_THE_MESS, allFresh } from "./first-strike.js";
+import TalentAutomation from "./talent-automation.js";
+import TalentReactions from "./talent-reactions.js";
 
 /** Concealment's status; each stack is one setback die, at most three. */
 export const CONCEALED = "starwarsffg-concealed";
@@ -124,7 +129,7 @@ export default class AttackModifiers {
    * What the situation does to a personal weapon attack.
    * @param {?Actor} actor  the attacker (a token actor for an unlinked token)
    * @param {?Item} item    the weapon
-   * @returns {?{difficulty: number, boost: number, setback: number, lines: string[], warnings: string[]}}
+   * @returns {?{difficulty: number, boost: number, setback: number, advantage: number, lines: string[], warnings: string[]}}
    *   difficulty is a change to the base difficulty; null when nothing applies
    */
   static personal(actor, item, { base = 2 } = {}) {
@@ -136,7 +141,7 @@ export default class AttackModifiers {
       if (!token) return null;
       const targets = RangeBands._targets(token);
       const skill = normalize(item.system?.skill?.value ?? item.system?.skill);
-      const out = { difficulty: 0, boost: 0, setback: 0, lines: [], warnings: [], options: [] };
+      const out = { difficulty: 0, boost: 0, setback: 0, advantage: 0, lines: [], warnings: [], options: [] };
       const t = (key, data) => game.i18n.format(`SWFFG.AttackModifiers.${key}`, data ?? {});
 
       // firing while engaged
@@ -206,6 +211,12 @@ export default class AttackModifiers {
           }
         }
 
+        // the attacker's talents against these targets (Exploit Weakness, Design Flaw)
+        const talents = TalentAutomation.attack(actor, targets);
+        out.boost += talents.boost;
+        out.advantage += talents.advantage;
+        out.lines.push(...talents.lines);
+
         // size, the hardest target
         const own = silhouetteOf(actor, token);
         let worst = null;
@@ -220,7 +231,7 @@ export default class AttackModifiers {
         }
       }
 
-      if (!out.difficulty && !out.boost && !out.setback && !out.warnings.length && !out.lines.length && !out.options.length) return null;
+      if (!out.difficulty && !out.boost && !out.setback && !out.advantage && !out.warnings.length && !out.lines.length && !out.options.length) return null;
       return out;
     } catch (err) {
       CONFIG.logger?.warn?.("Attack modifiers: could not read the situation", err);
@@ -356,7 +367,8 @@ export default class AttackModifiers {
       const firing = silhouetteOf(vehicle);
       let worst = null;
       for (const target of targets) {
-        const theirs = silhouetteOf(target.actor, target);
+        // Fire Control on the firing vessel, Tricky Target on the target's pilot (helpers/talent-reactions.js)
+        const theirs = Math.max(0, silhouetteOf(target.actor, target) + TalentReactions.silhouetteShift(vehicle, target.actor));
         const difficulty = this.shipDifficulty(firing, theirs);
         if (!worst || difficulty > worst.difficulty) worst = { difficulty, theirs, name: target.name };
       }

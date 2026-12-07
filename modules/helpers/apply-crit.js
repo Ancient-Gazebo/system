@@ -17,6 +17,8 @@ import Medicine from "./medicine.js";
 import TwoWeapon from "./two-weapon.js";
 import IonRules from "./ion.js";
 import Ramming from "./ramming.js";
+import TalentCombat from "./talent-combat.js";
+import TalentAttacks from "./talent-attacks.js";
 
 export class ApplyCrit {
   /**
@@ -184,7 +186,14 @@ export class ApplyCrit {
     // Ion house rules: an antique droid's automatic Critical Injury merges into this one as +10 (helpers/ion.js)
     const ionBonus = IonRules.antiqueCritBonus(message, realActor);
 
-    await ApplyCrit.openRoller(realActor, { viciousRanks, lethalRanks, extraActivations, sourceMessageId: message.id, isLinked, bonus: ionBonus + (ramCrit?.bonus ?? 0) });
+    // Finish the Fight (Improved): +10 per Resilience rank, recorded on the attack (helpers/talent-combat.js)
+    const fightBonus = type === "vehicle" ? 0 : TalentCombat.critBonus(message);
+
+    // Juyo Savagery, Hunter, To the Death!, Tenacious (helpers/talent-attacks.js), said in a notice
+    const talents = type === "vehicle" || !TalentCombat.enabled ? { bonus: 0, lines: [] } : TalentAttacks.critBonus(message, SpendResults.rollerActor(message), realActor);
+    if (talents.lines.length) ui.notifications.info(talents.lines.join(" "));
+
+    await ApplyCrit.openRoller(realActor, { viciousRanks, lethalRanks, extraActivations, sourceMessageId: message.id, isLinked, bonus: ionBonus + (ramCrit?.bonus ?? 0) + fightBonus + talents.bonus });
   }
 
   /**

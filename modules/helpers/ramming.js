@@ -2,7 +2,8 @@
  * Ramming (house rule "Hitting Someone With a Vehicle"): the driver makes a combat check against who or
  * what they want to hit, started from the Vehicle Pilot's Ram button (apps/vehicle-pilot.js).
  *
- * The check is the vehicle's piloting check (Piloting / Driving, its handling included) at Average, and
+ * The check is the vehicle's piloting check (Piloting (Planetary), or (Space) for a space vehicle, its
+ * handling included; helpers/crew.js pilotSkillKey) at Average, and
  * it faces the target like a melee attack: Melee Defence, Adversary, and the Upgrade Incoming Melee
  * statuses. Melee talents such as Parry are declared in Apply Damage as usual.
  *
@@ -24,6 +25,7 @@ import { silhouetteOf } from "./attack-modifiers.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { escapeHTML } from "./html.js";
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
+import { pilotSkillKey } from "./crew.js";
 
 const FLAG = "ram";
 const n = (value) => Math.max(0, Math.trunc(Number(value) || 0));
@@ -73,11 +75,16 @@ export default class Ramming {
     ui.notifications.warn(t("Errors.Vehicle"));
   }
 
-  /** The skill a vehicle's driver rams with: the one buildPilotRoll (helpers/crew.js) uses. */
-  static skillFor(vehicle) {
-    const starwars = game.settings.get("starwarsffg", "skilltheme") === "starwars";
-    if (vehicle?.system?.spaceShip) return starwars ? "Piloting: Space" : "Piloting";
-    return starwars ? "Piloting: Planetary" : "Driving";
+  /** The key of the skill the driver rams with: the one buildPilotRoll (helpers/crew.js) rolls. */
+  static skillFor(vehicle, driver) {
+    return pilotSkillKey(vehicle, driver);
+  }
+
+  /** That skill's name as the driver's sheet shows it. */
+  static skillLabel(vehicle, driver) {
+    const key = this.skillFor(vehicle, driver);
+    const label = driver?.system?.skills?.[key]?.label;
+    return label ? game.i18n.localize(label) : key;
   }
 
   /**
@@ -85,7 +92,7 @@ export default class Ramming {
    * @param {Actor} vehicle
    * @param {{speed: number, silhouette: number, blast: boolean, target: Token}} options
    */
-  static itemData(vehicle, { speed, silhouette, blast, target }) {
+  static itemData(vehicle, { speed, silhouette, blast, target, driver = null }) {
     const numbers = this.numbers(speed, silhouette);
     const strain = this.strainFor(vehicle, target);
     const ram = {
@@ -125,7 +132,7 @@ export default class Ramming {
       system: {
         damage: { value: numbers.damage, adjusted: 0 },
         crit: { value: 0, adjusted: 0 },
-        skill: { value: this.skillFor(vehicle) },
+        skill: { value: this.skillFor(vehicle, driver) },
         range: { value: "Engaged" },
         special: { value: escapeHTML(special) },
         itemmodifier,

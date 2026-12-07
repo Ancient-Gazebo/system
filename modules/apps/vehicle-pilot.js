@@ -26,6 +26,7 @@
  */
 import { buildPilotRoll } from "../helpers/crew.js";
 import DiceHelpers from "../helpers/dice-helpers.js";
+import TalentAutomation from "../helpers/talent-automation.js";
 import { applyToTargetActor } from "../helpers/gm-bridge.js";
 import { VEHICLE_STATUS, findStatusEffect, statusLabel } from "../helpers/status-effects.js";
 import { activeCombat } from "../helpers/combat-turns.js";
@@ -33,6 +34,7 @@ import { escapeHTML, loc } from "../helpers/html.js";
 import { GuardedDialogV2 as DialogV2 } from "../helpers/dialog-helpers.js";
 import Ramming from "../helpers/ramming.js";
 import RangeBands from "../helpers/range-bands.js";
+import TalentReactions from "../helpers/talent-reactions.js";
 
 const FLAG = "vehiclePilot";
 const COUNTER = "recoveryEncounter";
@@ -153,9 +155,24 @@ export default class VehiclePilot {
         </div>
       </section>
 
+      ${this._talentSection(vehicle)}
+
       <section class="ffg-pilot-section">
         <h3><i class="fa-solid fa-wand-magic-sparkles"></i> ${loc("SWFFG.Pilot.Sections.Effects")}</h3>
         <div class="ffg-pilot-chips">${statuses || `<span class="notes">${loc("SWFFG.Pilot.NoEffects")}</span>`}</div>
+      </section>`;
+  }
+
+  /** The crew's vehicle talents (helpers/talent-reactions.js), for the crew members this user controls. */
+  static _talentSection(vehicle) {
+    const entries = TalentReactions.vehicleEntries(vehicle);
+    if (!entries.length) return "";
+    const buttons = entries
+      .map((entry) => `<button type="button" data-pilot="vehicle-talent" data-key="${escapeHTML(entry.key)}" data-actor="${escapeHTML(entry.actorId)}" data-tooltip="${escapeHTML(entry.tooltip)}"><i class="${entry.icon}"></i><span>${escapeHTML(entry.label)}</span></button>`)
+      .join("");
+    return `<section class="ffg-pilot-section">
+        <h3><i class="fa-solid fa-hand-sparkles"></i> ${loc("SWFFG.TalentReactions.Vehicle.Section")}</h3>
+        <div class="ffg-pilot-grid">${buttons}</div>
       </section>`;
   }
 
@@ -179,6 +196,9 @@ export default class VehiclePilot {
   }
 
   static async changeStats(vehicle, deltas) {
+    // High-G Training: a crew member may take system strain as their own strain (helpers/talent-reactions.js)
+    const strainKey = "system.stats.systemStrain.value";
+    if (deltas[strainKey] > 0) deltas = { ...deltas, [strainKey]: await TalentReactions.highG(vehicle, deltas[strainKey]) };
     const list = Object.entries(deltas)
       .filter(([, delta]) => delta)
       .map(([path, delta]) => ({ path, delta }));
@@ -242,6 +262,8 @@ export default class VehiclePilot {
         return this.damageControl(vehicle);
       case "vehicle-ram":
         return this.ram(vehicle);
+      case "vehicle-talent":
+        return TalentReactions.runVehicle(vehicle, data.key, data.actor, { pilotManeuver: (target) => this.pilotManeuver(target), announce: (target, text) => this.announce(target, text) });
     }
   }
 
@@ -382,6 +404,9 @@ export default class VehiclePilot {
     }
     const skill = mechanic.system?.skills?.Mechanics ? "Mechanics" : Object.keys(mechanic.system?.skills ?? {}).find((key) => /mechanic/i.test(key)) ?? "Mechanics";
     const rolled = await DiceHelpers.assemblePool({ actorData: mechanic.system, baseSkillKey: skill, baseDifficulty: difficulty });
+    // Signature Vehicle: the character's Mechanics checks on its own vehicle are upgraded once
+    const signature = TalentAutomation.signatureUpgrade(mechanic, vehicle);
+    if (signature) rolled.dicePool.upgrade(signature);
     const label = game.i18n.localize(rolled.label ?? skill);
     await DiceHelpers.displayRollDialog(
       await mechanic.sheet.getData(),
@@ -389,7 +414,7 @@ export default class VehiclePilot {
       `${game.i18n.localize("SWFFG.Rolling")} ${label}`,
       rolled.label ?? skill,
       { name: label, type: "skill" },
-      t("Flavor.DamageControl", { vehicle: vehicle.name }),
+      t("Flavor.DamageControl", { vehicle: vehicle.name }) + (signature ? ` ${game.i18n.localize("SWFFG.TalentAutomation.SignatureVehicle.Flavor")}` : ""),
       undefined,
       {
         onRolled: async (_message, roll) => {
@@ -474,7 +499,7 @@ export default class VehiclePilot {
 
     const driver = await this.chooseCrew(vehicle, { piloting: true, title: r("Button") });
     if (!driver) return;
-    const itemData = Ramming.itemData(vehicle, { speed, silhouette, blast: answer.blast, target });
+    const itemData = Ramming.itemData(vehicle, { speed, silhouette, blast: answer.blast, target, driver });
 
     // the vehicle's piloting check (handling included), facing the target as a melee attack does
     const pool = await buildPilotRoll(vehicle, driver.id, 2);
@@ -491,7 +516,7 @@ export default class VehiclePilot {
     } catch (err) {
       // nothing measured, nothing said
     }
-    const skill = Ramming.skillFor(vehicle);
+    const skill = Ramming.skillLabel(vehicle, driver);
     const label = itemData.name;
     await DiceHelpers.displayRollDialog(
       await driver.sheet.getData(),

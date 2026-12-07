@@ -31,7 +31,8 @@
  *     primary weapon's copy is;
  *   - the second hit and its extra hits: `secondHits` in the Spend Results record on the message;
  *   - the hits Apply Damage has applied so far: `flags.starwarsffg.twoWeaponApplied` on the message.
- * Attack Boosts change the primary weapon only.
+ * Attack Boosts change the primary weapon only. Killer Instincts' Pierce (helpers/improvised-weapons.js)
+ * reaches the second weapon too: it is kept on the pair as `boosts` and laid over every copy built of it.
  */
 import RollProfiles from "./roll-profiles.js";
 import RangeBands, { RANGE_BANDS } from "./range-bands.js";
@@ -41,6 +42,8 @@ import TalentUses from "./talent-uses.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { strainTrack } from "./status-effects.js";
 import { escapeHTML } from "./html.js";
+import AttackBoosts from "./attack-boosts.js";
+import ImprovisedWeapons from "./improvised-weapons.js";
 import { attackerActor } from "./attack-target.js";
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
 
@@ -120,6 +123,8 @@ export default class TwoWeapon {
       if (damageStatus(item) >= 99) continue;
       // shut down by an Ion hit (helpers/ion.js)
       if (item.flags?.starwarsffg?.ionDisabled && game.settings.get("starwarsffg", "enableIonRules")) continue;
+      // an improvised weapon that broke (helpers/improvised-weapons.js)
+      if (ImprovisedWeapons.isBroken(item)) continue;
       out.push(item);
     }
     const equipped = (item) => (item.system?.equippable?.equipped ? 0 : 1);
@@ -390,7 +395,10 @@ export default class TwoWeapon {
     if (!second) return null;
     const data = second.toObject();
     data.system = await second.getItemDetails();
-    return { ...info, data };
+    // Killer Instincts, when the second weapon is improvised or a Brawl weapon
+    const boosts = await ImprovisedWeapons.secondWeaponBoosts(this._actor(app), second);
+    if (!boosts) return { ...info, data };
+    return { ...info, boosts, data: AttackBoosts.applyToItemData(data, boosts) };
   }
 
   /**
@@ -434,8 +442,10 @@ export default class TwoWeapon {
     try {
       const item = await fromUuid(pair.uuid);
       if (!item) return pair;
-      const data = item.toObject();
+      let data = item.toObject();
       data.system = await item.getItemDetails();
+      // the boosts kept with the pair (Killer Instincts) go over the rebuilt copy as well
+      if (pair.boosts) data = AttackBoosts.applyToItemData(data, pair.boosts);
       return { ...pair, name: item.name, data };
     } catch (err) {
       CONFIG.logger?.debug?.("Two-weapon combat: could not refresh the second weapon", err);

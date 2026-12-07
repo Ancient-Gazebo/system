@@ -9,6 +9,8 @@ import WeaponQualities from "./weapon-qualities.js";
 import RangeBands from "./range-bands.js";
 import AttackModifiers from "./attack-modifiers.js";
 import { VEHICLE_STATUS, attackUpgradesAgainst, findStatusEffect } from "./status-effects.js";
+import ImprovisedWeapons from "./improvised-weapons.js";
+import TalentCombat from "./talent-combat.js";
 
 export default class DiceHelpers {
   /**
@@ -112,10 +114,12 @@ export default class DiceHelpers {
     baseDifficulty = 0,
     extraSetback = 0,
     extraBoost = 0,
+    extraAdvantage = 0,
     extraDifficulty = 0,
     upgradeType = null,
     incoming = null,
     consumeUpgrades = true,
+    talentExtras = null,
   }) {
     const profile = RollProfiles.resolve(actorData, item, overrides, baseSkillKey);
     const skill = actorData?.skills?.[profile.skill] ?? (await this.buildFallbackSkill(actorData, profile.skill));
@@ -132,7 +136,8 @@ export default class DiceHelpers {
       characteristic,
       incoming,
       baseDifficulty,
-      extraSetback: extraSetback + defenseDice,
+      // Precise Aim (helpers/talent-combat.js) lowers the defence counted
+      extraSetback: extraSetback + Math.max(0, defenseDice - (Number(talentExtras?.defence) || 0)),
       // Cumbersome is a property of who is holding the weapon, so it belongs with the pool rather
       // than on the quality item: it has to be re-derived whenever the pool is.
       extraDifficulty: extraDifficulty + WeaponQualities.cumbersomePenalty(item, actorData),
@@ -149,11 +154,17 @@ export default class DiceHelpers {
     }
 
     dicePool = new DicePoolFFG(await this.getModifiers(dicePool, itemData));
+    // an improvised weapon's automatic threat (helpers/improvised-weapons.js), re-derived with the pool
+    if (ImprovisedWeapons.addsThreat(item)) dicePool.threat += 1;
+    // automatic advantage from the situation (Design Flaw against droids, helpers/talent-automation.js)
+    if (extraAdvantage) dicePool.advantage += extraAdvantage;
     // The target's attack-upgrade statuses, once every difficulty die is in. Kept on the weapon's
     // own skill for the same reason as defence.
     dicePool.upgradeDifficulty(this.getDefenseUpgrades({ value: profile.baseSkill ?? profile.skill }, itemData));
     // a vehicle that is Staying on Target makes its attacks, and draws the attacks at it, with an upgrade
     dicePool.upgrade(this.getAbilityUpgrades({ value: profile.baseSkill ?? profile.skill }, itemData));
+    // the talents around the check: Tactical Dodge, Coordination Dodge, Hot Swap, Nobody's Fool, ...
+    TalentCombat.applyExtras(dicePool, talentExtras);
 
     return { dicePool, profile, skill, characteristic, label: skill.label };
   }
@@ -248,6 +259,9 @@ export default class DiceHelpers {
     const ship = item?.type === "shipweapon" ? AttackModifiers.ship(obj.actor ?? actor) : null;
     const situation = AttackModifiers.personal(obj.actor ?? actor, item, { base: ship?.difficulty ?? range?.difficulty ?? 2 });
     const startDifficulty = Math.max(0, (ship?.difficulty ?? range?.difficulty ?? 2) + (situation?.difficulty ?? 0));
+    // Do No Harm on a target, and what the talents around the check do (helpers/talent-combat.js)
+    if (!(await TalentCombat.mayAttack(obj.actor ?? actor, item))) return;
+    const talentExtras = TalentCombat.situation(obj.actor ?? actor, item, skillName);
 
     // Re-assembled from scratch whenever the roll dialog's skill/characteristic dropdowns change, so
     // the dice shown are always the dice that pair would really roll rather than a patched-up delta.
@@ -261,7 +275,9 @@ export default class DiceHelpers {
         extraDifficulty: status.difficulty,
         extraSetback: status.setback + (situation?.setback ?? 0),
         extraBoost: situation?.boost ?? 0,
+        extraAdvantage: situation?.advantage ?? 0,
         upgradeType: type,
+        talentExtras,
       });
 
     const rolled = await assemble(null);
@@ -275,7 +291,7 @@ export default class DiceHelpers {
       itemData,
       flavorText,
       sound,
-      { profile: this.buildProfileOptions(data.data, item, rolled, assemble), rangeNotice: AttackModifiers.mergeNotices(range, ship, situation), attackOptions: situation?.options ?? [] }
+      { profile: this.buildProfileOptions(data.data, item, rolled, assemble), rangeNotice: AttackModifiers.mergeNotices(range, ship, situation, TalentCombat.notice(talentExtras)), attackOptions: situation?.options ?? [], talentCombat: talentExtras }
     );
   }
 
@@ -488,6 +504,8 @@ export default class DiceHelpers {
     // the measured range's difficulty when a target is set (see rollSkill)
     const range = RangeBands.attack(actor, item);
     const situation = AttackModifiers.personal(actor, item, { base: range?.difficulty ?? 2 });
+    if (!(await TalentCombat.mayAttack(actor, item))) return;
+    const talentExtras = TalentCombat.situation(actor, item, null);
 
     const assemble = async (overrides) =>
       this.assemblePool({
@@ -498,6 +516,8 @@ export default class DiceHelpers {
         extraDifficulty: status.difficulty,
         extraSetback: status.setback + (situation?.setback ?? 0),
         extraBoost: situation?.boost ?? 0,
+        extraAdvantage: situation?.advantage ?? 0,
+        talentExtras,
       });
 
     const rolled = await assemble(null);
@@ -510,7 +530,7 @@ export default class DiceHelpers {
       item,
       flavorText,
       sound,
-      { profile: this.buildProfileOptions(actor.system, item, rolled, assemble), rangeNotice: AttackModifiers.mergeNotices(range, situation), attackOptions: situation?.options ?? [] }
+      { profile: this.buildProfileOptions(actor.system, item, rolled, assemble), rangeNotice: AttackModifiers.mergeNotices(range, situation, TalentCombat.notice(talentExtras)), attackOptions: situation?.options ?? [], talentCombat: talentExtras }
     );
   }
 
@@ -541,6 +561,12 @@ export default class DiceHelpers {
         ui.notifications.error(game.i18n.format("SWFFG.Ion.Errors.WeaponDown", { item: item.name }));
         return null;
       }
+    }
+
+    // an improvised weapon that broke (helpers/improvised-weapons.js)
+    if (ImprovisedWeapons.isBroken(item)) {
+      ui.notifications.error(game.i18n.format("SWFFG.ImprovisedWeapon.Errors.Broken", { item: item.name }));
+      return null;
     }
 
     if ((item.type === "weapon" || item.type === "shipweapon" ) && item?.system?.status && item.system.status !== "None") {
@@ -669,7 +695,10 @@ export default class DiceHelpers {
  */
 export function get_dice_pool(actor_id, skill_name, incoming_roll, item = null, vehicle = null) {
   const actor = game.actors.get(actor_id);
-  const parsed_skill_name = convert_skill_name(skill_name);
+  let parsed_skill_name = convert_skill_name(skill_name);
+  // a caller that already holds the actor's skill key (buildPilotRoll) is taken at its word when the
+  // label lookup finds nothing the actor has: a custom skill list's labels need not match its keys
+  if (!actor?.system?.skills?.[parsed_skill_name] && actor?.system?.skills?.[skill_name]) parsed_skill_name = skill_name;
   // A stored override names its skill by key already, so it is used as-is; otherwise fall back to
   // the caller's (localized or raw) skill name, resolved through convert_skill_name as before.
   const override = RollProfiles.getOverride(item);

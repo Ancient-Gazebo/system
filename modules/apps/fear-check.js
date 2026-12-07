@@ -22,6 +22,7 @@
 import DiceHelpers from "../helpers/dice-helpers.js";
 import RollRequestApp from "./roll-request.js";
 import ForcePoints from "../helpers/force-points.js";
+import TalentAutomation from "../helpers/talent-automation.js";
 import { MARKER, applyStatusLocal, strainTrack } from "../helpers/status-effects.js";
 import { escapeHTML, loc } from "../helpers/html.js";
 import { AE_MODES } from "../config/ffg-active-effect-modes.js";
@@ -247,7 +248,9 @@ export default class FearCheck extends ApplicationV2 {
     }
 
     const skill = actor.system?.skills?.[request.skill] ? request.skill : SKILLS.find((key) => actor.system?.skills?.[key]) ?? request.skill;
-    const rolled = await DiceHelpers.assemblePool({ actorData: actor.system, baseSkillKey: skill, baseDifficulty: n(request.difficulty) });
+    // Confidence makes a Discipline check against fear easier, before the dread upgrades it
+    const confidence = TalentAutomation.confidence(actor, skill);
+    const rolled = await DiceHelpers.assemblePool({ actorData: actor.system, baseSkillKey: skill, baseDifficulty: Math.max(0, n(request.difficulty) - confidence) });
     const pool = rolled.dicePool;
     pool.upgradeDifficulty(n(request.upgrades));
     pool.boost += n(request.boost) + boost;
@@ -259,7 +262,8 @@ export default class FearCheck extends ApplicationV2 {
       `${game.i18n.localize("SWFFG.Rolling")} ${label}`,
       rolled.label ?? skill,
       { name: label, type: "skill" },
-      game.i18n.format("SWFFG.FearCheck.Flavor", { source: fear?.label || game.i18n.localize("SWFFG.FearCheck.Title") }),
+      game.i18n.format("SWFFG.FearCheck.Flavor", { source: fear?.label || game.i18n.localize("SWFFG.FearCheck.Title") }) +
+        (confidence ? ` ${game.i18n.format("SWFFG.TalentAutomation.Confidence", { count: confidence })}` : ""),
       undefined,
       {
         rollMode: request.rollMode,

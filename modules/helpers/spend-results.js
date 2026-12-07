@@ -29,7 +29,14 @@ import { applyToTargetActor } from "./gm-bridge.js";
 import { NEXT_CHECK, STATUS, applyNextCheckLocal, nextCheckCount, statusLabel, strainTrack } from "./status-effects.js";
 import { activeCombat, combatantDisposition, slotClaimant, usesSlots } from "./combat-turns.js";
 import { escapeHTML, loc } from "./html.js";
+import ImprovisedWeapons from "./improvised-weapons.js";
+import TalentOptions from "./talent-options.js";
+import TalentCombat from "./talent-combat.js";
+import TalentActions from "./talent-actions.js";
+import TalentAttacks from "./talent-attacks.js";
+import PassedDice, { NEXT_CHARACTER } from "./passed-dice.js";
 import { FFGFormApplication } from "../apps/ffg-form-application.js";
+import TalentReactions from "./talent-reactions.js";
 
 const { ApplicationV2 } = foundry.applications.api;
 
@@ -54,17 +61,19 @@ const PLAYER_SYMBOLS = ["advantage", "triumph"];
  *   "target"   the token the check was made against
  *   "ally"     a friendly token, chosen in the dialog (the roller included)
  *   "nextAlly" whoever takes the next allied initiative slot
+ * Out of combat "nextAlly", and "ally" by choice, mean the next character on the roller's side to roll a
+ * check (helpers/passed-dice.js). `limit` names a cap shared by several options ({@link LIMITS}).
  * Titles and descriptions are localized from SWFFG.Spend.Options.<id>.
  */
 const POSITIVE = { advantage: 1, triumph: 1 };
 const NEGATIVE = { threat: 1, despair: 1 };
 const OPTIONS = {
   recoverStrain: { costs: POSITIVE, target: "self", automation: { type: "strain", delta: -1 } },
-  boostNextAlly: { costs: POSITIVE, target: "nextAlly", automation: { type: "nextCheck", kind: "boost" } },
+  boostNextAlly: { costs: POSITIVE, target: "nextAlly", limit: "passedBoost", automation: { type: "nextCheck", kind: "boost" } },
   noticeDetail: { costs: POSITIVE },
   freeManeuver: { costs: { advantage: 2, triumph: 1 } },
   setbackTarget: { costs: { advantage: 2, triumph: 1 }, target: "target", automation: { type: "nextCheck", kind: "setback" } },
-  boostAnyAlly: { costs: { advantage: 2, triumph: 1 }, target: "ally", automation: { type: "nextCheck", kind: "boost" } },
+  boostAnyAlly: { costs: { advantage: 2, triumph: 1 }, target: "ally", limit: "passedBoost", automation: { type: "nextCheck", kind: "boost" } },
   negateDefense: { costs: { advantage: 3, triumph: 1 } },
   ignoreEnvironment: { costs: { advantage: 3, triumph: 1 } },
   disableTarget: { costs: { advantage: 3, triumph: 1 } },
@@ -94,6 +103,9 @@ const OPTIONS = {
   complication: { costs: { threat: 3, despair: 1 } },
   disaster: { costs: { despair: 1 } },
 };
+
+/** Caps shared by every option carrying the limit, per roll: at most two boosts passed on per check (table rule). */
+const LIMITS = { passedBoost: 2 };
 
 const TABLES = {
   combat: [
@@ -185,6 +197,27 @@ export default class SpendResults {
   static critActivations(message, weapon = "primary") {
     const id = weapon === "second" ? SECOND_CRIT_OPTION : CRIT_OPTION;
     return this.state(message).history.filter((entry) => entry.option === id).length;
+  }
+
+  /**
+   * How much of an option's shared cap ({@link LIMITS}) this roll has used.
+   * @returns {?{used: number, max: number}} null for an option without one
+   */
+  static limitUse(message, option) {
+    const max = LIMITS[option?.limit];
+    if (!max) return null;
+    const ids = new Set(Object.entries(OPTIONS).filter(([, definition]) => definition.limit === option.limit).map(([id]) => id));
+    return { used: this.state(message).history.filter((entry) => ids.has(entry.option)).length, max };
+  }
+
+  /**
+   * Whether an option's effect goes to "the next character to roll" (out of combat only).
+   * @param {object} option
+   * @param {?string} targetUuid  what the dialog's target picker says
+   */
+  static passesToNextCharacter(option, targetUuid) {
+    if (activeCombat() || option?.automation?.type !== "nextCheck") return false;
+    return option.target === "nextAlly" || (option.target === "ally" && targetUuid === NEXT_CHARACTER);
   }
 
   static _isInitiative(message) {
@@ -362,11 +395,16 @@ export default class SpendResults {
           description: game.i18n.format("SWFFG.Spend.Options.criticalInjury.Description", {
             vicious: attack.qualities.vicious ? game.i18n.format("SWFFG.Spend.Options.criticalInjury.Vicious", { bonus: attack.qualities.vicious.rank * 10 }) : "",
           }).trim(),
-          costs: ram ? { triumph: 1 } : { advantage: attack.crit, triumph: 1 },
+          // Tenacious: a Critical costs the target's ranks more advantage (helpers/talent-attacks.js)
+          costs: ram ? { triumph: 1 } : { advantage: attack.crit + (TalentCombat.enabled ? TalentAttacks.critCost(targetActor) : 0), triumph: 1 },
         });
       }
+      // breaking an improvised weapon with threat (helpers/improvised-weapons.js)
+      options.push(...ImprovisedWeapons.spendOptions(message));
       // the second weapon's hit, Critical and qualities, and Guns Blazing (Improved)
       if (attack.pair) options.push(...TwoWeapon.spendOptions(message, attack, { targetActor, roller: this.rollerActor(message) }));
+      // Assassinate: more of a minion group, once a Critical is bought (helpers/talent-combat.js)
+      options.push(...TalentCombat.spendOptions(message, { critBought: this.critActivations(message) > 0, targetActor, roller: this.rollerActor(message), hit: attack.hit }));
     }
 
     const rollerIsVehicle = this.rollerActor(message)?.type === "vehicle";
@@ -383,10 +421,44 @@ export default class SpendResults {
         description: game.i18n.localize(`SWFFG.Spend.Options.${id}.Description`),
         costs: definition.costs,
         target: definition.target ?? null,
+        limit: definition.limit ?? null,
         automation: definition.automation ?? null,
       });
     }
 
+    // Willbreaker on melee attacks and Coercion checks, Master of Arms' spends (helpers/talent-actions.js)
+    options.push(
+      ...TalentActions.spendOptions(message, {
+        roller: this.rollerActor(message),
+        targetActor: this.targetChoices(message, "target")[0]?.actor ?? null,
+        history: this.state(message).history.map((entry) => entry.option),
+        attack,
+      })
+    );
+    // Exceed Specifications: the GM's threat on the item it pushed (helpers/talent-options.js)
+    options.push(...TalentOptions.spendOptions(message));
+    // tier B: Feint, Suppressing Fire, Nowhere is Safe, Most Impressive, ... (helpers/talent-attacks.js)
+    if (TalentCombat.enabled) {
+      options.push(
+        ...TalentAttacks.spendOptions(message, {
+          attack,
+          roller: this.rollerActor(message),
+          rollerToken: this.rollerToken(message),
+          targetActor: this.targetChoices(message, "target")[0]?.actor ?? null,
+          history: this.state(message).history.map((entry) => entry.option),
+        })
+      );
+      // tier D: the defenders' spends of the roll's threat and despair (helpers/talent-reactions.js)
+      options.push(
+        ...TalentReactions.spendOptions(message, {
+          attack,
+          roller: this.rollerActor(message),
+          rollerToken: this.rollerToken(message),
+          targetActor: this.targetChoices(message, "target")[0]?.actor ?? null,
+          history: this.state(message).history.map((entry) => entry.option),
+        })
+      );
+    }
     options.push(...this.customOptions());
     return options;
   }
@@ -520,11 +592,15 @@ export default class SpendResults {
       if (option.max && state.history.filter((entry) => entry.option === option.id).length >= option.max) {
         return fail("SWFFG.Spend.Errors.MaxReached", { max: option.max });
       }
+      const limit = this.limitUse(message, option);
+      if (limit && limit.used >= limit.max) return fail("SWFFG.Spend.Errors.BoostCap", { max: limit.max });
 
       // Resolve who the effect lands on, from the same list the dialog offered.
       let target = null;
-      const mode = option.target === "nextAlly" && !activeCombat() ? "ally" : option.target;
-      if (mode && mode !== "nextAlly") {
+      const mode = this.passesToNextCharacter(option, request.targetUuid)
+        ? "nextCharacter"
+        : option.target === "nextAlly" && !activeCombat() ? "ally" : option.target;
+      if (mode && mode !== "nextAlly" && mode !== "nextCharacter") {
         const choices = this.targetChoices(message, mode, user);
         target = choices.find((choice) => choice.uuid === request.targetUuid) ?? (choices.length === 1 ? choices[0] : null);
         if (!target && option.automation) {
@@ -568,6 +644,12 @@ export default class SpendResults {
 
     if (automation.type === "quality") return WeaponQualities.applyQuality(message, automation, target);
     if (automation.type === "twoWeaponHit" || automation.type === "gunsBlazingImproved") return TwoWeapon.automate(message, automation, this.rollerActor(message));
+    if (automation.type === "improvisedBreak") return ImprovisedWeapons.breakFromSpend(message);
+    if (automation.type === "exceedSpecs") return TalentOptions.automate(message, automation);
+    if (automation.type === "assassinate") return TalentCombat.automate(message, automation, target);
+    if (String(automation.type).startsWith("tr-")) return TalentReactions.automate(message, automation, target, this.rollerActor(message));
+    if (String(automation.type).startsWith("tb-")) return TalentAttacks.automate(message, automation, target, this.rollerActor(message), this.rollerToken(message));
+    if (["willbreaker", "willbreakerImproved", "masterOfArmsAction", "masterOfArmsMalfunction"].includes(automation.type)) return TalentActions.automate(message, automation, target, this.rollerActor(message));
 
     if (automation.type === "strain") {
       const actor = target?.actor;
@@ -588,6 +670,13 @@ export default class SpendResults {
     if (automation.type === "nextCheck") {
       const effect = statusLabel(NEXT_CHECK[automation.kind]);
       if (mode === "nextAlly") return this._grantNextAlly(message, automation.kind, effect);
+      if (mode === "nextCharacter") {
+        const roller = this.rollerActor(message);
+        const author = message.author ?? game.users.get(message.user);
+        const name = this.rollerToken(message)?.name || roller?.name || author?.name || "";
+        await PassedDice.queue(roller, automation.kind, { name, author });
+        return { summary: game.i18n.format("SWFFG.Spend.Summary.NextCharacterQueued", { effect, actor: name }) };
+      }
       const actor = target?.actor;
       if (!actor) throw new Error(game.i18n.localize("SWFFG.Spend.Errors.TargetRequired"));
       const before = nextCheckCount(actor, automation.kind);
@@ -697,6 +786,8 @@ export default class SpendResults {
   /* -------------------------------------------- */
 
   static registerSettings() {
+    // the boosts and upgrades waiting for the next character to roll, and the query that claims them
+    PassedDice.registerSettings();
     game.settings.registerMenu("starwarsffg", CUSTOM_SETTING, {
       name: game.i18n.localize("SWFFG.Spend.Settings.Name"),
       label: game.i18n.localize("SWFFG.Spend.Settings.Label"),
@@ -818,10 +909,21 @@ export class SpendResultsDialog extends ApplicationV2 {
         const who = slot.claimant?.name ?? game.i18n.localize("SWFFG.Spend.Target.NextSlot");
         return `<div class="ffg-spend-target"><i class="fa-solid fa-hourglass-half"></i> ${escapeHTML(who)}</div>`;
       }
+      // out of combat: the next character on the roller's side to roll (helpers/passed-dice.js)
+      if (option.automation.type === "nextCheck") {
+        return `<div class="ffg-spend-target"><i class="fa-solid fa-hourglass-half"></i> ${loc("SWFFG.Spend.Target.NextCharacter")}</div>`;
+      }
       mode = "ally";
     }
     if (mode === "self") return "";
     const choices = SpendResults.targetChoices(message, mode, game.user);
+    // Out of combat the scene often holds nobody but the roller: the next character to roll comes first.
+    if (mode === "ally" && !activeCombat() && option.automation.type === "nextCheck") {
+      const options = [`<option value="${NEXT_CHARACTER}">${loc("SWFFG.Spend.Target.NextCharacter")}</option>`]
+        .concat(choices.map((choice) => `<option value="${escapeHTML(choice.uuid)}">${escapeHTML(choice.name)}</option>`))
+        .join("");
+      return `<div class="ffg-spend-target"><i class="fa-solid fa-crosshairs"></i> <select data-target>${options}</select></div>`;
+    }
     if (!choices.length) {
       return `<div class="ffg-spend-target missing">${loc(mode === "target" ? "SWFFG.Spend.Target.NoneTargeted" : "SWFFG.Spend.Target.NoAllies")}</div>`;
     }
@@ -836,6 +938,8 @@ export class SpendResultsDialog extends ApplicationV2 {
   _targetAvailable(option, message) {
     if (!option.target || !option.automation) return true;
     if (option.target === "nextAlly" && activeCombat()) return !!SpendResults.nextAlliedSlot(message);
+    // out of combat the next character to roll is always somewhere to land
+    if (!activeCombat() && option.automation.type === "nextCheck" && ["nextAlly", "ally"].includes(option.target)) return true;
     const mode = option.target === "nextAlly" ? "ally" : option.target;
     return SpendResults.targetChoices(message, mode, game.user).length > 0;
   }
@@ -866,7 +970,8 @@ export class SpendResultsDialog extends ApplicationV2 {
 
     const row = (option) => {
       const used = state.history.filter((entry) => entry.option === option.id).length;
-      const exhausted = !!option.max && used >= option.max;
+      const limit = SpendResults.limitUse(message, option);
+      const exhausted = (!!option.max && used >= option.max) || (!!limit && limit.used >= limit.max);
       const blocked = SpendResults.unavailableReason(message, option);
       const targetOk = !blocked && this._targetAvailable(option, message);
       const buttons = Object.entries(option.costs)
@@ -877,7 +982,11 @@ export class SpendResultsDialog extends ApplicationV2 {
         })
         .join("");
       if (!buttons) return "";
-      const count = option.max ? ` <span class="ffg-spend-count">${used}/${option.max}</span>` : used ? ` <span class="ffg-spend-count">×${used}</span>` : "";
+      const count = option.max
+        ? ` <span class="ffg-spend-count">${used}/${option.max}</span>`
+        : limit
+          ? ` <span class="ffg-spend-count" data-tooltip="${loc("SWFFG.Spend.BoostCapTooltip", { max: limit.max })}">${limit.used}/${limit.max}</span>`
+          : used ? ` <span class="ffg-spend-count">×${used}</span>` : "";
       return `
         <div class="ffg-spend-option${exhausted ? " exhausted" : ""}">
           <div class="ffg-spend-option-text">
@@ -905,6 +1014,8 @@ export class SpendResultsDialog extends ApplicationV2 {
     if (positive) blocks.push(`<h3>${loc("SWFFG.Spend.Groups.Positive")}</h3>${positive}`);
     const negative = section("table", false);
     if (negative) blocks.push(`<h3>${loc("SWFFG.Spend.Groups.Negative")}</h3>${negative}`);
+    const talent = section("talent", null);
+    if (talent) blocks.push(`<h3>${loc("SWFFG.Spend.Groups.Talent")}</h3>${talent}`);
     const custom = section("custom", null);
     if (custom) blocks.push(`<h3>${loc("SWFFG.Spend.Groups.Custom")}</h3>${custom}`);
 

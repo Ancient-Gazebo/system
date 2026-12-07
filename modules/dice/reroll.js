@@ -7,15 +7,17 @@ import { DicePoolFFG } from "./pool.js";
  * @param {RollFFG} original
  * @param {object} [options]
  * @param {boolean} [options.escalate=false]  upgrade the check and the difficulty once each
+ * @param {?Function} [options.adjust]  change the rebuilt dice pool before it is rolled
  * @returns {RollFFG}
  */
-export function buildReroll(original, { escalate = false } = {}) {
+export function buildReroll(original, { escalate = false, adjust = null } = {}) {
   // Rebuild the fixed symbols that were layered on top of the dice (talents,
   // equipment, manual pool additions) so the reroll carries identical modifiers.
   const added = {};
   for (const result of original.addedResults ?? []) {
-    // A bond was paid for with a Destiny Point on that roll; the reroll does not get it for free.
-    if (result.source === "bond") continue;
+    // A bond was paid for with a Destiny Point on that roll; the reroll does not get it for free. Symbols
+    // added once the dice were known (Eye for Detail, Raise the Stakes, Showboat) belonged to that result.
+    if (result.source === "bond" || result.source === "eyeForDetail" || result.postRoll) continue;
     const key = result.type.toLowerCase();
     added[key] = (added[key] ?? 0) + (result.negative ? -result.value : result.value);
   }
@@ -44,6 +46,8 @@ export function buildReroll(original, { escalate = false } = {}) {
     pool.upgrade(1);
     pool.upgradeDifficulty(1);
   }
+  // a reroll with another skill (Talent Rerolls: Quick Witted, The Sum of All Knowledge)
+  if (adjust) adjust(pool);
 
   let formula = pool.renderDiceExpression();
   for (const part of extraParts) {

@@ -26,6 +26,8 @@
 import { applyToTargetActor } from "./gm-bridge.js";
 import { STATUS, strainTrack } from "./status-effects.js";
 import { escapeHTML } from "./html.js";
+import TalentAutomation from "./talent-automation.js";
+import TalentTactics from "./talent-tactics.js";
 
 /**
  * Canonical quality keys and the names they are recognised by.
@@ -214,9 +216,9 @@ export default class WeaponQualities {
     if (!item || !["weapon", "shipweapon"].includes(item.type) || !this.enabled) return;
     const root = html?.[0] ?? html;
     const anchor = root?.querySelector?.(".dice-pool-dialog .dice-pool");
-    // the talents' tick boxes (attack-modifiers.js) and the second weapon (two-weapon.js) share the panel's
-    // look and class; only this panel counts
-    if (!anchor || root.querySelector(".ffg-quality-panel:not(.ffg-attack-options):not(.ffg-two-weapon)")) return;
+    // the talents' tick boxes (attack-modifiers.js), the second weapon (two-weapon.js), improvised weapons
+    // and the Called Shot share the panel's look and class; only this panel counts
+    if (!anchor || root.querySelector(".ffg-quality-panel:not(.ffg-attack-options):not(.ffg-two-weapon):not(.ffg-improvised-panel):not(.ffg-ion-called)")) return;
 
     const qualities = this.qualities(item);
     const lines = [];
@@ -251,7 +253,8 @@ export default class WeaponQualities {
       const wanted = event.currentTarget.checked;
       if (wanted === Boolean(app._autoFire)) return;
       app._autoFire = wanted;
-      app.dicePool.difficulty = Math.max(0, app.dicePool.difficulty + (wanted ? 1 : -1));
+      // Rain of Death: declared Auto-fire adds no difficulty this turn (helpers/talent-tactics.js)
+      if (!TalentTactics.ignoresAutoFire(app.roll?.data?.document)) app.dicePool.difficulty = Math.max(0, app.dicePool.difficulty + (wanted ? 1 : -1));
       app._initializeInputs(html);
     });
   }
@@ -312,6 +315,11 @@ export default class WeaponQualities {
     const suffix = context.pair ? ` (${context.name})` : "";
     const prefix = context.weapon === "second" ? "quality2" : "quality";
 
+    // the attacker's talents for Blast: Master Grenadier's cheaper activation, Powerful Blast's damage
+    const attacker = TalentAutomation.attacker(message);
+    const grenadier = TalentAutomation.blastDiscount(attacker);
+    context.blastBonus = TalentAutomation.blastBonus(attacker, context.item);
+
     const options = [];
     for (const [key, definition] of Object.entries(ACTIVE_QUALITIES)) {
       const quality = context.qualities[key];
@@ -329,6 +337,10 @@ export default class WeaponQualities {
       // a Blast bought on a miss reaches the original target too
       const missBlast = key === "blast" && !context.hit;
       let description = game.i18n.format(`SWFFG.Spend.Quality.${key}.${missBlast ? "DescriptionMiss" : "Description"}`, this._qualityData(context, key, quality.rank));
+      if (key === "blast" && grenadier) {
+        advantage = Math.max(1, advantage - grenadier);
+        description += ` ${game.i18n.localize("SWFFG.TalentAutomation.MasterGrenadier")}`;
+      }
       if (definition.perSilhouette) {
         const silhouette = silhouetteOf(targetActor);
         advantage += silhouette - 1;
@@ -355,7 +367,7 @@ export default class WeaponQualities {
     return {
       rank,
       weapon: context.name,
-      damage: key === "blast" ? rank + (context.hit ? context.damageSuccesses : 0) : context.baseDamage,
+      damage: key === "blast" ? rank + (context.hit ? context.damageSuccesses : 0) + (context.blastBonus ?? 0) : context.baseDamage,
     };
   }
 

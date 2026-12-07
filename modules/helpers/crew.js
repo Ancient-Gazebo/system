@@ -207,6 +207,32 @@ function resolveVehicle(vehicle) {
 }
 
 /**
+ * The key of the skill a pilot flies or drives a vehicle with, in the pilot's own skill list: Piloting (Space)
+ * for a space vehicle, Piloting (Planetary) for anything else, matched with case, spaces and punctuation
+ * ignored against each skill's key, value and label ("Piloting: Planetary", "Piloting-Planetary",
+ * "Piloting (Planetary)" alike). Only when the pilot has neither does it fall back to the Genesys-style
+ * "Piloting" / "Driving". It used to pick the skill by the world's skill theme alone: any list but the stock
+ * Star Wars one asked for "Piloting" / "Driving", which a list keyed "Piloting: Planetary" does not hold,
+ * and the check silently rolled the vehicle's handling with none of the pilot's dice.
+ * @param {?Actor} vehicle
+ * @param {?Actor} pilot
+ * @returns {string} the key, or the preferred name when the pilot has no such skill at all
+ */
+export function pilotSkillKey(vehicle, pilot) {
+  const space = Boolean(vehicle?.system?.spaceShip);
+  const wanted = space ? ["pilotingspace", "piloting"] : ["pilotingplanetary", "driving", "piloting"];
+  const squash = (text) => String(text ?? "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+  // the active skill list's own entries first, then the pilot's custom skills
+  const active = CONFIG.FFG?.skills ?? {};
+  const skills = Object.entries(pilot?.system?.skills ?? {}).sort(([a], [b]) => Number(b in active) - Number(a in active));
+  for (const name of wanted) {
+    const found = skills.find(([key, skill]) => [key, skill?.value, skill?.label ? game.i18n.localize(skill.label) : ""].some((text) => squash(text) === name));
+    if (found) return found[0];
+  }
+  return space ? "Piloting: Space" : "Piloting: Planetary";
+}
+
+/**
  * Build the dice pool for the built-in piloting check, which automatically resolves the correct piloting skill
  * @param vehicle_id - the vehicle actor object
  * @param pilot_id - the actor ID of the pilot
@@ -216,7 +242,6 @@ function resolveVehicle(vehicle) {
 export async function buildPilotRoll(vehicle_id, pilot_id, difficulty = 2) {
   const starting_pool = {'difficulty': difficulty};
   const vehicle = resolveVehicle(vehicle_id);
-  const skillTheme = game.settings.get("starwarsffg", "skilltheme");
 
   // add modifiers from the vehicle handling
   const handling = vehicle?.system?.stats?.handling?.value;
@@ -229,21 +254,8 @@ export async function buildPilotRoll(vehicle_id, pilot_id, difficulty = 2) {
   // create the dice pool
   let pool = new DicePoolFFG(starting_pool);
 
-  // determine if the vehicle is land or space
-  let skill;
-  if (vehicle?.system?.spaceShip) {
-    if (skillTheme === "starwars") {
-      skill = "Piloting: Space";
-    } else {
-      skill = "Piloting";
-    }
-  } else {
-    if (skillTheme === "starwars") {
-      skill = "Piloting: Planetary";
-    } else {
-      skill = "Driving";
-    }
-  }
+  // Piloting (Space) for a space vehicle, Piloting (Planetary) otherwise, as the pilot's own list keys it
+  const skill = pilotSkillKey(vehicle, game.actors.get(pilot_id));
 
   // update the pool with actor information
   return get_dice_pool(pilot_id, skill, pool, null, vehicle);

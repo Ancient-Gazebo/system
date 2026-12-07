@@ -34,19 +34,29 @@ export function onceEffectIds(actor) {
 }
 
 /**
- * What a roll uses up (dice/roll-builder.js): the roller's one-time statuses, At the Brink's strain for
+ * The actor's statuses that wait for a check with Force dice (Flyn's Echo, helpers/flyns-echo.js).
+ * @param {Actor} actor
+ * @returns {string[]}
+ */
+export function forcePowerEffectIds(actor) {
+  return (actor?.effects?.contents ?? [])
+    .filter((effect) => effect?.flags?.starwarsffg?.duration === "forcePower")
+    .map((effect) => effect.id);
+}
+
+/**
+ * What a roll uses up (dice/roll-builder.js): the roller's one-time statuses (and Flyn's Echo, on a check
+ * with Force dice), At the Brink's strain for
  * the action (only when it is due, checked again here), and one round of a weapon's ammo. Nothing else
  * can be changed this way.
  * @param {Actor} actor
- * @param {{onceEffects?: boolean, actionStrain?: boolean, ammoItemId?: string}} op
+ * @param {{onceEffects?: boolean, forcePowerEffects?: boolean, actionStrain?: boolean, ammoItemId?: string}} op
  */
 async function spendRollCosts(actor, op) {
   // the roller is told; the GM charging it for them is not
   if (op.actionStrain) await chargeActionStrain(actor, { notify: false });
-  if (op.onceEffects) {
-    const ids = onceEffectIds(actor);
-    if (ids.length) await actor.deleteEmbeddedDocuments("ActiveEffect", ids);
-  }
+  const ids = [...(op.onceEffects ? onceEffectIds(actor) : []), ...(op.forcePowerEffects ? forcePowerEffectIds(actor) : [])];
+  if (ids.length) await actor.deleteEmbeddedDocuments("ActiveEffect", ids);
   const item = op.ammoItemId ? actor.items.get(op.ammoItemId) : null;
   if (item?.type === "weapon" && item.getFlag("starwarsffg", "config.enableAmmo")) {
     await item.update({ "system.ammo.value": (Number(item.system.ammo?.value) || 0) - 1 });
@@ -59,7 +69,7 @@ const APPLY_EVENT = "ffgApplyToTarget";
  * is allowed to modify.
  * @param {Actor} actor
  * @param {object} op
- * @param {"damage"|"crit"|"heal-crit"|"crit-attempt"|"medicine"|"kill-minion"|"destroy-ship"|"next-check"|"status"|"remove-status"|"vehicle-pilot"|"roll-costs"} op.type
+ * @param {"damage"|"crit"|"heal-crit"|"crit-attempt"|"medicine"|"kill-minion"|"destroy-ship"|"next-check"|"status"|"remove-status"|"remove-marker"|"vehicle-pilot"|"roll-costs"|"ion-item"|"improvised-broken"} op.type
  * @param {string} [op.path]    For "damage": the numeric system path to bump.
  * @param {number} [op.delta]   For "damage": the amount to add to the current value.
  * @param {{path: string, delta: number}[]} [op.deltas] For "damage": several paths to bump in a
@@ -84,13 +94,17 @@ const APPLY_EVENT = "ffgApplyToTarget";
  * @param {object} [op.status]  For "status": the spec handed to applyStatusLocal.
  * @param {string} [op.statusId] For "remove-status": a registered status to take off (statuses only, so
  *   nothing else on the actor can be deleted this way).
+ * @param {string} [op.key]     For "remove-marker": a talent marker's tool key ("talent-..." only).
  * @param {object} [op.state]   For "vehicle-pilot": a vehicle's turn record (`flags.starwarsffg.vehiclePilot`,
  *   apps/vehicle-pilot.js). Ignored for anything but a vehicle.
  * @param {boolean} [op.onceEffects] For "roll-costs": delete the actor's one-time statuses.
+ * @param {boolean} [op.forcePowerEffects] For "roll-costs": delete the statuses waiting for a check
+ *   with Force dice (Flyn's Echo), for a roll that used them.
  * @param {boolean} [op.actionStrain] For "roll-costs": charge At the Brink's strain, if it is due.
  * @param {string} [op.ammoItemId]   For "roll-costs": the weapon (on this actor) that fired one round.
  * @param {string} [op.itemId]       For "ion-item": a weapon, armour or gear item on this actor.
  * @param {?object} [op.state]       For "ion-item": `{encounter, time}` to shut it down, null to bring it back.
+ *   For "improvised-broken": `{reason, messageId, time}` to break an improvised weapon, null to mend it.
  * @returns {Promise<void>}
  */
 async function performApply(actor, op) {
@@ -140,6 +154,13 @@ async function performApply(actor, op) {
     await applyStatusLocal(actor, op.status);
   } else if (op.type === "remove-status") {
     if (op.statusId) await removeStatusLocal(actor, op.statusId);
+  } else if (op.type === "remove-marker") {
+    // a talent's marker (helpers/talent-combat.js, talent-actions.js): only "talent-..." tool keys
+    const key = String(op.key ?? "");
+    if (key.startsWith("talent-")) {
+      const ids = actor.effects.filter((effect) => effect.flags?.starwarsffg?.tool === key).map((effect) => effect.id);
+      if (ids.length) await actor.deleteEmbeddedDocuments("ActiveEffect", ids);
+    }
   } else if (op.type === "vehicle-pilot") {
     if (actor.type === "vehicle" && op.state && typeof op.state === "object") await actor.setFlag("starwarsffg", "vehiclePilot", op.state);
   } else if (op.type === "roll-costs") {
@@ -150,6 +171,13 @@ async function performApply(actor, op) {
     if (item && ["weapon", "armour", "gear"].includes(item.type)) {
       const state = op.state && typeof op.state === "object" ? { encounter: Number(op.state.encounter) || 1, time: Number(op.state.time) || Date.now() } : null;
       await item.update({ "flags.starwarsffg.ionDisabled": state });
+    }
+  } else if (op.type === "improvised-broken") {
+    // an improvised weapon broken by the roll made with it (helpers/improvised-weapons.js); only that flag
+    const item = actor.items.get(op.itemId);
+    if (item?.type === "weapon" && item.flags?.starwarsffg?.improvised?.size) {
+      const state = op.state && typeof op.state === "object" ? { reason: String(op.state.reason ?? "despair"), messageId: op.state.messageId ?? null, time: Number(op.state.time) || Date.now() } : null;
+      await item.update({ "flags.starwarsffg.improvised.broken": state });
     }
   }
 }

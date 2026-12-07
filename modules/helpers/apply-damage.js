@@ -13,6 +13,9 @@ import WeaponQualities, { hasFixedDamage } from "./weapon-qualities.js";
 import { strainTrack } from "./status-effects.js";
 import TwoWeapon from "./two-weapon.js";
 import Ramming from "./ramming.js";
+import TalentAutomation from "./talent-automation.js";
+import TalentAttacks from "./talent-attacks.js";
+import TalentReactions from "./talent-reactions.js";
 import { escapeHTML } from "./html.js";
 
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
@@ -357,6 +360,12 @@ export class ApplyDamage {
     const blockOptions = BLOCK_TIERS.map((t) => `<option value="${t.value}">${game.i18n.localize(t.label)}</option>`).join("");
     const strainOptions = STRAIN_PER_USE_OPTIONS.map((n) => `<option value="${n}">${n}</option>`).join("");
 
+    // Soft Spot, Targeted Blow, Walk the Walk, There Are More Of Us: a Destiny Point for damage on one hit
+    const attacker = TalentAutomation.enabled ? TalentAutomation.attacker(message) : null;
+    const damageTalents = attacker ? TalentAttacks.damageTalents(message, attacker, itemData) : [];
+    // the defender's side: Heroic Resilience, Stronger Than Flesh (Supreme), Hold Together (helpers/talent-reactions.js)
+    const defenceTalents = TalentAutomation.enabled ? TalentReactions.damageTalents(a) : [];
+
     const notes = twoWeaponNotes
       .map((note) => `<p style="margin:0 0 6px;${note.warning ? " color:#b5651d;" : ""}"><i class="fa-solid ${note.warning ? "fa-triangle-exclamation" : "fa-circle-info"}"></i> ${escapeHTML(note.text)}</p>`)
       .join("");
@@ -378,6 +387,8 @@ export class ApplyDamage {
         <label>${reductionLabel}:</label>
         <input type="number" name="reduction" value="0" min="0" style="width:100%;"/>
       </div>
+      ${TalentAttacks.damageTalentsHTML(damageTalents)}
+      ${TalentReactions.damageTalentsHTML(defenceTalents)}
     `;
 
     const weaponName = itemData.name || itemSystem.name || "weapon";
@@ -416,7 +427,18 @@ export class ApplyDamage {
             const blockStrain = blockUses * strainPerUse;
             const blockName = game.i18n.localize(BLOCK_TIERS.find((t) => t.value === blockValue)?.name ?? "SWFFG.ApplyDamage.BlockNone");
 
-            const pool = (canChoosePool ? root.querySelector('select[name="pool"]')?.value : "wounds") || "wounds";
+            // the defender's talents first: a Destiny Point each, for soak or (Hold Together) system strain
+            let defence = { soak: 0, holdTogether: false, lines: [] };
+            if (defenceTalents.length) {
+              try {
+                defence = await TalentReactions.payDamageTalents(root, defenceTalents);
+              } catch (err) {
+                ui.notifications.warn(err?.message || game.i18n.localize("SWFFG.TalentAttacks.Errors.Failed"));
+                submitted = false;
+                return;
+              }
+            }
+            const pool = defence.holdTogether && strainPath ? "strain" : (canChoosePool ? root.querySelector('select[name="pool"]')?.value : "wounds") || "wounds";
             const path = pool === "strain" ? strainPath : woundPath;
             const poolLabel = pool === "strain" ? strainLabel : woundLabel;
             if (!path) {
@@ -432,13 +454,13 @@ export class ApplyDamage {
             // subtract Breach from Armour first, then convert to soak-equivalent via the scale
             // multiplier (x10 vs a personal weapon, x1 vs a ship weapon). For every other target
             // the multiplier is 1 and this is the original soak-minus-pierce calculation.
-            const effectiveSoak = Math.max(0, soakValue - pierce) * armourMultiplier;
+            const effectiveSoak = Math.max(0, soakValue + defence.soak - pierce) * armourMultiplier;
 
             // Every hit is resolved on its own: soak and Damage Reduction apply to each one, and
             // Block / Deflect only to the hits it was actually spent on. That is what makes
             // Autofire / Linked correct -- five hits of 8 against soak 5 is 15, not 40 - 5.
-            const resolveHit = (mitigation) => {
-              const afterMitigation = Math.max(0, scaledDamage - mitigation - reduction);
+            const resolveHit = (mitigation, incoming = scaledDamage) => {
+              const afterMitigation = Math.max(0, incoming - mitigation - reduction);
               const unsoaked = Math.max(0, afterMitigation - effectiveSoak);
               // Crossing scales downward: a personal-scale weapon must land 10 unsoaked damage on
               // a vehicle to register a single point. Anything short of that bounces off entirely,
@@ -449,7 +471,24 @@ export class ApplyDamage {
             const blockedHit = resolveHit(blockValue);
             const plainHit = resolveHit(0);
             const plainHits = hits - blockUses;
-            const applied = blockUses * blockedHit.applied + plainHits * plainHit.applied;
+            let applied = blockUses * blockedHit.applied + plainHits * plainHit.applied;
+
+            // the talents' damage on one hit (an unblocked one when there is one), paid with Destiny Points first
+            const talentDamage = TalentAttacks.readDamageTalents(root, damageTalents);
+            let talentLines = [];
+            let talentHit = null;
+            if (talentDamage.total > 0) {
+              try {
+                talentLines = await TalentAttacks.payDamageTalents(attacker, talentDamage.chosen);
+              } catch (err) {
+                ui.notifications.warn(err?.message || game.i18n.localize("SWFFG.TalentAttacks.Errors.Failed"));
+                submitted = false;
+                return;
+              }
+              const mitigation = plainHits > 0 ? 0 : blockValue;
+              talentHit = resolveHit(mitigation, scaledDamage + talentDamage.total * scaleDamageMultiplier);
+              applied += talentHit.applied - (plainHits > 0 ? plainHit.applied : blockedHit.applied);
+            }
 
             const speaker = ChatMessage.getSpeaker({ token: target });
 
@@ -543,6 +582,7 @@ export class ApplyDamage {
                 })}</p>`
               );
             }
+            if (talentHit) lines.push(`<p>${escapeHTML(game.i18n.format("SWFFG.TalentAttacks.Damage.Breakdown", { talents: talentDamage.chosen.map((entry) => `${entry.talent} +${entry.damage}`).join(", "), perHit: talentHit.applied }))}</p>`);
             const breakdown = { speaker, content: lines.join("") };
 
             try {
@@ -566,6 +606,8 @@ export class ApplyDamage {
               weaponName,
               hits,
             })}</p>`;
+            if (talentLines.length) publicContent += talentLines.map((line) => `<p><i class="fa-solid fa-star"></i> ${escapeHTML(line)}</p>`).join("");
+            if (defence.lines.length) publicContent += defence.lines.map((line) => `<p><i class="fa-solid fa-shield-heart"></i> ${escapeHTML(line)}</p>`).join("");
             if (blockStrain) {
               publicContent += `<p>${game.i18n.format("SWFFG.ApplyDamage.PublicStrain", {
                 actorName: a.name,
@@ -585,6 +627,14 @@ export class ApplyDamage {
             if (ram) await Ramming.mark(message, "damage");
             // damage through to a vehicle lets a personal Ion weapon hit a component (helpers/ion.js)
             if (applied > 0 && a.type === "vehicle") await IonRules.recordVehicleDamage(message, a);
+            // Overkill: past the wound threshold, the last hit's damage through soak may go on to another foe
+            if (attacker && applied > 0 && pool !== "strain") {
+              // the talent: the incapacitating hit's damage minus this target's soak, as a hit the other foe soaks
+              const last = plainHits > 0 ? plainHit : blockedHit;
+              await TalentAttacks.offerOverkill(message, { attacker, target, itemData, damage: last.unsoaked, pierce }).catch((err) => CONFIG.logger?.warn?.("ApplyDamage: Overkill failed", err));
+            }
+            // Mind Bleed, Martyrdom, Return Fire! on an incapacitation (helpers/talent-reactions.js)
+            if (attacker && applied > 0) await TalentReactions.afterDamage(message, { attacker, target, applied, pool }).catch((err) => CONFIG.logger?.warn?.("ApplyDamage: talent reactions failed", err));
           },
         },
         {

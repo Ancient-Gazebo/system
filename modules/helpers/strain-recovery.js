@@ -2,6 +2,7 @@ import DiceHelpers from "./dice-helpers.js";
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
 import EncounterRecovery from "./encounter-recovery.js";
 import Medicine from "./medicine.js";
+import TalentReactions from "./talent-reactions.js";
 
 /** The skills the rules name for the check. */
 const SKILLS = ["Cool", "Discipline"];
@@ -250,6 +251,9 @@ export default class StrainRecovery {
         : game.i18n.format("SWFFG.StrainRecovery.Recovered", { amount: before - after, from: before, to: after });
     const extras = [];
     if (rapid) extras.push(game.i18n.format("SWFFG.TalentUses.RapidRecovery", { count: rapid }));
+    // Hard-Boiled: advantage up to its ranks heals wounds (helpers/talent-reactions.js)
+    const hardBoiled = await TalentReactions.hardBoiled(actor, ffg).catch(() => 0);
+    if (hardBoiled) extras.push(game.i18n.format("SWFFG.TalentReactions.HardBoiled", { count: hardBoiled }));
     if (balance) extras.push(game.i18n.format("SWFFG.TalentUses.Balance", { count: balance }));
     if (extras.length) text += ` (${extras.join(", ")})`;
     await ChatMessage.create({

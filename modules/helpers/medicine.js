@@ -641,7 +641,17 @@ export default class Medicine {
     const text = parts.length
       ? game.i18n.format("SWFFG.Medicine.Result.Healed", { patient: name, healed: parts.join(game.i18n.localize("SWFFG.Medicine.Result.And")) })
       : game.i18n.format("SWFFG.Medicine.Result.Nothing", { patient: name });
-    return post(text);
+    await post(text);
+    // Knowledgeable Healing: a Destiny Point for more wounds healed (helpers/talent-reactions.js)
+    if (healWounds > 0) {
+      try {
+        const { default: TalentReactions } = await import("./talent-reactions.js");
+        const fresh = (await fromUuid(patient.uuid)) ?? patient;
+        await TalentReactions.knowledgeableHealing(healer, fresh, { remaining: Math.max(0, n(fresh.system?.stats?.wounds?.value)) });
+      } catch (err) {
+        CONFIG.logger?.warn?.("Knowledgeable Healing failed", err);
+      }
+    }
   }
 
   /**

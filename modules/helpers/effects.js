@@ -39,6 +39,8 @@ export default class EffectHelpers {
     const ffgDuration = originalEffect.flags?.starwarsffg?.duration ?? effect.flags?.starwarsffg?.duration;
     if (ffgDuration === "once") {
       effect.duration = game.i18n.localize("SWFFG.Effect.Duration.NextCheck");
+    } else if (ffgDuration === "forcePower") {
+      effect.duration = game.i18n.localize("SWFFG.Effect.Duration.NextForcePowerCheck");
     } else if (ffgDuration === "combat") {
       effect.duration = game.i18n.localize("SWFFG.Effect.Duration.CurrentCombat");
     } else if (Number.isInteger(d.value) && d.units) {

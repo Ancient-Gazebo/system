@@ -8,13 +8,14 @@
  *   - encounter: until the combat ends, or the GM ends a narrative encounter (the Encounter Recovery
  *                counter moves on)
  *   - round:     until the next round of the current combat (always free outside combat)
+ *   - turn:      until the next turn, anyone's (only through code, for out-of-turn talents; free outside combat)
  * The mark is a stamp of the period on the actor (`flags.starwarsffg.talentUses`), so nothing has to be
  * cleared when a period ends. A GM can use a talent again anyway; a player is asked to check with the GM.
  *
  * Some talents do their thing when used: Second Wind recovers strain equal to its ranks.
  */
 import DestinySession from "./destiny-session.js";
-import { activeCombat } from "./combat-turns.js";
+import { activeCombat, turnKey } from "./combat-turns.js";
 import { strainTrack } from "./status-effects.js";
 import { escapeHTML, loc } from "./html.js";
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
@@ -66,6 +67,8 @@ export default class TalentUses {
       return combat?.started ? `c:${combat.id}` : `e:${counter}`;
     }
     const combat = activeCombat();
+    // "turn": any combatant's turn (out-of-turn talents such as Rebuke); always free outside combat
+    if (kind === "turn") return combat?.started ? `t:${turnKey(combat)}` : null;
     return combat?.started ? `r:${combat.id}:${combat.round}` : null;
   }
 

@@ -5,6 +5,10 @@ import { GuardedDialogV2 as DialogV2 } from "./helpers/dialog-helpers.js";
 import DiceHelpers from "./helpers/dice-helpers.js";
 import { getGroupSkillRank, isVehicleGroup } from "./helpers/minions.js";
 import { slotRestriction } from "./helpers/crit-automation.js";
+import TalentAutomation from "./helpers/talent-automation.js";
+import TalentReactions from "./helpers/talent-reactions.js";
+import { strainTrack } from "./helpers/status-effects.js";
+import { applyToTargetActor } from "./helpers/gm-bridge.js";
 
 /**
  * Extend the base Combat entity.
@@ -365,6 +369,11 @@ export class CombatFFG extends Combat {
       // which skills exist - see the push loop below.
       let actorSkills = null;
       let addDicePool = new DicePoolFFG({});
+      // Rapid Reaction (helpers/talent-automation.js): offered only when one known character rolls
+      let rapid = null;
+      // tier D's initiative talents, for the one known character rolling
+      let initiativeFields = "";
+      let initiativeActor = null;
 
       const defaultInitiativeFormula = formula || initiative._getInitiativeFormula();
       if (Array.isArray(ids) && ids.length > 1) {
@@ -404,6 +413,20 @@ export class CombatFFG extends Combat {
             skillPool.name = skill;
             dicePools.push(skillPool);
           });
+
+          // talents that add to initiative: Eyes and Ears Everywhere's Streetwise, Rapid Reaction's strain
+          const talents = TalentAutomation.initiative(c.actor, data.skills);
+          for (const skill of talents.skills) {
+            if (dicePools.find((p) => p.name === skill)) continue;
+            const skillPool = _buildInitiativePool(data, skill);
+            skillPool.label = data.skills[skill].label;
+            skillPool.name = skill;
+            dicePools.push(skillPool);
+          }
+          if (talents.rapidReaction > 0 && strainTrack(c.actor, true)) rapid = { uuid: c.actor.uuid, ranks: talents.rapidReaction };
+          // Get The Drop / On The Lookout tick boxes (helpers/talent-reactions.js)
+          initiativeFields = TalentReactions.initiativeFields(c.actor);
+          initiativeActor = c.actor;
         }
       }
 
@@ -428,13 +451,17 @@ export class CombatFFG extends Combat {
       };
 
       const title = game.i18n.localize("SWFFG.InitiativeRoll") + (whosInitiative ? ` ${whosInitiative}...` : "...");
-      const content = await foundry.applications.handlebars.renderTemplate("systems/starwarsffg/templates/dialogs/ffg-initiative.html", {
+      let content = await foundry.applications.handlebars.renderTemplate("systems/starwarsffg/templates/dialogs/ffg-initiative.html", {
         id,
         dicePools,
         addDicePool,
         defaultInitiativeFormula,
         diceSymbols,
       });
+      if (initiativeFields) content += initiativeFields;
+      if (rapid) {
+        content += `<div class="form-group ffg-rapid-reaction"><label>${foundry.utils.escapeHTML(game.i18n.format("SWFFG.TalentAutomation.RapidReaction.Label", { count: rapid.ranks }))}</label><input type="number" name="rapidReaction" value="0" min="0" max="${rapid.ranks}" step="1" style="flex:0 0 4em;" /></div>`;
+      }
 
       DialogV2.wait({
         window: { title },
@@ -467,6 +494,8 @@ export class CombatFFG extends Combat {
               // Localized name of the skill initiative is being rolled with. Used for the chat
               // flavor and, below, as the `name` of each roll's data payload.
               const initiativeSkillName = game.i18n.localize(`SWFFG.SkillsName${baseFormulaType.replace(/[: ]/g, "")}`);
+              // Rapid Reaction: strain for successes, up to the talent's ranks
+              const rapidStrain = rapid ? Math.clamp(Math.trunc(Number(dialog?.element?.querySelector?.("[name=rapidReaction]")?.value) || 0), 0, rapid.ranks) : 0;
 
               // Iterate over Combatants, performing an initiative roll for each
               const [updates, messages] = await ids.reduce(
@@ -502,6 +531,13 @@ export class CombatFFG extends Combat {
                   // assignment discarded them whenever the user left the Force counter at 0.
                   pool.force += +addPool.force;
                   pool.upgrade(addPool.upgrades)
+                  const rapidHere = rapidStrain && c.actor.uuid === rapid.uuid ? rapidStrain : 0;
+                  if (rapidHere) pool.success += rapidHere;
+                  // Ready for Anything, Get The Drop, On The Lookout (helpers/talent-reactions.js)
+                  const talentNotes = await TalentReactions.initiativeBefore(c.actor, pool, baseFormulaType, dialog?.element ?? null, initiative, initiativeActor).catch((err) => {
+                    CONFIG.logger?.warn?.("Initiative talents failed", err);
+                    return [];
+                  });
 
                   // A RollFFG's `data` doubles as the "what was rolled" payload every downstream
                   // consumer reads: RollFFG#render puts it on the chat card, and the ffgDiceMessage
@@ -515,6 +551,9 @@ export class CombatFFG extends Combat {
                   // `additionalFlavorText` onto this object.
                   const rollData = { ...(c.actor ? c.actor.getRollData() : {}), name: initiativeSkillName, type: "skill" };
                   let roll = await new RollFFG(pool.renderDiceExpression(), rollData, { success: pool.success, advantage: pool.advantage, failure: pool.failure, threat: pool.threat }).roll();
+                  // Ready for Anything (Improved): a triumph adds successes
+                  const readyNote = TalentReactions.initiativeAfter(c.actor, roll, baseFormulaType);
+                  if (readyNote) talentNotes.push(readyNote);
                   const total = roll.ffg.success + roll.ffg.advantage * 0.01;
                   roll._result = total;
                   roll._total = total;
@@ -554,12 +593,16 @@ export class CombatFFG extends Combat {
                         token: c.tokenId ?? null,
                         alias: speakerName,
                       },
-                      flavor: `${speakerName} ${game.i18n.localize("SWFFG.InitiativeRoll")} (${initiativeSkillName})`,
+                      flavor: `${speakerName} ${game.i18n.localize("SWFFG.InitiativeRoll")} (${initiativeSkillName})` + (rapidHere ? ` ${game.i18n.format("SWFFG.TalentAutomation.RapidReaction.Flavor", { count: rapidHere })}` : "") + (talentNotes.length ? ` (${talentNotes.join(", ")})` : ""),
                       flags: { "core.initiativeRoll": true },
                     },
                     messageOptions
                   );
                   const chatData = await roll.toMessage(messageData, { create: false, [modeKey]: rollMode });
+                  if (rapidHere) {
+                    const track = strainTrack(c.actor, true);
+                    await applyToTargetActor(c.actor, { type: "damage", path: `system.stats.${track}.value`, delta: rapidHere });
+                  }
 
                   // Play 1 sound for the whole rolled set
                   if (i > 0) chatData.sound = null;

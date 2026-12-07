@@ -27,6 +27,7 @@ import { strainTrack } from "./status-effects.js";
 import Ramming from "./ramming.js";
 import { escapeHTML } from "./html.js";
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
+import TalentAutomation from "./talent-automation.js";
 
 const OPTION_IDS = { primary: "quality-blast", second: "quality2-blast" };
 const SUPPORTED = ["character", "nemesis", "rival", "minion", "vehicle"];
@@ -138,7 +139,7 @@ export default class Blast {
       (!ownOnly || token.isOwner || token.actor.isOwner) &&
       (game.user.isGM || !token.hidden);
     const rows = new Map();
-    const add = (token, engaged) => {
+    const add = (token, engaged, band = null) => {
       if (!allowed(token) || rows.has(token.uuid)) return;
       const actor = token.actor;
       const isOriginal = token.uuid === original?.uuid;
@@ -151,17 +152,20 @@ export default class Blast {
       const vehicle = actor.type === "vehicle";
       const soak = vehicle ? Number(actor.system.stats?.armour?.value) || 0 : Number(actor.system.stats?.soak?.value) || 0;
       const attacker = token.id === message.speaker?.token || (token.actorLink && token.actorId === message.speaker?.actor);
-      rows.set(token.uuid, { token, actor, group, count, soak, vehicle, original: isOriginal, engaged, attacker });
+      rows.set(token.uuid, { token, actor, group, count, soak, vehicle, original: isOriginal, engaged, band, attacker });
     };
 
     if (original) add(original, false);
-    // every token engaged with the original target, on its scene
+    // every token engaged with the original target, on its scene; within short range with Master
+    // Demolitionist bought on Spend Results (helpers/talent-attacks.js)
+    const reach = this.reach(message);
     const scene = original?.parent;
     if (original && scene) {
       for (const token of scene.tokens) {
         if (token.id === original.id) continue;
         try {
-          if (RangeBands.measure(original, token).band === "engaged") add(token, true);
+          const band = RangeBands.measure(original, token).band;
+          if (reach.includes(band)) add(token, true, band);
         } catch (err) {
           // a token that cannot be measured is simply not listed; it can still be targeted
         }
@@ -170,6 +174,17 @@ export default class Blast {
     // and whoever the user has targeted
     for (const token of game.user.targets ?? []) add(token.document, false);
     return [...rows.values()];
+  }
+
+  /** The range bands the explosion reaches: engaged, or short as well once Master Demolitionist is bought. */
+  static reach(message) {
+    const history = message?.flags?.starwarsffg?.spend?.history ?? [];
+    return history.some((entry) => entry?.option === "talent-master-demolitionist") ? ["engaged", "short"] : ["engaged"];
+  }
+
+  /** Selective Detonation: how many the attacker may leave out of the explosion. */
+  static excluded(message) {
+    return (message?.flags?.starwarsffg?.spend?.history ?? []).filter((entry) => entry?.option === "talent-selective-detonation").length;
   }
 
   /** Open the dialog for an attack whose Blast was activated. */
@@ -199,6 +214,8 @@ export default class Blast {
     // Spend Results only lets Blast be bought on a miss at the miss price; a weapon that hit adds its successes
     const hit = Boolean(context.hit);
     const successes = hit ? Number(context.damageSuccesses) || 0 : 0;
+    // Powerful Blast's extra damage (helpers/talent-automation.js)
+    const bonus = TalentAutomation.blastBonus(TalentAutomation.attacker(message), itemData);
     const original = this.originalTarget(message);
     const rows = this.candidates(message, original, hit);
     if (!rows.length) {
@@ -210,7 +227,7 @@ export default class Blast {
 
     const rowHtml = rows
       .map((row, index) => {
-        const tags = [row.original ? t("Original") : "", row.engaged ? t("Engaged") : "", !row.original && !row.engaged ? t("Targeted") : "", row.attacker ? t("Attacker") : ""].filter(Boolean).join(", ");
+        const tags = [row.original ? t("Original") : "", row.engaged ? (row.band === "short" ? game.i18n.localize("SWFFG.TalentAttacks.Blast.InShort") : t("Engaged")) : "", !row.original && !row.engaged ? t("Targeted") : "", row.attacker ? t("Attacker") : ""].filter(Boolean).join(", ");
         const count = row.group
           ? `<input type="number" name="count-${index}" value="${row.count}" min="0" style="width:3.5em;" title="${escapeHTML(t("CountHint"))}" />`
           : "";
@@ -227,9 +244,11 @@ export default class Blast {
     const content = `
       ${applied ? `<p style="margin:0 0 6px; color:#b5651d;"><i class="fa-solid fa-triangle-exclamation"></i> ${escapeHTML(t("AlreadyApplied"))}</p>` : ""}
       <p style="margin:0 0 6px;"><i class="fa-solid fa-circle-info"></i> ${escapeHTML(t(hit ? "HintHit" : "HintMiss", { target: original?.name ?? "?" }))}</p>
+      ${this.reach(message).includes("short") ? `<p style="margin:0 0 6px;"><i class="fa-solid fa-bomb"></i> ${escapeHTML(game.i18n.localize("SWFFG.TalentAttacks.Blast.Short"))}</p>` : ""}
+      ${this.excluded(message) ? `<p style="margin:0 0 6px;"><i class="fa-solid fa-user-slash"></i> ${escapeHTML(game.i18n.format("SWFFG.TalentAttacks.Blast.Selective", { count: this.excluded(message) }))}</p>` : ""}
       <div style="display:grid; grid-template-columns: 1fr 4.5em 1fr 4.5em 1fr 4.5em; gap:4px 6px; align-items:center; margin-bottom:6px;">
         <label>${escapeHTML(t("Damage"))}:</label>
-        <input type="number" name="damage" value="${rank + successes}" min="0" title="${escapeHTML(t("DamageHint", { rank, successes }))}" />
+        <input type="number" name="damage" value="${rank + successes + bonus}" min="0" title="${escapeHTML(t("DamageHint", { rank, successes }) + (bonus ? ` ${game.i18n.format("SWFFG.TalentAutomation.PowerfulBlast", { count: bonus })}` : ""))}" />
         <label>${escapeHTML(game.i18n.localize("SWFFG.Pierce"))}:</label>
         <input type="number" name="pierce" value="${personal.pierceRanks}" min="0" />
         <label>${escapeHTML(t("Breach"))}:</label>

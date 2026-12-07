@@ -6,7 +6,10 @@
  * encounter beyond a Combat, so the system keeps a world counter (`recoveryEncounter`). It moves on
  * when a combat that was actually fought is deleted - the moment the system's encounter-length
  * statuses expire too (see status-effects.js) - or when the GM ends a narrative encounter by hand:
- * the Character Pilot's End Encounter button, or `game.ffg.EncounterRecovery.endEncounter()`.
+ * the Character Pilot's End Encounter button, the destiny tracker's End Encounter entry, or
+ * `game.ffg.EncounterRecovery.endEncounter()`. The counter also ends the once-per-encounter talents'
+ * period (helpers/talent-uses.js), and the end of an encounter gives Flyn's Echo back
+ * (helpers/flyns-echo.js).
  *
  * An actor remembers the counter value it last recovered strain under, and was last treated under
  * (`flags.starwarsffg.recovery.strain` / `.medicine`). While that still equals the counter, it has
@@ -21,6 +24,7 @@
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
 import { escapeHTML, loc } from "./html.js";
 import { strainTrack } from "./status-effects.js";
+import FlynsEcho from "./flyns-echo.js";
 
 const SETTING = "enableEncounterRecovery";
 const MEDICINE_SETTING = "enableMedicine";
@@ -42,6 +46,14 @@ export default class EncounterRecovery {
   /** Whether the counter is kept at all: the strain limit and Medicine's per-patient limit both read it. */
   static get tracked() {
     return this.enabled || game.settings.get("starwarsffg", MEDICINE_SETTING);
+  }
+
+  /**
+   * Whether ending a narrative encounter by hand does anything: the counter (recovery, Medicine,
+   * once-per-encounter talents) or Flyn's Echo. Gates the End Encounter buttons.
+   */
+  static get endable() {
+    return this.tracked || game.settings.get("starwarsffg", "enableTalentUses") || FlynsEcho.enabled;
   }
 
   /** @returns {number} the encounter now running (or just ended, until the next one ends) */
@@ -102,8 +114,8 @@ export default class EncounterRecovery {
   /* -------------------------------------------- */
 
   /**
-   * End the encounter: move the counter on, then post the card for the characters with strain.
-   * GM only.
+   * End the encounter: move the counter on, give Flyn's Echo back, then post the card for the
+   * characters with strain. GM only.
    * @param {object} [options]
    * @param {?Combat} [options.combat]   the combat that just ended; its combatants are the ones listed.
    *   Without one (a narrative encounter) the player characters on the viewed scene, and every
@@ -111,7 +123,7 @@ export default class EncounterRecovery {
    * @param {boolean} [options.confirm]  ask first (the Pilot's button)
    */
   static async endEncounter({ combat = null, confirm = false } = {}) {
-    if (!game.user.isGM || !this.tracked) return;
+    if (!game.user.isGM) return;
     if (confirm) {
       const confirmed = await DialogV2.confirm({
         window: { title: game.i18n.localize("SWFFG.EncounterRecovery.End.Title") },
@@ -121,8 +133,24 @@ export default class EncounterRecovery {
       });
       if (confirmed !== true) return;
     }
+    // moved on even with recovery and Medicine off: once-per-encounter talents count by it too
     await game.settings.set("starwarsffg", COUNTER, this.current + 1);
-    if (!this.enabled) return;
+    try {
+      await FlynsEcho.refresh();
+    } catch (err) {
+      CONFIG.logger?.warn?.("Refreshing Flyn's Echo failed", err);
+    }
+    // Iron Soul: a lightly laden character heals all strain at the end of each encounter (helpers/talent-reactions.js)
+    try {
+      const { default: TalentReactions } = await import("./talent-reactions.js");
+      await TalentReactions.ironSoul(this._strainedCharacters(combat));
+    } catch (err) {
+      CONFIG.logger?.warn?.("Iron Soul failed", err);
+    }
+    if (!this.enabled) {
+      if (!combat) ui.notifications.info(game.i18n.localize("SWFFG.EncounterRecovery.End.Done"));
+      return;
+    }
 
     const actors = this._strainedCharacters(combat);
     if (!actors.length) {
@@ -258,7 +286,7 @@ export default class EncounterRecovery {
     recoverStrain = onRecover ?? null;
 
     Hooks.on("deleteCombat", (combat) => {
-      if (!game.users.activeGM?.isSelf || !this.tracked) return;
+      if (!game.users.activeGM?.isSelf) return;
       // a combat that never started was not an encounter
       if (!(combat?.started || Number(combat?.round) > 0)) return;
       this.endEncounter({ combat }).catch((err) => CONFIG.logger?.warn?.("Ending the encounter failed", err));

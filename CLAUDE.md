@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `5.0.10`, compatibility minimum 13 /
+(`system.json`: id `starwarsffg`, version `5.0.11`, compatibility minimum 13 /
 verified `"14.370"` — it runs on **both V13 and V14**). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -48,11 +48,21 @@ on purpose — they are not build output to be regenerated.
   - **Table tools** (each behind its own toggle in Configure Settings → Table
     Tools): `apps/roll-request.js` (GM roll requests, sent as a whispered chat
     card), `helpers/spend-results.js` (spending advantage/threat/triumph/despair
-    from a roll card), `helpers/bond-invocation.js` (house rule: spend a Destiny
+    from a roll card; at most two boosts passed on per check, the `passedBoost` limit. Out of
+    combat a passed-on die waits in `helpers/passed-dice.js`: a world setting written by the active
+    GM, laid over the next same-side character's roll dialog by `RollBuilderFFG#_effectivePool` and
+    claimed over the `starwarsffg.claimPassedDice` query when the Roll button is pressed),
+    `helpers/bond-invocation.js` (house rule: spend a Destiny
     Point to add a Stylish Relationship Tracker bond's symbols to a roll; it
     rewrites the stored roll, so everything reading `roll.ffg` follows),
     `helpers/destiny-reroll.js` (house rule: a paid, per-session reroll; a
     separate menu entry - the plain Reroll stays free for talents),
+    `helpers/flyns-echo.js` (house rule: a new session - Request Destiny Roll or the destiny tracker's
+    Start New Session - rolls 1d10 against each Force-using PC's Force Presence and applies the Flyn's
+    Echo statuses (ids `starwarsffg-pull-force-light/-dark`). They have NO changes and last until the next
+    check with Force dice (`flags.starwarsffg.duration: "forcePower"`): `RollBuilderFFG#_effectivePool`
+    lays the pips over such a pool and the roll uses them up through gm-bridge's roll-costs. The end of an
+    encounter re-applies the session's results),
     `helpers/weapon-qualities.js` (Cumbersome, Auto-fire and
     the active qualities), `helpers/blast.js` (Apply Blast on the card once Blast is bought: everyone
     engaged with the target - the target too on a miss - each soaking it; a minion or vehicle group per
@@ -77,6 +87,13 @@ on purpose — they are not build output to be regenerated.
     explosive: difficulty, Supreme qualities, the check, damage; the device is
     flagged `fixedDamage`, which the weapon card, Apply Damage and Blast honour
     by not adding a later roll's successes),
+    `helpers/improvised-weapons.js` (Table 6-5's Small / Medium / Large templates, added from a
+    bottle button in the sheet's weapon header; flagged `flags.starwarsffg.improvised.size`. One
+    automatic threat in `DiceHelpers.assemblePool`; a despair or two threat set `improvised.broken`
+    after the roll, refused by `getWeaponStatus`. Pit Fighter talents: Creative Killer's crit / damage
+    in `ActorFFG#prepareDerivedData` (also for weapons named "(Improvised)"), Killer Instincts' Pierce
+    merged into the roll's Attack Boosts, Anything Can Kill as a Survival check whose card builds the
+    weapon, its Improved version as a roll dialog tick box),
     `settings/defense-skills-settings.js` (extra skills that face defence),
     `helpers/two-weapon.js` (Two-Weapon Combat: a Second Weapon dropdown in the roll dialog that
     rebuilds the pool through the dialog's own skill / characteristic swap and adds the extra
@@ -94,6 +111,56 @@ on purpose — they are not build output to be regenerated.
     suppressed in `ActiveEffectFFG#isSuppressed`, a weapon is refused by `getWeaponStatus`, and the
     Encounter Recovery counter moving sweeps it back. Antique droids add a crit (+10 merged through
     Apply Crit); vehicles get a Component Hit crit named after an AoR 7-10 / 7-11 component),
+    `helpers/talent-automation.js` (Talent Automation, its own toggle: Exploit Weakness / Design Flaw through
+    `AttackModifiers.personal` (so Situational Attack Modifiers must be on; Design Flaw's advantage reaches the
+    pool as `assemblePool`'s `extraAdvantage`), Iron Body's Brawl crit in `ActorFFG#prepareDerivedData`, Master
+    Grenadier's Blast cost and Powerful Blast's damage in weapon-qualities / blast.js, Confidence in the fear
+    check, Rapid Reaction / Eyes and Ears Everywhere in `CombatFFG#rollInitiative`. Signature Vehicle: the
+    character's `flags.starwarsffg.signatureVehicle` (a vehicle uuid), chosen from the talent row's ship button,
+    puts one Active Effect on the vehicle (`flags.starwarsffg.signatureVehicle.actorUuid`) that the client
+    changing the character's talents keeps in step),
+    `helpers/talent-options.js` (same toggle: the roll dialog's Talents panel of strain tick boxes /
+    counters - skill swaps go through the dialog's own profile selects, choices are laid back after a rebuild
+    (`reapply`), ride a sent pool as `talentOptions`, and are charged and stamped in `afterRoll`; Exceed
+    Specifications' item-damage spends are `exceedSpecs` automations in Spend Results),
+    `helpers/talent-combat.js` and `helpers/talent-actions.js` (same toggle, tiers 3-4: talents as markers -
+    ActiveEffects whose `flags.starwarsffg.tool` is "talent-..." (`MARK`), put on through gm-bridge's "status" op
+    and taken off with its "remove-marker" op, which deletes only "talent-..." tools. `TalentCombat.situation` reads
+    the markers around a check into extras that `assemblePool` lays over the pool (`talentExtras`) and the roll
+    builder consumes in `afterRoll`; incoming upgrades ride `flags.starwarsffg.incomingUpgrades`, read by
+    `attackUpgradesAgainst`. Turn lifetimes are status-effects' `untilNextTurnStart` / `untilEndOfTurn`. The Pilot's
+    Talent Actions section is `TalentActions.entries`; talent checks carry `flags.starwarsffg.talentAction` and get an
+    Apply button (`.ffg-talent-action-button`), Precision Strike a crit-card button (`.ffg-precision-strike`), both
+    clicked through page-wide capture listeners and drawn from swffg-main's chat hook. Encounter markers carry
+    `talentEncounter` (the Encounter Recovery counter), session ones `talentSession`; the active GM sweeps them, and
+    restores Master of Arms' weapons (`flags.starwarsffg.masterOfArms`), when either moves. A player's write to an
+    unowned weapon goes through the `starwarsffg.talentItem` query, a Destiny Point through `starwarsffg.talentDestiny`),
+    `helpers/talent-checks.js` and `helpers/talent-rerolls.js` (same toggle, tier A of the compendium survey: more
+    Talents panel options - characteristic / skill swaps (a swap may pick from `modes`), the Master talents, dice for
+    strain or a Destiny Point (`destiny`, paid at the roll), Raise the Stakes / Showboat (`after`: symbols written into
+    the stored roll, marked `postRoll` so `dice/reroll.js` drops them); Point Blank / Prey on the Weak (damage on every
+    hit) / Persistent Targeting / Multiple Opponents read in `TalentCombat.situation`; a Talent Reroll chat-menu entry
+    keyed on the card's `flags.starwarsffg.check.skill`, which marks the old card `destinyRerolledAs` like a Destiny
+    Reroll),
+    `helpers/talent-attacks.js` (same toggle, tier B: attack talents. Pierce from aiming and markers rides
+    `TalentCombat.situation`'s `pierce`, merged as an Attack Boost; Talents panel options may carry `critBonus`,
+    recorded on the card as `flags.starwarsffg.talentCritBonus`; a "talent" group of Spend Results options whose
+    automations are "tb-..." types (Heavy Hitter rewrites the stored roll to add Breach); `critBonus` / `critCost`
+    feed Apply Crit and the Critical cost, `unstoppable` the crit roller; Juggernaut / Survivor's Instincts are
+    `.ffg-talent-crit` buttons on the crit card (capture listener, `starwarsffg.talentCritCard` query for a card
+    the player does not own); Destiny Point damage talents and Overkill live in Apply Damage),
+    `helpers/talent-tactics.js` (same toggle, tier C: Pilot check actions ("tc-..." keys, `rollTalentCheck`, applied
+    through `TalentTactics.apply` from the card's Apply button) and maneuvers, each leaving a marker through `mark()`
+    whose `life` is the talent's own wording: `once`, `thisRound`, `untilNextTurnStart`, `untilEndOfNextTurn` (+
+    `extraTurns`, kept armed past a turn end), `untilEndOfTurn`, `rounds`, `encounter`, `session`; out of combat a
+    turn / round lifetime becomes the encounter. `TalentTactics.situation` turns markers into dice extras laid on by
+    `applyExtras`; incoming upgrades may be `incomingUpgradesRanged` / `incomingUpgradesMelee`),
+    `helpers/talent-reactions.js` (same toggle, tier D: defender talents - "tr-..." Pilot / Vehicle Pilot entries,
+    Spend Results options on a foe's roll (`talent-tr-...` ids, `tr-` automations), Apply Damage soak talents and a
+    reaction card after the damage (`.ffg-talent-reaction`, capture listener), crit-card offers merged into
+    talent-attacks' `_critOffers`, initiative / recovery / Medicine hooks, Lateral Thinking in Talent Reroll.
+    Martyrdom and Test of Mettle rewrite the attack's stored roll, a player's through the
+    `starwarsffg.talentRollRewrite` query. Rebuke uses TalentUses' code-only "turn" period),
     `apps/import-review.js` + `helpers/copy-sync.js` (Review Updates after an OggDude import: copies in
     the Items directory and on sheets that the import left out of date, approved by the GM and updated in
     place. A three-way compare: the importer records a hash of each changed field's old value in the entry's

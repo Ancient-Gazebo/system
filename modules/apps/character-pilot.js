@@ -45,10 +45,14 @@ import Medicine from "../helpers/medicine.js";
 import RangeBands from "../helpers/range-bands.js";
 import StrainRecovery from "../helpers/strain-recovery.js";
 import TalentUses from "../helpers/talent-uses.js";
+import TalentActions from "../helpers/talent-actions.js";
+import TalentTactics from "../helpers/talent-tactics.js";
+import TalentAttacks from "../helpers/talent-attacks.js";
 import VehiclePilot from "./vehicle-pilot.js";
 import { applyToTargetActor } from "../helpers/gm-bridge.js";
 import {
   ATTACK_UPGRADE,
+  NEXT_CHECK,
   STATUS,
   applyNextCheckLocal,
   applyStackedStatusLocal,
@@ -246,6 +250,8 @@ export default class CharacterPilot extends ApplicationV2 {
     }
     state.maneuversUsed += 1;
     await this.saveTurn(actor, state);
+    // Reach For the Sky: a maneuver costs the marked character 1 strain (helpers/talent-tactics.js)
+    await TalentTactics.onManeuver(actor).catch((err) => CONFIG.logger?.warn?.("Reach For the Sky failed", err));
     return true;
   }
 
@@ -275,7 +281,7 @@ export default class CharacterPilot extends ApplicationV2 {
       const actorTypes = status.hud?.actorTypes;
       if (Array.isArray(actorTypes) && !actorTypes.includes(actor.type)) continue;
       const duration = status.flags?.starwarsffg?.duration;
-      const group = duration === "once" ? "NextCheck" : duration === "combat" ? "Combat" : status.id.startsWith("starwarsffg-") ? "Conditions" : "Other";
+      const group = ["once", "forcePower"].includes(duration) ? "NextCheck" : duration === "combat" ? "Combat" : status.id.startsWith("starwarsffg-") ? "Conditions" : "Other";
       const effect = findStatusEffect(actor, status.id);
       groups[group].push({ id: status.id, label: statusLabel(status.id), stackable: isStackableStatus(status.id), count: stackCount(effect) });
     }
@@ -457,8 +463,26 @@ export default class CharacterPilot extends ApplicationV2 {
 
     // Talents limited to once per session, encounter or round
     let talentSection = "";
+    // Talent Automation's buttons (helpers/talent-combat.js, talent-actions.js); their talents leave the list below
+    const automated = TalentActions.entries(actor);
+    const automatedNames = new Set(automated.map((entry) => entry.talent.toLowerCase().replace(/[^a-z0-9]/g, "")));
+    const talentActionSection = automated.length
+      ? `
+      <section class="ffg-pilot-section">
+        <h3 data-tooltip="${loc("SWFFG.TalentActions.Pilot.Hint")}"><i class="fa-solid fa-hand-sparkles"></i> ${loc("SWFFG.Pilot.Sections.TalentActions")}</h3>
+        <div class="ffg-pilot-grid">${automated
+          .map((entry) =>
+            button("talent-action", entry.used ? `${entry.label} (${t("Talents.Used")})` : entry.label, entry.used ? "fa-solid fa-hourglass-end" : entry.icon, {
+              disabled: blocked && (entry.action || entry.maneuver),
+              active: !!entry.active,
+              data: `data-key="${escapeHTML(entry.key)}" data-tooltip="${escapeHTML(entry.tooltip ?? "")}"`,
+            })
+          )
+          .join("")}</div>
+      </section>`
+      : "";
     if (TalentUses.enabled) {
-      const limited = TalentUses.limited(actor);
+      const limited = TalentUses.limited(actor).filter((entry) => !automatedNames.has(String(entry.name).toLowerCase().replace(/[^a-z0-9]/g, "")));
       if (limited.length) {
         talentSection = `
       <section class="ffg-pilot-section">
@@ -490,7 +514,7 @@ export default class CharacterPilot extends ApplicationV2 {
       </section>
       <section class="ffg-pilot-section ffg-pilot-config">
         <label>${loc("SWFFG.Pilot.MaxManeuvers")} <input type="number" min="${DEFAULT_MAX_MANEUVERS}" step="1" value="${CharacterPilot.maxManeuvers(actor)}" data-pilot-max /></label>
-        ${EncounterRecovery.tracked ? `<div class="ffg-pilot-grid">${button("end-encounter", t("EndEncounter"), "fa-solid fa-flag-checkered", { data: `data-tooltip="${loc("SWFFG.Pilot.EndEncounterHint")}"` })}</div>` : ""}
+        ${EncounterRecovery.endable ? `<div class="ffg-pilot-grid">${button("end-encounter", t("EndEncounter"), "fa-solid fa-flag-checkered", { data: `data-tooltip="${loc("SWFFG.Pilot.EndEncounterHint")}"` })}</div>` : ""}
       </section>`
       : "";
 
@@ -548,6 +572,7 @@ export default class CharacterPilot extends ApplicationV2 {
         </div>
       </section>
       ${recoverySection}
+      ${talentActionSection}
       ${talentSection}
 
       ${combat ? `<section class="ffg-pilot-section"><div class="ffg-pilot-grid">${button("end-turn", t("Turn.End"), "fa-solid fa-forward-step", { disabled: !ownTurn })}</div></section>` : ""}
@@ -614,6 +639,14 @@ export default class CharacterPilot extends ApplicationV2 {
     const Pilot = CharacterPilot;
     if (action.startsWith("vehicle-")) return VehiclePilot.onAction(action, data, actor);
     if (action === "use-talent") return TalentUses.use(actor, data.talent);
+    if (action === "talent-action") {
+      const entry = TalentActions.entries(actor).find((candidate) => candidate.key === data.key);
+      if (!entry) return;
+      // an action or maneuver waits for the character's turn; the action is marked when the check is rolled
+      if ((entry.action || entry.maneuver) && !Pilot.canAct(actor)) return;
+      if (entry.action && !Pilot.mayTakeAction(actor)) return;
+      return TalentActions.run(actor, entry.key, { spendManeuver: () => Pilot.spendManeuver(actor), spendAction: () => Pilot.spendAction(actor) });
+    }
 
     switch (action) {
       case "sheet":
@@ -685,9 +718,12 @@ export default class CharacterPilot extends ApplicationV2 {
         return Pilot.saveTurn(actor, { key, actionUsed: false, actionConverted: false, maneuversUsed: 0, extraManeuvers: 0 });
       }
 
-      case "aim":
+      case "aim": {
         if (!(await Pilot.spendManeuver(actor))) return;
-        return applyNextCheckLocal(actor, "boost", 1);
+        await applyNextCheckLocal(actor, "boost", 1);
+        // the boost says it came from aiming, and how many aims it holds (Low Blow, One Shot, One Kill)
+        return TalentAttacks.countAim(findStatusEffect(actor, NEXT_CHECK.boost));
+      }
 
       case "guarded":
         if (findStatusEffect(actor, STATUS.guardedStance)) return;
@@ -706,7 +742,9 @@ export default class CharacterPilot extends ApplicationV2 {
         return removeStatusLocal(actor, STATUS.prone);
 
       case "move":
-        return Pilot.spendManeuver(actor);
+        // Tactical Evasion counts the moves made this round (helpers/talent-tactics.js)
+        if (await Pilot.spendManeuver(actor)) await TalentTactics.recordMove(actor);
+        return;
 
       case "assist": {
         if (!Pilot.canAct(actor)) return;

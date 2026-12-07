@@ -1,6 +1,8 @@
 import PopoutEditor from "../popout-editor.js";
 import ModifierHelpers from "../helpers/modifiers.js";
 import { skillKeyIn } from "../helpers/skill-keys.js";
+import ImprovisedWeapons from "../helpers/improvised-weapons.js";
+import TalentAutomation from "../helpers/talent-automation.js";
 
 /**
  * Extend the base Actor entity.
@@ -442,6 +444,10 @@ export class ActorFFG extends Actor {
     if (["character", "minion", "rival", "nemesis"].includes(actor.type)) {
       this._applyCharacteristicDamage(actor);
       this._applySkillDamage(actor);
+      // Creative Killer's damage and Critical rating on improvised weapons (helpers/improvised-weapons.js)
+      ImprovisedWeapons.applyTalents(actor);
+      // Iron Body's Critical rating on Brawl weapons (helpers/talent-automation.js)
+      TalentAutomation.applyDerived(actor);
     }
 
     // Personal-scale defence (melee and ranged) is capped at 4 each. Armor, talents, and other

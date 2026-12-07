@@ -400,7 +400,9 @@ export default class CriticalRollerFFG extends FFGFormApplication {
     // Single roll: embed on the target first so the card can report it.
     let appliedTo = null;
     if (results.length === 1) {
-      const ok = await CriticalRollerFFG.applyCriticalTo(this.applyContext.actorUuid, results[0].critical, this.applyContext.sourceMessageId ?? null);
+      // Unstoppable: a result of 1 does nothing to the target (helpers/talent-attacks.js)
+      const stopped = await CriticalRollerFFG._unstoppable(this.applyContext.actorUuid, results[0].total, this.critType);
+      const ok = stopped ? false : await CriticalRollerFFG.applyCriticalTo(this.applyContext.actorUuid, results[0].critical, this.applyContext.sourceMessageId ?? null);
       if (ok) appliedTo = this.applyContext.targetName;
     }
 
@@ -410,6 +412,8 @@ export default class CriticalRollerFFG extends FFGFormApplication {
       breakdown,
       results,
       appliedTo,
+      // who it went on and from which attack (Precision Strike changes it: helpers/talent-combat.js)
+      target: { actorUuid: this.applyContext.actorUuid, targetName: this.applyContext.targetName, sourceMessageId: this.applyContext.sourceMessageId ?? null },
       // For the roll-twice flow the chat card's Choose button performs the
       // apply, so the target rides along in the message flags.
       apply: results.length > 1
@@ -424,6 +428,26 @@ export default class CriticalRollerFFG extends FFGFormApplication {
    * Match a (possibly modified) d100 total to a critical in the pool.
    * Over the top of the table -> most severe entry; below the table -> least severe.
    */
+  /**
+   * Whether the target's Unstoppable keeps this result off it (Talent Automation, helpers/talent-attacks.js);
+   * says so in chat when it does.
+   * @returns {Promise<boolean>}
+   */
+  static async _unstoppable(actorUuid, total, critType) {
+    try {
+      const { default: TalentAutomation } = await import("./talent-automation.js");
+      if (!TalentAutomation.enabled) return false;
+      const actor = await fromUuid(actorUuid);
+      const { default: TalentAttacks } = await import("./talent-attacks.js");
+      if (!TalentAttacks.unstoppable(actor, total, critType)) return false;
+      await TalentAttacks.postUnstoppable(actor);
+      return true;
+    } catch (err) {
+      CONFIG.logger?.warn?.("CriticalRoller: could not read Unstoppable", err);
+      return false;
+    }
+  }
+
   static resolveCritical(pool, total) {
     let match = pool.find((i) => total >= (i.system.min ?? 0) && total <= (i.system.max ?? 0));
     if (match) return match;
@@ -495,7 +519,7 @@ export default class CriticalRollerFFG extends FFGFormApplication {
       </details>`;
   }
 
-  static async postResults({ critType, modifier, breakdown, results, appliedTo = null, apply = null }) {
+  static async postResults({ critType, modifier, breakdown, results, appliedTo = null, apply = null, target = null }) {
     const typeLabel = game.i18n.localize(CRIT_TYPES[critType].titleKey);
     const icon = CRIT_TYPES[critType].icon;
     const breakdownHtml = CriticalRollerFFG._renderBreakdown(breakdown, modifier);
@@ -598,7 +622,12 @@ export default class CriticalRollerFFG extends FFGFormApplication {
             // pick on this actor (gm-bridge forwards for non-owners).
             applyTo: apply?.actorUuid ?? null,
             targetName: apply?.targetName ?? null,
-            sourceMessageId: apply?.sourceMessageId ?? null,
+            sourceMessageId: apply?.sourceMessageId ?? target?.sourceMessageId ?? null,
+            // the crit a single apply-mode roll put on its target
+            target: appliedTo ? target : null,
+            applied: appliedTo && results.length === 1 ? { uuid: results[0].critical.uuid, name: results[0].critical.name } : null,
+            // the modified result, for the target's crit-card talents (Juggernaut: helpers/talent-attacks.js)
+            total: appliedTo && results.length === 1 ? results[0].total : null,
           },
         },
       },
@@ -640,6 +669,7 @@ export default class CriticalRollerFFG extends FFGFormApplication {
         if (!choice) return;
 
         let appliedTo = null;
+        if (data.applyTo && data.critType === "criticalinjury" && (await CriticalRollerFFG._unstoppable(data.applyTo, choice.total, data.critType))) return;
         if (data.applyTo) {
           const item = await fromUuid(choice.uuid);
           if (!item || item.documentName !== "Item") {
@@ -651,13 +681,13 @@ export default class CriticalRollerFFG extends FFGFormApplication {
           appliedTo = data.targetName;
         }
 
-        await CriticalRollerFFG._postChosen(data.critType, data.modifier, choice, appliedTo);
+        await CriticalRollerFFG._postChosen(data.critType, data.modifier, choice, appliedTo, appliedTo ? { target: { actorUuid: data.applyTo, targetName: data.targetName, sourceMessageId: data.sourceMessageId ?? null } } : null);
       });
     });
   }
 
   /** Post a clean confirmation card for the option the controller picked. */
-  static async _postChosen(critType, modifier, choice, appliedTo = null) {
+  static async _postChosen(critType, modifier, choice, appliedTo = null, applyInfo = null) {
     const typeLabel = game.i18n.localize(CRIT_TYPES[critType].titleKey);
     const icon = CRIT_TYPES[critType].icon;
     const severity = Math.max(0, Math.min(5, parseInt(choice.severity, 10) || 0));
@@ -705,6 +735,14 @@ export default class CriticalRollerFFG extends FFGFormApplication {
       speaker: { alias: game.i18n.localize("SWFFG.CriticalRoller.Speaker") },
       content,
     };
+    // the pick that went on a target, as a single roll records it (Precision Strike reads it)
+    if (applyInfo?.target) {
+      messageData.flags = {
+        starwarsffg: {
+          criticalRoller: { critType, modifier, choices: [], target: applyInfo.target, sourceMessageId: applyInfo.target.sourceMessageId, applied: { uuid: choice.uuid, name: choice.name }, total: choice.total ?? null },
+        },
+      };
+    }
     if (isV14) {
       const msg = new ChatMessage(messageData);
       if (rollMode) msg.applyMode(rollMode);

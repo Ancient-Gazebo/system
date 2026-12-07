@@ -28,6 +28,7 @@ export const NEXT_CHECK = Object.freeze({
   upgradeAbility: "starwarsffg-upgrade-once",
   upgradeDifficulty: "starwarsffg-upgrade-difficulty-once",
   difficulty: "starwarsffg-difficulty-once",
+  advantage: "starwarsffg-advantage-once",
 });
 
 /** Statuses the tools apply by name. Prone keeps its historical id (it was once "Staggered"). */
@@ -189,6 +190,15 @@ export function attackUpgradesAgainst(actor, kind) {
   if (!actor) return 0;
   let upgrades = stackCount(findStatusEffect(actor, ATTACK_UPGRADE.all));
   if (kind === "ranged" || kind === "melee") upgrades += stackCount(findStatusEffect(actor, ATTACK_UPGRADE[kind]));
+  // the talent markers that do the same (Dodge, Body Guard: helpers/talent-combat.js)
+  for (const effect of actor.effects ?? []) {
+    if (effect.disabled) continue;
+    const flags = effect.flags?.starwarsffg ?? {};
+    upgrades += Math.max(0, Math.trunc(Number(flags.incomingUpgrades)) || 0);
+    // one kind of attack only (Side Step, Heroic Charge (Improved): ranged; helpers/talent-tactics.js)
+    if (kind === "ranged") upgrades += Math.max(0, Math.trunc(Number(flags.incomingUpgradesRanged)) || 0);
+    if (kind === "melee") upgrades += Math.max(0, Math.trunc(Number(flags.incomingUpgradesMelee)) || 0);
+  }
   return upgrades;
 }
 
@@ -331,7 +341,11 @@ function roundsDuration(rounds) {
  * @param {?string} [spec.img]
  * @param {?number} [spec.rounds]    remove after this many full rounds of the current combat
  * @param {boolean} [spec.untilEndOfNextTurn]  remove when the actor's next turn ends
- * @param {?string} [spec.turnOf]    with untilEndOfNextTurn: whose turn counts, by actor uuid. A
+ * @param {boolean} [spec.untilNextTurnStart]  remove when the actor's next turn begins (Body Guard)
+ * @param {boolean} [spec.untilEndOfTurn]  remove when the turn now running ends (Precise Aim)
+ * @param {boolean} [spec.thisRound]  remove when the round now running ends (Empty the Self)
+ * @param {number} [spec.extraTurns]  with untilEndOfNextTurn: that many more of those turns (Pin's triumph)
+ * @param {?string} [spec.turnOf]    with the turn lifetimes: whose turn counts, by actor uuid. A
  *                                   vehicle's crew are held "until the end of the pilot's next turn",
  *                                   which is the vehicle's turn, not their own.
  * @param {boolean} [spec.untilEndOfEncounter]  remove when the combat ends - the system's own
@@ -340,7 +354,7 @@ function roundsDuration(rounds) {
  * @param {?object} [spec.flags]     further `flags.starwarsffg` keys for the effect
  * @returns {Promise<?ActiveEffect>}
  */
-export async function applyStatusLocal(actor, { statusId = null, key = null, name = null, img = null, rounds = null, untilEndOfNextTurn = false, turnOf = null, untilEndOfEncounter = false, changes = null, flags = null } = {}) {
+export async function applyStatusLocal(actor, { statusId = null, key = null, name = null, img = null, rounds = null, untilEndOfNextTurn = false, untilNextTurnStart = false, untilEndOfTurn = false, thisRound = false, extraTurns = 0, turnOf = null, untilEndOfEncounter = false, changes = null, flags = null } = {}) {
   if (!actor) return null;
   const combat = game.combat;
   const data = {};
@@ -353,8 +367,15 @@ export async function applyStatusLocal(actor, { statusId = null, key = null, nam
     data.duration = roundsDuration(rounds);
     // No running combat means nothing ever advances the round: leave the lifetime to the GM.
     if (combat?.started) expiry = { type: "rounds", combatId: combat.id, endRound: combat.round + rounds };
+  } else if (thisRound && combat?.started) {
+    expiry = { type: "rounds", combatId: combat.id, endRound: combat.round };
   } else if (untilEndOfNextTurn && combat?.started) {
     expiry = { type: "afterNextTurn", combatId: combat.id, createdTurnKey: turnKey(combat), armed: false };
+    if (turnOf && turnOf !== actor.uuid) expiry.turnOf = turnOf;
+    const extra = Math.max(0, Math.trunc(Number(extraTurns)) || 0);
+    if (extra) expiry.extra = extra;
+  } else if ((untilNextTurnStart || untilEndOfTurn) && combat?.started) {
+    expiry = { type: untilNextTurnStart ? "untilTurnStart" : "endOfTurn", combatId: combat.id, createdTurnKey: turnKey(combat) };
     if (turnOf && turnOf !== actor.uuid) expiry.turnOf = turnOf;
   }
 
@@ -367,6 +388,8 @@ export async function applyStatusLocal(actor, { statusId = null, key = null, nam
     : actor.effects.find((effect) => effect.flags?.starwarsffg?.tool === key) ?? null;
   if (existing) {
     const update = { ...data };
+    // a marker re-applied with new changes (Willbreaker's growing penalty) takes the new list
+    if (!statusId && Array.isArray(changes)) update.changes = changes;
     for (const [flag, value] of Object.entries(toolFlags)) update[`flags.starwarsffg.${flag}`] = value;
     await existing.update(update);
     // An effect re-applied WITHOUT a lifetime must stop expiring on the old one.
@@ -451,6 +474,14 @@ function combatActors(combat) {
   return [...actors.values()];
 }
 
+/** The actors whose turn lifetimes an actor's turn can move: its own, its crew's, and every combatant's (for `turnOf`). */
+function turnHolders(combat, actor) {
+  const holders = new Map([[actor.uuid, actor]]);
+  for (const member of crewActors(actor)) holders.set(member.uuid, member);
+  for (const other of combatActors(combat)) holders.set(other.uuid, other);
+  return [...holders.values()];
+}
+
 /** Whose turn an "afterNextTurn" lifetime is counted on: its own `turnOf`, else the holder's. */
 function turnOwner(expiry, holder) {
   return expiry.turnOf ?? holder.uuid;
@@ -464,8 +495,8 @@ function turnOwner(expiry, holder) {
  *  - "afterNextTurn": armed when its actor's next turn begins and removed when that turn ends. An
  *    effect created during the actor's own turn (Guarded Stance) is not armed by that same turn, so
  *    it survives until the end of the FOLLOWING one, as the rule reads. An effect with a `turnOf`
- *    follows that actor's turn instead; it is used for a vehicle's crew, so a vehicle's turn also
- *    looks at the effects of the crew aboard it.
+ *    follows that actor's turn instead (a vehicle's crew; Pin or Hunter's Quarry on the foe, timed to
+ *    the talent user's turn), so a turn looks at every combatant's effects and its crew's.
  */
 export function registerStatusExpiry() {
   // combat id -> { key, combatantId } of the turn last seen; in memory only, so a GM reload simply
@@ -486,18 +517,27 @@ export function registerStatusExpiry() {
       // the turn that just ended
       const leaving = previous?.combatantId ? combat.combatants.get(previous.combatantId)?.actor : null;
       if (leaving) {
-        for (const holder of [leaving, ...crewActors(leaving)]) {
-          await deleteEffects(
+        // the actor's own effects and its crew's, and anyone's held with a `turnOf` naming it (Pin on the foe)
+        for (const holder of turnHolders(combat, leaving)) {
+          const ending = expiringEffects(
             holder,
-            expiringEffects(holder, (expiry) => expiry.type === "afterNextTurn" && expiry.armed && turnOwner(expiry, holder) === leaving.uuid)
+            (expiry) =>
+              turnOwner(expiry, holder) === leaving.uuid &&
+              ((expiry.type === "afterNextTurn" && expiry.armed) || (expiry.type === "endOfTurn" && expiry.createdTurnKey === previous.key))
           );
+          // an "afterNextTurn" lifetime with turns to spare (Pin's triumph) waits for the next one
+          const spared = ending.filter((effect) => effect.flags.starwarsffg.expiry.type === "afterNextTurn" && Number(effect.flags.starwarsffg.expiry.extra) > 0);
+          for (const effect of spared) {
+            await effect.update({ "flags.starwarsffg.expiry.armed": false, "flags.starwarsffg.expiry.extra": Number(effect.flags.starwarsffg.expiry.extra) - 1, "flags.starwarsffg.expiry.createdTurnKey": previous.key });
+          }
+          await deleteEffects(holder, ending.filter((effect) => !spared.includes(effect)));
         }
       }
 
       // the turn that just began
       const entering = acting?.actor;
       if (entering) {
-        for (const holder of [entering, ...crewActors(entering)]) {
+        for (const holder of turnHolders(combat, entering)) {
           const toArm = expiringEffects(
             holder,
             (expiry) =>
@@ -507,6 +547,13 @@ export function registerStatusExpiry() {
               turnOwner(expiry, holder) === entering.uuid
           );
           for (const effect of toArm) await effect.update({ "flags.starwarsffg.expiry.armed": true });
+        }
+        // held by anyone until this actor's next turn begins (Body Guard on the guarded ally)
+        for (const holder of combatActors(combat)) {
+          await deleteEffects(
+            holder,
+            expiringEffects(holder, (expiry) => expiry.type === "untilTurnStart" && expiry.createdTurnKey !== current.key && turnOwner(expiry, holder) === entering.uuid)
+          );
         }
       }
 

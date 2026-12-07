@@ -1,0 +1,968 @@
+/**
+ * Talent Automation, tier D of the compendium survey (same toggle as helpers/talent-automation.js): reactions
+ * to someone else's roll, initiative, recovery and vehicle talents.
+ *
+ * Defender reactions:
+ *   Personal Body Guard   Pilot, once per encounter: Body Guard on an ally within short range, out of turn.
+ *   Unnatural Reflexes    Pilot, once per round, a Destiny Point: the next combat check at the character has its
+ *                         difficulty upgraded per Vigilance rank (used up by that check).
+ *   Test of Mettle        Pilot, once per encounter, a Destiny Point: the next combat check at the character succeeds
+ *                         with at least one success (written into the stored roll); the character's next melee check at
+ *                         that foe this encounter adds a triumph.
+ *   Heroic Resilience / Stronger Than Flesh (Supreme) / Hold Together   Apply Damage tick boxes (a Destiny Point each).
+ *   Stronger Than Flesh, Savage Response, Return Fire!   crit card buttons (helpers/talent-attacks.js draws them).
+ *   Mind Bleed, Martyrdom, Return Fire! on an incapacitation   a reactions card posted after Apply Damage.
+ *   Lateral Thinking      a Talent Reroll entry for the defender (helpers/talent-rerolls.js).
+ * Spend Results, from an enemy's roll: Overbalance, Unarmed Parry (Improved), Rebuke, Side Step (Improved), Twisted
+ *   Words, Respond In Kind.
+ * Initiative (combat-ffg.js): Know the Enemy / Hyperspace Assault (helpers/talent-automation.js lists the skills), Get
+ *   The Drop, On The Lookout, Ready for Anything (+ Improved).
+ * Recovery: Hard-Boiled (helpers/strain-recovery.js), Iron Soul (the end of an encounter), Lighten the Mood (Pilot),
+ *   Knowledgeable Healing (helpers/medicine.js).
+ * Vehicles (the Vehicle Pilot's Pilot Talents section): Full Throttle (+ Improved, Supreme), Push the Specs, Koiogran
+ *   Turn, Mustafar Special, Fire Control, Offensive Driving; High-G Training when the Vehicle Pilot charges system
+ *   strain; Tricky Target and Fire Control in the ship weapons' silhouette difficulty (helpers/attack-modifiers.js).
+ */
+import DestinySession from "./destiny-session.js";
+import TalentAutomation, { talentRanks } from "./talent-automation.js";
+import TalentUses from "./talent-uses.js";
+import { MARK, askChoices, askCount, chargeStrain, marker, mayUse, payDestiny, postLines, slug, stampUse, targetsOf, tokenOf, tokensNear } from "./talent-combat.js";
+import { TMARK, askAmounts, charOf, encounterCounter, mark, rankOf, recover, rollTalentCheck, skillChanges } from "./talent-tactics.js";
+import { applyToTargetActor } from "./gm-bridge.js";
+import { activeCombat } from "./combat-turns.js";
+import { MARKER, VEHICLE_STATUS, crewActors, findStatusEffect, strainTrack } from "./status-effects.js";
+import { pilotSkillKey } from "./crew.js";
+import { AE_MODES } from "../config/ffg-active-effect-modes.js";
+import { escapeHTML } from "./html.js";
+import { resolveHitDamage, scaleProfile } from "./apply-damage.js";
+
+const { DialogV2 } = foundry.applications.api;
+const REWRITE_QUERY = "starwarsffg.talentRollRewrite";
+const CARD_FLAG = "talentReactions";
+const SOCIAL = ["charm", "coercion", "deception", "leadership", "negotiation"];
+const MELEE = ["melee", "brawl", "lightsaber"];
+const RANGED = ["rangedlight", "rangedheavy"];
+
+export const RMARK = Object.freeze({
+  unnaturalReflexes: "talent-unnatural-reflexes",
+  testOfMettle: "talent-test-of-mettle",
+  testOfMettleTriumph: "talent-test-of-mettle-triumph",
+  respondInKind: "talent-respond-in-kind",
+  getTheDrop: "talent-get-the-drop",
+  onTheLookout: "talent-on-the-lookout",
+  lightenTheMood: "talent-lighten-the-mood",
+  fullThrottle: "talent-full-throttle",
+  pushTheSpecs: "talent-push-the-specs",
+  fireControl: "talent-fire-control",
+  offensiveDriving: "talent-offensive-driving",
+});
+
+const normalize = (value) => String(value ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+const t = (key, data) => (data ? game.i18n.format(`SWFFG.TalentReactions.${key}`, data) : game.i18n.localize(`SWFFG.TalentReactions.${key}`));
+
+function ffgOf(message) {
+  return message?.rolls?.find?.((roll) => roll?.ffg && typeof roll.ffg === "object")?.ffg ?? null;
+}
+
+/** Equipped weapons of an actor using one of the skills. */
+function equippedWeapons(actor, skills) {
+  return (actor?.items ?? []).filter((item) => item.type === "weapon" && item.system?.equippable?.equipped !== false && skills.includes(normalize(item.system?.skill?.value ?? item.system?.skill)));
+}
+
+/** Whether an actor is past a threshold. */
+function incapacitated(actor) {
+  const stats = actor?.system?.stats ?? {};
+  const over = (track) => Number(stats[track]?.max) > 0 && Number(stats[track]?.value) > Number(stats[track]?.max);
+  return over("wounds") || over("strain");
+}
+
+/** A vehicle's crew member in the Pilot role, else any crew member with the talent. */
+function vehiclePilots(vehicle) {
+  const crew = Array.isArray(vehicle?.flags?.starwarsffg?.crew) ? vehicle.flags.starwarsffg.crew : [];
+  // a role that flies with the vehicle's handling, whatever the world named it ("Driver / Pilot", "Space
+  // Pilot") - as the Vehicle Pilot reads it; only an exact "Pilot" used to count
+  const roles = game.settings.get("starwarsffg", "arrayCrewRoles") ?? [];
+  const pilots = crew.filter((member) => roles.find((role) => role.role_name === member?.role)?.use_handling || /pilot|driv/i.test(String(member?.role ?? "")));
+  return [...new Set(pilots.map((member) => game.actors.get(member.actor_id)).filter(Boolean))];
+}
+
+/** The crew of a vehicle with a talent (the pilot first). */
+function crewWith(vehicle, talent) {
+  const pilots = vehiclePilots(vehicle);
+  const all = [...pilots, ...crewActors(vehicle).filter((actor) => !pilots.includes(actor))];
+  return all.filter((actor) => talentRanks(actor, talent) > 0);
+}
+
+/**
+ * One hit from a weapon: its base damage, soaked by the foe, less the weapon's Pierce / Breach - with the
+ * same scale rules as Apply Damage (a vehicle's armour, ship weapons against people).
+ * @returns {Promise<{damage: number, applied: number, pierce: number}>}
+ */
+async function hitWith(weapon, foe) {
+  const damage = Number(weapon?.system?.damage?.adjusted) || Number(weapon?.system?.damage?.value) || 0;
+  const isVehicle = foe?.type === "vehicle";
+  const profile = scaleProfile({ type: weapon?.type, flags: weapon?.flags, system: { doNotSubmit: summarizedQualities(weapon) } }, isVehicle);
+  const soak = Number(isVehicle ? foe?.system?.stats?.armour?.value : foe?.system?.stats?.soak?.value) || 0;
+  const { applied } = resolveHitDamage(damage, soak, profile.autoPierce, profile);
+  const path = isVehicle ? "system.stats.hullTrauma.value" : "system.stats.wounds.value";
+  if (applied > 0) await applyToTargetActor(foe, { type: "damage", path, delta: applied });
+  return { damage, applied, pierce: profile.autoPierce };
+}
+
+/** A weapon's qualities summed with its attachments' (what its chat card carries as doNotSubmit). */
+function summarizedQualities(weapon) {
+  const system = weapon?.system ?? {};
+  const lists = {};
+  if (system.itemmodifier) lists.itemmodifier = system.itemmodifier;
+  if (system.itemattachment) lists.itemattachment = system.itemattachment;
+  try {
+    return weapon.sheet._getSummarizedQualities({ data: lists }).data.doNotSubmit ?? {};
+  } catch (err) {
+    CONFIG.logger?.warn?.("Talent hit: could not read the weapon's qualities", err);
+    return {};
+  }
+}
+
+/** Pick one weapon of a list (none asked when there is one). */
+async function pickWeapon(title, weapons) {
+  if (weapons.length <= 1) return weapons[0] ?? null;
+  const id = await DialogV2.prompt({
+    window: { title },
+    classes: ["dialog", "starwarsffg"],
+    content: `<div class="form-group"><label>${escapeHTML(t("Ask.Weapon"))}</label><select name="weapon">${weapons.map((item) => `<option value="${item.id}">${escapeHTML(item.name)}</option>`).join("")}</select></div>`,
+    ok: { label: game.i18n.localize("SWFFG.TalentCombat.Confirm"), callback: (_event, button) => button.form.elements.weapon.value },
+    rejectClose: false,
+  });
+  return weapons.find((item) => item.id === id) ?? null;
+}
+
+/**
+ * Change a stored roll's result: here when the user owns the card, else through the active GM.
+ * @param {ChatMessage} message
+ * @param {"martyrdom"|"testOfMettle"} op
+ */
+async function rewriteRoll(message, op, actorUuid) {
+  if (message.isOwner) return TalentReactions._rewriteLocal(message, op);
+  const gm = game.users.activeGM;
+  if (!gm) throw new Error(game.i18n.localize("SWFFG.GMBridge.NoGM"));
+  return gm.query(REWRITE_QUERY, { messageId: message.id, op, actorUuid }, { timeout: 10000 });
+}
+
+export default class TalentReactions {
+  static get enabled() {
+    return TalentAutomation.enabled;
+  }
+
+  /* -------------------------------------------- */
+  /*  Character Pilot                             */
+  /* -------------------------------------------- */
+
+  static pilotEntries(actor) {
+    if (!this.enabled || !actor) return [];
+    const out = [];
+    const has = (name) => talentRanks(actor, name) > 0;
+    const used = (talent, kind) => TalentUses.enabled && TalentUses.used(actor, slug(talent), kind);
+    const entry = (key, talent, icon, extra = {}) => out.push({ key: `tr-${key}`, talent, label: talent, icon, tooltip: t(`Pilot.${key}`), ...extra });
+    if (has("Personal Body Guard") && has("Body Guard")) entry("personalBodyGuard", "Personal Body Guard", "fa-solid fa-user-shield", { used: used("Personal Body Guard", "encounter") });
+    if (has("Unnatural Reflexes")) entry("unnaturalReflexes", "Unnatural Reflexes", "fa-solid fa-bolt", { used: used("Unnatural Reflexes", "round"), active: !!marker(actor, RMARK.unnaturalReflexes) });
+    if (has("Test of Mettle")) entry("testOfMettle", "Test of Mettle", "fa-solid fa-hand-fist", { used: used("Test of Mettle", "encounter"), active: !!marker(actor, RMARK.testOfMettle) });
+    if (has("Lighten the Mood")) entry("lightenTheMood", "Lighten the Mood", "fa-solid fa-face-laugh-beam");
+    return out;
+  }
+
+  static async run(actor, fullKey, pilot = {}) {
+    const key = String(fullKey).replace(/^tr-/, "");
+    const speaker = ChatMessage.getSpeaker({ actor });
+    switch (key) {
+      case "personalBodyGuard": {
+        if (!(await mayUse(actor, "Personal Body Guard", "encounter"))) return;
+        const own = tokenOf(actor);
+        // a person to stand in front of: never a vehicle token
+        const allies = own ? tokensNear(own, { side: "ally", band: "short" }).filter((token) => token.actor && token.actor.type !== "vehicle") : [];
+        if (!allies.length) return ui.notifications.warn(t("Errors.NoAlly"));
+        const max = talentRanks(actor, "Body Guard");
+        const picked = await askChoices({
+          title: "Personal Body Guard",
+          hint: t("Ask.PersonalBodyGuard"),
+          choices: allies.map((token, index) => ({ value: token.document.uuid, label: token.name, checked: index === 0 })),
+          max: 1,
+          extra: `<div class="form-group"><label>${escapeHTML(game.i18n.format("SWFFG.TalentCombat.Ask.Strain", { max }))}</label><input type="number" name="count" min="1" max="${max}" value="${max}" /></div>`,
+        });
+        const ally = picked?.values?.length ? allies.find((token) => token.document.uuid === picked.values[0]) : null;
+        const count = Math.clamp(Math.trunc(Number(picked?.form?.count) || 0), 0, max);
+        if (!ally || !count) return;
+        const track = await chargeStrain(actor, count);
+        // the Body Guard maneuver's own lifetime: until the guard's next turn begins
+        await mark(ally.actor, { key: MARK.bodyGuard, name: game.i18n.format("SWFFG.TalentCombat.Marker.BodyGuard", { name: actor.name, count }), img: "icons/svg/holy-shield.svg", flags: { incomingUpgrades: count, guard: actor.uuid, guardName: actor.name }, life: { untilNextTurnStart: true, turnOf: actor.uuid } });
+        await stampUse(actor, "Personal Body Guard", "encounter");
+        return postLines([game.i18n.format(track === "wounds" ? "SWFFG.TalentCombat.Done.BodyGuardWounds" : "SWFFG.TalentCombat.Done.BodyGuard", { name: actor.name, ally: ally.name, count })], { speaker, icon: "fa-solid fa-user-shield" });
+      }
+      case "unnaturalReflexes": {
+        if (!(await mayUse(actor, "Unnatural Reflexes", "round"))) return;
+        const count = rankOf(actor, "Vigilance");
+        if (!count) return ui.notifications.warn(t("Errors.NoVigilance"));
+        const paid = await payDestiny(actor);
+        await mark(actor, { key: RMARK.unnaturalReflexes, name: t("Marker.UnnaturalReflexes", { count }), img: "icons/svg/lightning.svg", flags: { incomingUpgrades: count }, life: { thisRound: true } });
+        await stampUse(actor, "Unnatural Reflexes", "round");
+        return postLines([t("Done.UnnaturalReflexes", { name: actor.name, count }), DestinySession.spentText(paid.side, paid.pool)], { speaker, icon: "fa-solid fa-bolt" });
+      }
+      case "testOfMettle": {
+        if (!(await mayUse(actor, "Test of Mettle", "encounter"))) return;
+        const paid = await payDestiny(actor);
+        await mark(actor, { key: RMARK.testOfMettle, name: t("Marker.TestOfMettle"), img: "icons/svg/combat.svg", life: { encounter: true } });
+        await stampUse(actor, "Test of Mettle", "encounter");
+        return postLines([t("Done.TestOfMettle", { name: actor.name }), DestinySession.spentText(paid.side, paid.pool)], { speaker, icon: "fa-solid fa-hand-fist" });
+      }
+      case "lightenTheMood":
+        return rollTalentCheck(actor, { key: fullKey, talent: "Lighten the Mood", skills: ["Charm"], difficulty: 2, pilot: {} });
+    }
+    return null;
+  }
+
+  static handles(key) {
+    return String(key ?? "").startsWith("tr-");
+  }
+
+  /** A successful check's Apply button (Lighten the Mood, Full Throttle, Push the Specs, Mustafar Special). */
+  static async apply(message, actor, flag, ffg) {
+    const key = String(flag.key).replace(/^tr-/, "");
+    const success = Math.max(0, Number(ffg.success) || 0);
+    const advantage = Math.max(0, Number(ffg.advantage) || 0);
+    const triumph = Math.max(0, Number(ffg.triumph) || 0);
+    const vehicle = flag.vehicleUuid ? await fromUuid(flag.vehicleUuid).catch(() => null) : null;
+    switch (key) {
+      case "lightenTheMood": {
+        const own = tokenOf(actor);
+        const allies = own ? tokensNear(own, { side: "ally", band: "extreme" }) : [];
+        const rows = charOf(actor, "Presence");
+        const amounts = await askAmounts({ title: "Lighten the Mood", hint: t("Ask.LightenTheMood", { count: rows, extra: Math.floor(advantage / 2) }), tokens: allies, rows, extra: Math.floor(advantage / 2) });
+        if (!amounts?.size) return null;
+        const lines = [];
+        // the recovery at the end of this encounter: rolled during a combat, the successes wait past the counter's move
+        const recoveryEncounter = encounterCounter() + (activeCombat()?.started ? 1 : 0);
+        for (const token of allies) {
+          const count = amounts.get(token.document.uuid);
+          if (!count) continue;
+          const only = ["cool", "discipline", "survival"];
+          await mark(token.actor, { key: RMARK.lightenTheMood, name: t("Marker.LightenTheMood", { count }), img: "icons/svg/sun.svg", changes: skillChanges(token.actor, "success", count, only), flags: { talentEncounter: recoveryEncounter }, life: { once: true } });
+          lines.push(t("Done.LightenTheMood", { name: token.name, count }));
+        }
+        // the check is the character's own recovery this encounter
+        try {
+          const { default: EncounterRecovery } = await import("./encounter-recovery.js");
+          if (actor.isOwner) await actor.update(EncounterRecovery.markUpdate("strain"));
+        } catch (err) {
+          CONFIG.logger?.warn?.("Lighten the Mood: could not record the recovery", err);
+        }
+        if (triumph) lines.push(t("Done.LightenTheMoodTriumph"));
+        return { lines };
+      }
+      case "fullThrottle":
+      case "pushTheSpecs": {
+        if (!vehicle) return void ui.notifications.warn(game.i18n.localize("SWFFG.ApplyCrit.TargetGone"));
+        const throttle = key === "fullThrottle";
+        const amount = throttle && talentRanks(actor, "Full Throttle (Supreme)") > 0 ? 2 : 1;
+        const rounds = Math.max(1, charOf(actor, throttle ? "Cunning" : "Intellect"));
+        await mark(vehicle, { key: throttle ? RMARK.fullThrottle : RMARK.pushTheSpecs, name: t(throttle ? "Marker.FullThrottle" : "Marker.PushTheSpecs", { count: amount }), img: "icons/svg/wingfoot.svg", changes: [{ key: "system.stats.speed.max", mode: AE_MODES.ADD, value: String(amount) }], life: { rounds } });
+        return { lines: [t("Done.TopSpeed", { vehicle: vehicle.name, count: amount, rounds })] };
+      }
+      case "mustafarSpecial": {
+        const target = flag.targetUuid ? await fromUuid(flag.targetUuid).catch(() => null) : null;
+        if (!target?.actor) return void ui.notifications.warn(game.i18n.localize("SWFFG.ApplyCrit.TargetGone"));
+        const strain = charOf(actor, "Cunning") + success;
+        const hit = [target];
+        const extra = Math.floor(advantage / 2);
+        const own = vehicle ? tokenOf(vehicle) : null;
+        if (extra > 0 && own) {
+          const others = tokensNear(own, { side: "enemy", band: "short" }).filter((token) => token.actor?.type === "vehicle" && token.document.uuid !== target.uuid);
+          if (others.length) {
+            const picked = await askChoices({ title: "Mustafar Special", hint: t("Ask.MoreCraft", { count: extra }), choices: others.map((token) => ({ value: token.document.uuid, label: token.name })), max: extra });
+            hit.push(...others.filter((token) => picked?.values?.includes(token.document.uuid)));
+          }
+        }
+        for (const token of hit) await applyToTargetActor(token.actor, { type: "damage", path: "system.stats.systemStrain.value", delta: strain });
+        return { lines: [t("Done.Mustafar", { names: hit.map((token) => token.name).join(", "), count: strain })] };
+      }
+    }
+    return null;
+  }
+
+  /* -------------------------------------------- */
+  /*  Around a check                              */
+  /* -------------------------------------------- */
+
+  /** Unnatural Reflexes and Test of Mettle on the targets; Test of Mettle's triumph; Respond In Kind. */
+  static situation(actor, weapon, kind, targets, skill, out) {
+    if (!this.enabled || !actor) return;
+    if (weapon) {
+      for (const target of targets) {
+        const reflexes = marker(target.actor, RMARK.unnaturalReflexes);
+        if (reflexes) {
+          out.consumeTargets.push({ actorUuid: target.actor.uuid, key: RMARK.unnaturalReflexes });
+          out.lines.push(t("Lines.UnnaturalReflexes", { name: target.name, count: Number(reflexes.flags.starwarsffg.incomingUpgrades) || 0 }));
+        }
+        if (marker(target.actor, RMARK.testOfMettle) && !out.testOfMettle) {
+          out.testOfMettle = { actorUuid: target.actor.uuid, name: target.name };
+          out.consumeTargets.push({ actorUuid: target.actor.uuid, key: RMARK.testOfMettle });
+          out.lines.push(t("Lines.TestOfMettle", { name: target.name }));
+        }
+      }
+      const earned = marker(actor, RMARK.testOfMettleTriumph);
+      if (earned && MELEE.includes(normalize(weapon.system?.skill?.value ?? weapon.system?.skill)) && targets.some((target) => target.actor?.uuid === earned.flags.starwarsffg.against)) {
+        out.triumph = (out.triumph ?? 0) + 1;
+        out.consumeOwn.push(RMARK.testOfMettleTriumph);
+        out.lines.push(t("Lines.TestOfMettleTriumph"));
+      }
+    }
+    if (["charm", "negotiation", "leadership"].includes(skill)) {
+      const own = tokenOf(actor);
+      for (const target of targets) {
+        const effect = marker(target.actor, RMARK.respondInKind);
+        if (!effect || (own && effect.flags.starwarsffg.side !== own.document.disposition)) continue;
+        out.success = (out.success ?? 0) + 1;
+        out.advantage = (out.advantage ?? 0) + 1;
+        out.consumeTargets.push({ actorUuid: target.actor.uuid, key: RMARK.respondInKind });
+        out.lines.push(t("Lines.RespondInKind", { name: target.name }));
+        break;
+      }
+    }
+  }
+
+  /** After the check: Test of Mettle's success written in, and the triumph it earns. */
+  static async afterRoll(extras, attacker, message) {
+    const lines = [];
+    if (extras?.testOfMettle && message) {
+      const defender = await fromUuid(extras.testOfMettle.actorUuid).catch(() => null);
+      try {
+        await rewriteRoll(message, "testOfMettle", extras.testOfMettle.actorUuid);
+        lines.push(t("Done.TestOfMettleHit", { name: extras.testOfMettle.name }));
+      } catch (err) {
+        CONFIG.logger?.warn?.("Test of Mettle: could not change the roll", err);
+      }
+      if (defender && attacker) await mark(defender, { key: RMARK.testOfMettleTriumph, name: t("Marker.TestOfMettleTriumph", { name: attacker.name }), img: "icons/svg/combat.svg", flags: { against: attacker.uuid }, life: { encounter: true } });
+    }
+    return lines;
+  }
+
+  /** The GM / owner side of {@link rewriteRoll}. */
+  static async _rewriteLocal(message, op) {
+    const rolls = (message._source.rolls ?? []).map((source) => (typeof source === "string" ? source : JSON.stringify(source)));
+    const index = rolls.findIndex((source) => {
+      try {
+        return JSON.parse(source)?.hasFFG;
+      } catch (err) {
+        return false;
+      }
+    });
+    if (index < 0) return false;
+    const data = JSON.parse(rolls[index]);
+    const ffg = data.ffg ?? {};
+    const added = [];
+    if (op === "martyrdom") {
+      // the despair's own failure is left out
+      ffg.despair = (Math.trunc(Number(ffg.despair)) || 0) + 1;
+      added.push({ type: "Despair", symbol: "[DE]", value: 1, negative: false, source: "talent", postRoll: true });
+    } else if (op === "testOfMettle") {
+      const net = (Math.trunc(Number(ffg.success)) || 0) - (Math.trunc(Number(ffg.failure)) || 0);
+      if (net >= 1) return true;
+      added.push({ type: "Success", symbol: "[SU]", value: 1 - net, negative: false, source: "talent", postRoll: true });
+      ffg.success = 1;
+      ffg.failure = 0;
+    } else return false;
+    data.ffg = ffg;
+    data.addedResults = [...(Array.isArray(data.addedResults) ? data.addedResults : []), ...added];
+    rolls[index] = JSON.stringify(data);
+    await message.update({ rolls });
+    return true;
+  }
+
+  /* -------------------------------------------- */
+  /*  Spend Results from an enemy's roll          */
+  /* -------------------------------------------- */
+
+  static spendOptions(message, { attack, roller, rollerToken, targetActor, history = [] }) {
+    if (!this.enabled || !roller) return [];
+    const out = [];
+    const ffg = ffgOf(message) ?? {};
+    const skill = normalize(message.flags?.starwarsffg?.check?.skill ?? message.rolls?.[0]?.data?.system?.skill?.value ?? "");
+    const placeable = rollerToken?.object ?? null;
+    const add = (id, name, costs, automation, data = {}) =>
+      out.push({ id: `talent-tr-${id}`, group: "talent", title: t(`Spend.${name}.Title`, data), description: t(`Spend.${name}.Description`, data), costs, max: 1, target: "self", automation });
+    const negative = (threat) => ({ threat, despair: 1 });
+
+    if (attack && placeable) {
+      const engaged = tokensNear(placeable, { side: "enemy", band: "engaged" });
+      const short = tokensNear(placeable, { side: "enemy", band: "short" });
+      for (const token of engaged) {
+        if (talentRanks(token.actor, "Overbalance") > 0) add(`overbalance-${token.id}`, "Overbalance", negative(3), { type: "tr-overbalance", from: token.name }, { name: token.name });
+        if (talentRanks(token.actor, "Unarmed Parry (Improved)") > 0) add(`unarmed-parry-${token.id}`, "UnarmedParry", negative(3), { type: "tr-narrative", key: "UnarmedParry", from: token.name }, { name: token.name });
+      }
+      for (const token of short) {
+        const coercion = rankOf(token.actor, "Coercion");
+        if (talentRanks(token.actor, "Rebuke") > 0 && coercion > 0 && !(TalentUses.enabled && TalentUses.used(token.actor, slug("Rebuke"), "turn") && !history.includes(`talent-tr-rebuke-${token.id}`))) {
+          add(`rebuke-${token.id}`, "Rebuke", negative(2), { type: "tr-strain", amount: coercion, from: token.name, stamp: token.actor.uuid, talent: "Rebuke" }, { name: token.name, count: coercion });
+        }
+      }
+      // Side Step (Improved): a target that side-stepped hits back with an equipped Ranged (Light / Heavy) weapon
+      for (const uuid of message.flags?.starwarsffg?.attack?.targets ?? []) {
+        const token = fromUuidSync(uuid, { strict: false });
+        const step = marker(token?.actor, TMARK.sideStep);
+        if (step?.flags?.starwarsffg?.sideStepImproved && equippedWeapons(token.actor, RANGED).length) add(`side-step-${token.id}`, "SideStep", negative(3), { type: "tr-hitBack", actorUuid: token.actor.uuid, from: token.name }, { name: token.name });
+      }
+    }
+    if (!attack && SOCIAL.includes(skill) && targetActor && (Number(ffg.threat) >= 2 || Number(ffg.despair) >= 1)) {
+      const coercion = rankOf(targetActor, "Coercion");
+      if (talentRanks(targetActor, "Twisted Words") > 0 && coercion > 0) add("twisted-words", "TwistedWords", negative(2), { type: "tr-twistedWords", actorUuid: targetActor.uuid, amount: coercion }, { name: targetActor.name, count: coercion });
+      // Respond In Kind: the target or an ally of it with the talent
+      const targetToken = targetActor.getActiveTokens?.()[0] ?? null;
+      const responders = targetToken ? [targetToken, ...tokensNear(targetToken, { side: "ally", band: "extreme" })].filter((token) => talentRanks(token.actor, "Respond In Kind") > 0) : talentRanks(targetActor, "Respond In Kind") > 0 ? [{ name: targetActor.name, document: { disposition: null } }] : [];
+      if (responders.length) add("respond-in-kind", "RespondInKind", negative(3), { type: "tr-respondInKind", side: targetToken?.document?.disposition ?? null, from: responders[0].name }, { name: responders[0].name });
+    }
+    return out;
+  }
+
+  static async automate(message, automation, target, roller) {
+    const foe = roller;
+    if (!foe) throw new Error(game.i18n.localize("SWFFG.Spend.Errors.NoTarget"));
+    switch (automation.type) {
+      case "tr-overbalance":
+        await mark(foe, { key: MARKER.staggered, name: game.i18n.localize("SWFFG.Status.Staggered"), img: "icons/svg/daze.svg", life: { untilEndOfNextTurn: true, turnOf: foe.uuid } });
+        return { summary: t("Done.Overbalance", { name: foe.name, from: automation.from }) };
+      case "tr-narrative":
+        return { summary: t(`Done.${automation.key}`, { name: foe.name, from: automation.from }) };
+      case "tr-strain": {
+        const track = await chargeStrain(foe, automation.amount);
+        if (automation.stamp) {
+          const source = await fromUuid(automation.stamp).catch(() => null);
+          if (source) await stampUse(source, automation.talent, "turn");
+        }
+        return { summary: t(track === "wounds" ? "Done.StrainWounds" : "Done.Strain", { name: foe.name, count: automation.amount, from: automation.from }) };
+      }
+      case "tr-twistedWords": {
+        const defender = await fromUuid(automation.actorUuid).catch(() => null);
+        if (defender) await chargeStrain(defender, 1);
+        const track = await chargeStrain(foe, automation.amount);
+        return { summary: t(track === "wounds" ? "Done.TwistedWordsWounds" : "Done.TwistedWords", { name: foe.name, count: automation.amount, from: defender?.name ?? "" }) };
+      }
+      case "tr-respondInKind":
+        await mark(foe, { key: RMARK.respondInKind, name: t("Marker.RespondInKind", { name: automation.from }), img: "icons/svg/sound.svg", flags: { side: automation.side }, life: { encounter: true } });
+        return { summary: t("Done.RespondInKind", { name: foe.name, from: automation.from }) };
+      case "tr-hitBack": {
+        const defender = await fromUuid(automation.actorUuid).catch(() => null);
+        const weapon = await pickWeapon("Side Step (Improved)", equippedWeapons(defender, RANGED));
+        if (!weapon) throw new Error(t("Errors.NoWeapon"));
+        const hit = await hitWith(weapon, foe);
+        return { summary: t("Done.HitBack", { name: foe.name, from: defender.name, weapon: weapon.name, damage: hit.damage, count: hit.applied }) };
+      }
+    }
+    return null;
+  }
+
+  /* -------------------------------------------- */
+  /*  Crit cards                                  */
+  /* -------------------------------------------- */
+
+  /** The crit-card buttons of tier D for the current user (`tr-...` keys). */
+  static critOffers(message, data) {
+    if (!this.enabled || !data?.applied || !data.target?.actorUuid || data.critType !== "criticalinjury") return [];
+    const target = fromUuidSync(data.target.actorUuid, { strict: false });
+    if (!target) return [];
+    const used = data.defenderUsed ?? [];
+    const offers = [];
+    const mine = game.user.isGM || target.isOwner;
+    if (mine && !used.includes("tr-strongerThanFlesh") && talentRanks(target, "Stronger Than Flesh") > 0) {
+      const item = fromUuidSync(data.applied.uuid, { strict: false });
+      const severity = Number(item?.system?.severity) || 0;
+      const spent = !game.user.isGM && TalentUses.enabled && TalentUses.used(target, slug("Stronger Than Flesh"), "encounter");
+      // Easy / Average severity; Improved: Hard and Daunting too
+      const most = talentRanks(target, "Stronger Than Flesh (Improved)") > 0 ? 4 : 2;
+      if (severity > 0 && severity <= most && !spent) offers.push({ key: "tr-strongerThanFlesh", label: t("Crit.StrongerThanFlesh") });
+    }
+    if (mine && !used.includes("tr-savageResponse") && talentRanks(target, "Savage Response") > 0 && !incapacitated(target) && equippedWeapons(target, ["melee", "brawl"]).length) {
+      offers.push({ key: "tr-savageResponse", label: t("Crit.SavageResponse") });
+    }
+    // Return Fire!: allies within short range of the target that this user controls
+    const token = target.getActiveTokens?.()[0] ?? null;
+    if (token) {
+      for (const ally of tokensNear(token, { side: "ally", band: "short" })) {
+        if (talentRanks(ally.actor, "Return Fire!") <= 0 || !(game.user.isGM || ally.actor.isOwner)) continue;
+        if (TalentUses.enabled && TalentUses.used(ally.actor, slug("Return Fire!"), "round") && !game.user.isGM) continue;
+        if (!equippedWeapons(ally.actor, [...RANGED, ...MELEE, "gunnery"]).length) continue;
+        offers.push({ key: `tr-returnFire:${ally.actor.uuid}`, label: t("Crit.ReturnFire", { name: ally.name }) });
+      }
+    }
+    return offers;
+  }
+
+  static async critCardTalent(message, key, { markCard } = {}) {
+    const data = message.flags.starwarsffg.criticalRoller;
+    const target = await fromUuid(data.target.actorUuid).catch(() => null);
+    if (!target) return ui.notifications.warn(game.i18n.localize("SWFFG.ApplyCrit.TargetGone"));
+    const source = game.messages.get(data.sourceMessageId);
+    const attacker = source ? TalentAutomation.attacker(source) : null;
+    const speaker = ChatMessage.getSpeaker({ actor: target });
+    if (key === "tr-strongerThanFlesh") {
+      if (!(await mayUse(target, "Stronger Than Flesh", "encounter"))) return;
+      const old = target.items.filter((owned) => owned.type === data.critType && (owned.flags?.starwarsffg?.critContext?.sourceMessageId ?? null) === (data.sourceMessageId ?? null) && owned.name === data.applied.name).at(-1);
+      if (old) await applyToTargetActor(target, { type: "heal-crit", itemIds: [old.id] });
+      await stampUse(target, "Stronger Than Flesh", "encounter");
+      await markCard?.(message, data, key, null, Number(data.total));
+      return postLines([t("Done.StrongerThanFlesh", { name: target.name, crit: data.applied.name })], { speaker, icon: "fa-solid fa-microchip" });
+    }
+    if (key === "tr-savageResponse") {
+      const own = tokenOf(target);
+      const foes = own ? tokensNear(own, { side: "enemy", band: "engaged" }) : [];
+      if (!foes.length) return ui.notifications.warn(t("Errors.NoEngagedFoe"));
+      const foe = await this._pickFoe("Savage Response", foes, attacker);
+      if (!foe) return;
+      const weapon = await pickWeapon("Savage Response", equippedWeapons(target, ["melee", "brawl"]));
+      if (!weapon) return;
+      const track = await chargeStrain(target, 3);
+      const hit = await hitWith(weapon, foe.actor);
+      await markCard?.(message, data, key, data.applied, Number(data.total));
+      return postLines([t(track === "wounds" ? "Done.SavageResponseWounds" : "Done.SavageResponse", { name: target.name, foe: foe.name, weapon: weapon.name, damage: hit.damage, count: hit.applied })], { speaker, icon: "fa-solid fa-burst" });
+    }
+    if (key.startsWith("tr-returnFire:")) return this._returnFire(key.split(":").slice(1).join(":"), attacker);
+    return null;
+  }
+
+  static async _pickFoe(title, foes, preferred = null) {
+    if (foes.length === 1) return foes[0];
+    const picked = await askChoices({ title, hint: t("Ask.Foe"), choices: foes.map((token, index) => ({ value: token.document.uuid, label: token.name, checked: preferred ? token.actor?.uuid === preferred.uuid : index === 0 })), max: 1 });
+    return foes.find((token) => picked?.values?.includes(token.document.uuid)) ?? null;
+  }
+
+  /** Return Fire!: 3 strain, a hit on the attacker with an equipped weapon. Once per round. */
+  static async _returnFire(allyUuid, attacker) {
+    const ally = await fromUuid(allyUuid).catch(() => null);
+    if (!ally || !attacker) return ui.notifications.warn(t("Errors.NoAttacker"));
+    if (!(await mayUse(ally, "Return Fire!", "round"))) return;
+    const weapon = await pickWeapon("Return Fire!", equippedWeapons(ally, [...RANGED, ...MELEE, "gunnery"]));
+    if (!weapon) return;
+    const track = await chargeStrain(ally, 3);
+    const hit = await hitWith(weapon, attacker);
+    await stampUse(ally, "Return Fire!", "round");
+    return postLines([t(track === "wounds" ? "Done.ReturnFireWounds" : "Done.ReturnFire", { name: ally.name, foe: attacker.name, weapon: weapon.name, damage: hit.damage, count: hit.applied })], { speaker: ChatMessage.getSpeaker({ actor: ally }), icon: "fa-solid fa-gun" });
+  }
+
+  /* -------------------------------------------- */
+  /*  Apply Damage                                */
+  /* -------------------------------------------- */
+
+  /** The defender's soak talents and Hold Together, offered in the Apply Damage dialog. */
+  static damageTalents(targetActor) {
+    if (!this.enabled || !targetActor) return [];
+    const out = [];
+    if (targetActor.type === "vehicle") {
+      const crew = crewWith(targetActor, "Hold Together")[0];
+      if (crew) out.push({ key: "holdTogether", talent: "Hold Together", payer: crew.uuid, label: t("Damage.HoldTogether", { name: crew.name }) });
+      return out;
+    }
+    const resilience = rankOf(targetActor, "Resilience");
+    if (talentRanks(targetActor, "Heroic Resilience") > 0 && resilience > 0) out.push({ key: "heroicResilience", talent: "Heroic Resilience", payer: targetActor.uuid, soak: resilience, label: t("Damage.Soak", { talent: "Heroic Resilience", count: resilience }) });
+    if (talentRanks(targetActor, "Stronger Than Flesh (Supreme)") > 0) {
+      const cybernetics = (targetActor.items ?? []).filter((item) => item.flags?.starwarsffg?.config?.countsAsCybernetic).length;
+      const soak = Math.ceil(cybernetics / 2);
+      if (soak > 0) out.push({ key: "strongerThanFlesh", talent: "Stronger Than Flesh (Supreme)", payer: targetActor.uuid, soak, label: t("Damage.Soak", { talent: "Stronger Than Flesh (Supreme)", count: soak }) });
+    }
+    return out;
+  }
+
+  static damageTalentsHTML(entries) {
+    if (!entries?.length) return "";
+    return `<fieldset style="margin-top:6px;"><legend>${escapeHTML(t("Damage.Legend"))}</legend>${entries
+      .map((entry) => `<label style="display:flex;gap:0.4em;align-items:center;"><input type="checkbox" name="defenceTalent" value="${entry.key}" /> ${escapeHTML(entry.label)}</label>`)
+      .join("")}</fieldset>`;
+  }
+
+  /**
+   * The ticked defence talents, paid for. @returns {Promise<{soak: number, holdTogether: boolean, lines: string[]}>}
+   * Throws when a Destiny Point cannot be paid.
+   */
+  static async payDamageTalents(root, entries) {
+    const ticked = [...(root?.querySelectorAll?.("input[name=defenceTalent]:checked") ?? [])].map((input) => input.value);
+    const chosen = entries.filter((entry) => ticked.includes(entry.key));
+    const out = { soak: 0, holdTogether: false, lines: [] };
+    for (const entry of chosen) {
+      const payer = await fromUuid(entry.payer);
+      const paid = await payDestiny(payer);
+      out.lines.push(t("Damage.Paid", { name: payer.name, talent: entry.talent }), DestinySession.spentText(paid.side, paid.pool));
+      if (entry.soak) out.soak += entry.soak;
+      if (entry.key === "holdTogether") out.holdTogether = true;
+    }
+    return out;
+  }
+
+  /**
+   * After Apply Damage: a reactions card when the target (or an ally of it) has something to answer the hit with:
+   * Mind Bleed, Martyrdom, Return Fire! on an incapacitation.
+   */
+  static async afterDamage(message, { attacker, target, applied, pool }) {
+    if (!this.enabled || !attacker || !target?.actor || !(applied > 0)) return;
+    const actor = target.actor;
+    const rows = [];
+    if (pool !== "strain" && talentRanks(actor, "Mind Bleed") > 0 && strainTrack(actor, true) === "strain") rows.push({ reaction: "mindBleed", actorUuid: actor.uuid, label: t("Card.MindBleed", { name: target.name, count: applied }) });
+    if (talentRanks(actor, "Martyrdom") > 0 && !(TalentUses.enabled && TalentUses.used(actor, slug("Martyrdom"), "encounter"))) rows.push({ reaction: "martyrdom", actorUuid: actor.uuid, label: t("Card.Martyrdom", { name: target.name }) });
+    const placeable = target.object ?? target;
+    if (incapacitated(actor) && placeable?.document) {
+      for (const ally of tokensNear(placeable, { side: "ally", band: "short" })) {
+        if (talentRanks(ally.actor, "Return Fire!") > 0 && equippedWeapons(ally.actor, [...RANGED, ...MELEE, "gunnery"]).length) rows.push({ reaction: "returnFire", actorUuid: ally.actor.uuid, label: t("Card.ReturnFire", { name: ally.name }) });
+      }
+    }
+    if (!rows.length) return;
+    const content = `<div class="ffg-spend-card ffg-talent-reactions">${rows
+      .map((row, index) => `<button type="button" class="ffg-talent-reaction" data-index="${index}"><i class="fa-solid fa-reply"></i> ${escapeHTML(row.label)}</button>`)
+      .join("")}</div>`;
+    await ChatMessage.create({
+      speaker: ChatMessage.getSpeaker({ token: target.document ?? target }),
+      content,
+      flags: { starwarsffg: { [CARD_FLAG]: { sourceMessageId: message.id, attackerUuid: attacker.uuid, wounds: applied, rows, done: [] } } },
+    });
+  }
+
+  /** Hide the reactions a user cannot make. Called from the system's chat render hook. */
+  static bindChatMessage(message, html) {
+    const data = message?.flags?.starwarsffg?.[CARD_FLAG];
+    if (!data) return;
+    const root = html?.[0] ?? html;
+    for (const button of root?.querySelectorAll?.(".ffg-talent-reaction") ?? []) {
+      const row = data.rows?.[Number(button.dataset.index)];
+      const actor = row ? fromUuidSync(row.actorUuid, { strict: false }) : null;
+      if (!row || !actor || !(game.user.isGM || actor.isOwner) || (actor.flags?.starwarsffg?.talentReactionsDone ?? []).includes(`${message.id}:${button.dataset.index}`)) button.remove();
+    }
+  }
+
+  static async _onReaction(message, index) {
+    const data = message.flags.starwarsffg[CARD_FLAG];
+    const row = data.rows?.[index];
+    const actor = row ? await fromUuid(row.actorUuid).catch(() => null) : null;
+    const attacker = await fromUuid(data.attackerUuid).catch(() => null);
+    if (!actor || !(game.user.isGM || actor.isOwner)) return;
+    const doneKey = `${message.id}:${index}`;
+    if ((actor.flags?.starwarsffg?.talentReactionsDone ?? []).includes(doneKey)) return;
+    const speaker = ChatMessage.getSpeaker({ actor });
+    const lines = [];
+    if (row.reaction === "mindBleed") {
+      const count = await askCount("Mind Bleed", t("Ask.MindBleed", { max: data.wounds }), data.wounds);
+      if (!count || !attacker) return;
+      await chargeStrain(actor, count);
+      await applyToTargetActor(attacker, { type: "damage", path: "system.stats.wounds.value", delta: count });
+      lines.push(t("Done.MindBleed", { name: actor.name, foe: attacker.name, count }));
+    } else if (row.reaction === "martyrdom") {
+      if (!(await mayUse(actor, "Martyrdom", "encounter"))) return;
+      const source = game.messages.get(data.sourceMessageId);
+      if (!source) return ui.notifications.warn(t("Errors.NoAttack"));
+      await rewriteRoll(source, "martyrdom", actor.uuid);
+      const track = await chargeStrain(actor, 3);
+      await stampUse(actor, "Martyrdom", "encounter");
+      lines.push(t(track === "wounds" ? "Done.MartyrdomWounds" : "Done.Martyrdom", { name: actor.name }));
+    } else if (row.reaction === "returnFire") {
+      await this._returnFire(actor.uuid, attacker);
+    }
+    if (actor.isOwner) await actor.setFlag("starwarsffg", "talentReactionsDone", [...(actor.flags?.starwarsffg?.talentReactionsDone ?? []).slice(-20), doneKey]);
+    if (lines.length) await postLines(lines, { speaker, icon: "fa-solid fa-reply" });
+  }
+
+  /* -------------------------------------------- */
+  /*  Lateral Thinking (Talent Reroll)            */
+  /* -------------------------------------------- */
+
+  /** The defenders a user controls that may force this successful check to be rerolled. */
+  static rerollEntries(message, roller, user = game.user) {
+    if (!this.enabled || !(Number(ffgOf(message)?.success) > 0)) return [];
+    const out = [];
+    const uuids = message.flags?.starwarsffg?.attack?.targets ?? [];
+    for (const uuid of uuids) {
+      const token = fromUuidSync(uuid, { strict: false });
+      const actor = token?.actor;
+      if (!actor || actor.uuid === roller?.uuid || talentRanks(actor, "Lateral Thinking") <= 0) continue;
+      if (!user.isGM && !actor.testUserPermission(user, "OWNER")) continue;
+      const used = TalentUses.enabled && TalentUses.used(actor, slug("Lateral Thinking"), "encounter");
+      out.push({ key: `lateral-thinking:${actor.uuid}`, talent: "Lateral Thinking", kind: "lateral", actor, period: "encounter", destiny: !TalentAutomation.isDroid(roller), used });
+    }
+    return out;
+  }
+
+  /* -------------------------------------------- */
+  /*  Initiative                                  */
+  /* -------------------------------------------- */
+
+  /** Tick boxes for the initiative dialog (one known character rolling). */
+  static initiativeFields(actor) {
+    if (!this.enabled || !actor) return "";
+    const fields = [];
+    const box = (name, label) => `<div class="form-group"><label style="display:flex;gap:0.4em;align-items:center;"><input type="checkbox" name="${name}" /> ${escapeHTML(label)}</label></div>`;
+    const stealth = rankOf(actor, "Stealth");
+    if (talentRanks(actor, "Get The Drop") > 0 && stealth > 0 && !(TalentUses.enabled && TalentUses.used(actor, slug("Get The Drop"), "session"))) fields.push(box("getTheDrop", t("Initiative.GetTheDrop", { count: stealth })));
+    if (talentRanks(actor, "On The Lookout") > 0) fields.push(box("onTheLookout", t("Initiative.OnTheLookout", { count: charOf(actor, "Cunning") })));
+    return fields.join("");
+  }
+
+  /**
+   * Before a combatant's initiative is rolled: the dialog's tick boxes (for the one character it was opened for),
+   * Ready for Anything, and allies' Get The Drop / On The Lookout successes waiting for this combatant.
+   * @returns {Promise<string[]>} notes for the flavor
+   */
+  static async initiativeBefore(actor, pool, skill, root, combat, forActor = null) {
+    const notes = [];
+    if (!this.enabled || !actor) return notes;
+    const kind = normalize(skill);
+    const ready = talentRanks(actor, "Ready for Anything");
+    if (ready > 0 && ["cool", "vigilance"].includes(kind) && pool.setback > 0) {
+      pool.setback = Math.max(0, pool.setback - ready);
+      notes.push("Ready for Anything");
+    }
+    for (const key of [RMARK.getTheDrop, RMARK.onTheLookout]) {
+      const effect = marker(actor, key);
+      if (!effect) continue;
+      pool.success += Math.max(0, Number(effect.flags.starwarsffg.initiativeSuccess) || 0);
+      notes.push(effect.flags.starwarsffg.talent ?? "");
+      await applyToTargetActor(actor, { type: "remove-marker", key });
+    }
+    if (forActor && actor.uuid === forActor.uuid && root) {
+      const allies = this._waitingAllies(actor, combat);
+      if (root.querySelector("[name=getTheDrop]")?.checked) {
+        const count = rankOf(actor, "Stealth");
+        pool.success += count;
+        for (const ally of allies) await mark(ally, { key: RMARK.getTheDrop, name: t("Marker.Initiative", { talent: "Get The Drop", count }), img: "icons/svg/cowled.svg", flags: { initiativeSuccess: count, talent: "Get The Drop" }, life: { encounter: true } });
+        await stampUse(actor, "Get The Drop", "session");
+        notes.push("Get The Drop");
+      }
+      if (root.querySelector("[name=onTheLookout]")?.checked) {
+        try {
+          const paid = await payDestiny(actor);
+          pool.success += 1;
+          const max = charOf(actor, "Cunning");
+          const picked = allies.length ? await askChoices({ title: "On The Lookout", hint: t("Ask.OnTheLookout", { count: max }), choices: allies.map((ally, index) => ({ value: ally.uuid, label: ally.name, checked: index < max })), max }) : null;
+          for (const ally of allies.filter((entry) => picked?.values?.includes(entry.uuid))) await mark(ally, { key: RMARK.onTheLookout, name: t("Marker.Initiative", { talent: "On The Lookout", count: 1 }), img: "icons/svg/eye.svg", flags: { initiativeSuccess: 1, talent: "On The Lookout" }, life: { encounter: true } });
+          await postLines([t("Done.OnTheLookout", { name: actor.name }), DestinySession.spentText(paid.side, paid.pool)], { speaker: ChatMessage.getSpeaker({ actor }), icon: "fa-solid fa-eye" });
+          notes.push("On The Lookout");
+        } catch (err) {
+          ui.notifications.warn(err?.message ?? String(err));
+        }
+      }
+    }
+    return notes.filter(Boolean);
+  }
+
+  /** After the initiative roll: Ready for Anything (Improved)'s triumph adds successes. */
+  static initiativeAfter(actor, roll, skill) {
+    if (!this.enabled || !actor || !roll?.ffg) return null;
+    const ranks = talentRanks(actor, "Ready for Anything");
+    if (ranks > 0 && talentRanks(actor, "Ready for Anything (Improved)") > 0 && ["cool", "vigilance"].includes(normalize(skill)) && Number(roll.ffg.triumph) > 0) {
+      roll.ffg.success = (Number(roll.ffg.success) || 0) + ranks;
+      return "Ready for Anything (Improved)";
+    }
+    return null;
+  }
+
+  /** The combat's allies of an actor that have not rolled initiative yet. */
+  static _waitingAllies(actor, combat) {
+    const own = actor.getActiveTokens?.()[0]?.document?.disposition;
+    const out = new Map();
+    for (const combatant of combat?.combatants ?? []) {
+      const other = combatant.actor;
+      if (!other || other.uuid === actor.uuid || combatant.initiative !== null) continue;
+      if (own !== undefined && combatant.token?.disposition !== own) continue;
+      out.set(other.uuid, other);
+    }
+    return [...out.values()];
+  }
+
+  /* -------------------------------------------- */
+  /*  Recovery and healing                        */
+  /* -------------------------------------------- */
+
+  /** Hard-Boiled: advantage up to ranks heals wounds on the strain recovery check. @returns {Promise<number>} */
+  static async hardBoiled(actor, ffg) {
+    const ranks = talentRanks(actor, "Hard-Boiled");
+    if (!this.enabled || ranks <= 0) return 0;
+    return recover(actor, "wounds", Math.min(ranks, Math.max(0, Number(ffg?.advantage) || 0)));
+  }
+
+  /** Iron Soul: at the end of an encounter, a character carrying 2 encumbrance or less heals all strain. */
+  static async ironSoul(actors) {
+    if (!this.enabled) return [];
+    const lines = [];
+    for (const actor of actors) {
+      if (talentRanks(actor, "Iron Soul") <= 0) continue;
+      const load = Number(actor.system?.stats?.encumbrance?.value) || 0;
+      if (load > 2) continue;
+      const healed = await recover(actor, "strain", Number(actor.system?.stats?.strain?.value) || 0);
+      if (healed) lines.push(t("Done.IronSoul", { name: actor.name, count: healed }));
+    }
+    if (lines.length) await postLines(lines, { speaker: { alias: "Iron Soul" }, icon: "fa-solid fa-spa" });
+    return lines;
+  }
+
+  /** Knowledgeable Healing: after a Medicine check heals wounds, a Destiny Point for Knowledge (Science) ranks more. */
+  static async knowledgeableHealing(healer, patient, { remaining }) {
+    if (!this.enabled || !healer || !patient || healer.uuid === patient.uuid || !(remaining > 0) || talentRanks(healer, "Knowledgeable Healing") <= 0) return;
+    const ranks = rankOf(healer, "Knowledge (Science)") || rankOf(healer, "Science");
+    if (!ranks) return;
+    const yes = await DialogV2.confirm({ window: { title: "Knowledgeable Healing" }, content: `<p>${escapeHTML(t("Ask.KnowledgeableHealing", { name: patient.name, count: Math.min(ranks, remaining) }))}</p>`, rejectClose: false });
+    if (yes !== true) return;
+    const paid = await payDestiny(healer);
+    const healed = await recover(patient, "wounds", ranks);
+    return postLines([t("Done.KnowledgeableHealing", { name: healer.name, patient: patient.name, count: healed }), DestinySession.spentText(paid.side, paid.pool)], { speaker: ChatMessage.getSpeaker({ actor: healer }), icon: "fa-solid fa-book-medical" });
+  }
+
+  /* -------------------------------------------- */
+  /*  Vehicles                                    */
+  /* -------------------------------------------- */
+
+  /** The Vehicle Pilot's Pilot Talents buttons: crew members this user controls, with the talent. */
+  static vehicleEntries(vehicle) {
+    if (!this.enabled || vehicle?.type !== "vehicle") return [];
+    const out = [];
+    const crew = crewActors(vehicle).filter((actor) => game.user.isGM || actor.isOwner);
+    const add = (key, talent, icon) => {
+      for (const actor of crew) {
+        if (talentRanks(actor, talent) <= 0) continue;
+        out.push({ key, talent, actorId: actor.id, label: `${talent} (${actor.name})`, icon, tooltip: t(`Vehicle.${key}`) });
+      }
+    };
+    add("fullThrottle", "Full Throttle", "fa-solid fa-gauge-simple-high");
+    add("pushTheSpecs", "Push the Specs", "fa-solid fa-gears");
+    add("koiogranTurn", "Koiogran Turn", "fa-solid fa-rotate");
+    add("mustafarSpecial", "Mustafar Special", "fa-solid fa-car-burst");
+    add("fireControl", "Fire Control", "fa-solid fa-crosshairs");
+    add("offensiveDriving", "Offensive Driving", "fa-solid fa-road");
+    return out;
+  }
+
+  /**
+   * Run a Pilot Talents button.
+   * @param {Actor} vehicle
+   * @param {string} key
+   * @param {string} actorId  the crew member
+   * @param {{pilotManeuver: Function, announce: Function}} panel  the Vehicle Pilot's bookkeeping
+   */
+  static async runVehicle(vehicle, key, actorId, panel = {}) {
+    const actor = game.actors.get(actorId);
+    if (!actor || !(game.user.isGM || actor.isOwner)) return;
+    const skill = pilotSkillKey(vehicle, actor);
+    const data = { vehicleUuid: vehicle.uuid };
+    const maneuver = panel.pilotManeuver ?? (async () => true);
+    switch (key) {
+      case "fullThrottle": {
+        let asManeuver = false;
+        if (talentRanks(actor, "Full Throttle (Improved)") > 0) {
+          const pick = await DialogV2.wait({ window: { title: "Full Throttle" }, content: `<p>${escapeHTML(t("Ask.FullThrottle"))}</p>`, buttons: [{ action: "action", label: game.i18n.localize("SWFFG.TalentTactics.Ask.AsAction"), default: true }, { action: "maneuver", label: game.i18n.localize("SWFFG.TalentTactics.Ask.AsManeuver") }], rejectClose: false });
+          if (!pick) return;
+          asManeuver = pick === "maneuver";
+        }
+        const rolled = await rollTalentCheck(actor, { key: "tr-fullThrottle", talent: "Full Throttle", skills: [skill], difficulty: asManeuver ? 2 : 3, data, asManeuver, pilot: { spendManeuver: () => maneuver(vehicle) } });
+        if (rolled && asManeuver) await chargeStrain(actor, 1);
+        return rolled;
+      }
+      case "pushTheSpecs":
+        return rollTalentCheck(actor, { key: "tr-pushTheSpecs", talent: "Push the Specs", skills: ["Knowledge (Science)", "Science"], difficulty: 2, data });
+      case "mustafarSpecial": {
+        if (!(await mayUse(actor, "Mustafar Special", "round"))) return;
+        const target = targetsOf(vehicle).find((token) => token.actor?.type === "vehicle");
+        if (!target) return ui.notifications.warn(t("Errors.TargetVehicle"));
+        const opponent = vehiclePilots(target.actor)[0] ?? null;
+        const opposed = opponent ? { actor: opponent, skill: pilotSkillKey(target.actor, opponent) } : null;
+        return rollTalentCheck(actor, { key: "tr-mustafarSpecial", talent: "Mustafar Special", skills: [skill], difficulty: 2, opposed, period: "round", data: { ...data, targetUuid: target.document.uuid, targetName: target.name } });
+      }
+      case "koiogranTurn": {
+        const holders = (canvas?.tokens?.placeables ?? []).filter((token) => token.actor?.type === "vehicle" && findStatusEffect(token.actor, VEHICLE_STATUS.gainedAdvantage)?.flags?.starwarsffg?.advantageOver === vehicle.uuid);
+        if (!holders.length) return ui.notifications.info(t("Errors.NoAdvantage", { name: vehicle.name }));
+        if (!(await maneuver(vehicle))) return;
+        for (const token of holders) await applyToTargetActor(token.actor, { type: "remove-status", statusId: VEHICLE_STATUS.gainedAdvantage });
+        return panel.announce?.(vehicle, t("Done.Koiogran", { vehicle: vehicle.name, names: holders.map((token) => token.name).join(", ") }));
+      }
+      case "fireControl": {
+        // "until the beginning of the character's next turn": the crew member who used it, not the vessel.
+        // A crew member with no combatant of their own never gets a turn, so the vessel's then stands in.
+        const ownTurn = !!activeCombat()?.combatants?.some((combatant) => combatant.actor?.uuid === actor.uuid);
+        await mark(vehicle, { key: RMARK.fireControl, name: t("Marker.FireControl"), img: "icons/svg/target.svg", flags: { silhouette: 1 }, life: { untilNextTurnStart: true, turnOf: ownTurn ? actor.uuid : vehicle.uuid } });
+        return panel.announce?.(vehicle, t("Done.FireControl", { vehicle: vehicle.name, name: actor.name }));
+      }
+      case "offensiveDriving": {
+        const target = targetsOf(vehicle).find((token) => token.actor?.type === "vehicle");
+        if (!target) return ui.notifications.warn(t("Errors.TargetVehicle"));
+        const shields = vehicle.system?.stats?.shields ?? {};
+        const max = Math.max(0, ...["fore", "aft", "port", "starboard"].map((zone) => Number(shields[zone]) || 0));
+        if (!max) return ui.notifications.warn(t("Errors.NoDefence", { name: vehicle.name }));
+        const count = await askCount("Offensive Driving", t("Ask.OffensiveDriving", { max }), max);
+        if (!count || !(await maneuver(vehicle))) return;
+        // system strain a maneuver costs: High-G Training may take some of it, as in the Vehicle Pilot
+        const left = await this.highG(vehicle, count);
+        if (left > 0) await applyToTargetActor(vehicle, { type: "damage", path: "system.stats.systemStrain.value", delta: left });
+        const pilots = vehiclePilots(target.actor);
+        for (const pilot of pilots) {
+          const only = Object.keys(pilot.system?.skills ?? {}).map(normalize).filter((name) => name.startsWith("piloting") || name === "driving");
+          await mark(pilot, { key: RMARK.offensiveDriving, name: t("Marker.OffensiveDriving", { count }), img: "icons/svg/hazard.svg", changes: skillChanges(pilot, "upgradeDifficulty", count, only), life: { once: true, encounter: true } });
+        }
+        return panel.announce?.(vehicle, t(pilots.length ? "Done.OffensiveDriving" : "Done.OffensiveDrivingNoPilot", { vehicle: vehicle.name, target: target.name, count }));
+      }
+    }
+    return null;
+  }
+
+  /**
+   * High-G Training: system strain about to be charged to a vehicle the user's crew member pilots may be taken as
+   * that character's strain instead, up to ranks. @returns {Promise<number>} the system strain left to charge
+   */
+  static async highG(vehicle, systemStrain) {
+    if (!this.enabled || !(systemStrain > 0)) return systemStrain;
+    const pilot = crewWith(vehicle, "High-G Training").find((actor) => game.user.isGM || actor.isOwner);
+    if (!pilot) return systemStrain;
+    const max = Math.min(systemStrain, talentRanks(pilot, "High-G Training"));
+    const count = await askCount("High-G Training", t("Ask.HighG", { name: pilot.name, max, count: systemStrain }), max, { initial: max });
+    if (!count) return systemStrain;
+    await chargeStrain(pilot, count);
+    await postLines([t("Done.HighG", { name: pilot.name, count })], { speaker: ChatMessage.getSpeaker({ actor: pilot }), icon: "fa-solid fa-gauge" });
+    return systemStrain - count;
+  }
+
+  /** A ship weapon's silhouette comparison: Fire Control on the firing vessel, Tricky Target on the target. */
+  static silhouetteShift(vehicle, target) {
+    if (!this.enabled) return 0;
+    let shift = 0;
+    if (marker(vehicle, RMARK.fireControl)) shift += 1;
+    if (target?.type === "vehicle" && vehiclePilots(target).some((pilot) => talentRanks(pilot, "Tricky Target") > 0)) shift -= 1;
+    return shift;
+  }
+
+  /* -------------------------------------------- */
+  /*  Registration                                */
+  /* -------------------------------------------- */
+
+  static register() {
+    CONFIG.queries ??= {};
+    CONFIG.queries[REWRITE_QUERY] = async ({ messageId, op, actorUuid } = {}, { user } = {}) => {
+      const message = game.messages.get(messageId);
+      const actor = actorUuid ? await fromUuid(actorUuid) : null;
+      if (!message || !actor || !user || !actor.testUserPermission?.(user, "OWNER")) throw new Error("Not allowed");
+      // only a check aimed at the asking player's character
+      const targets = message.flags?.starwarsffg?.attack?.targets ?? [];
+      if (!targets.some((uuid) => fromUuidSync(uuid, { strict: false })?.actor?.uuid === actor.uuid)) throw new Error("Not allowed");
+      if (!["martyrdom", "testOfMettle"].includes(op)) throw new Error("Not allowed");
+      return this._rewriteLocal(message, op);
+    };
+    if (!this.enabled) return;
+    const onClick = (event) => {
+      const button = typeof event.target?.closest === "function" ? event.target.closest(".ffg-talent-reaction") : null;
+      if (!button) return;
+      const message = game.messages?.get(button.closest("[data-message-id]")?.dataset.messageId);
+      if (!message) return;
+      event.preventDefault();
+      event.stopPropagation();
+      button.disabled = true;
+      this._onReaction(message, Number(button.dataset.index))
+        .catch((err) => {
+          console.error("Star Wars FFG | Talent reaction failed", err);
+          ui.notifications.error(err?.message || t("Errors.Failed"));
+        })
+        .finally(() => {
+          button.disabled = false;
+        });
+    };
+    document.addEventListener("click", onClick, { capture: true });
+    Hooks.on("openDetachedWindow", (_id, win) => win?.document?.addEventListener("click", onClick, { capture: true }));
+  }
+}
+

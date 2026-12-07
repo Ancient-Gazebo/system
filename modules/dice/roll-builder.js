@@ -5,11 +5,18 @@ import WeaponQualities from "../helpers/weapon-qualities.js";
 import RangeBands from "../helpers/range-bands.js";
 import AttackModifiers from "../helpers/attack-modifiers.js";
 import AttackBoosts from "../helpers/attack-boosts.js";
+import TalentOptions from "../helpers/talent-options.js";
+import TalentCombat from "../helpers/talent-combat.js";
+import TalentActions from "../helpers/talent-actions.js";
+import TalentTactics from "../helpers/talent-tactics.js";
 import TwoWeapon from "../helpers/two-weapon.js";
 import IonRules from "../helpers/ion.js";
 import FirstStrike from "../helpers/first-strike.js";
+import FlynsEcho from "../helpers/flyns-echo.js";
+import PassedDice from "../helpers/passed-dice.js";
+import ImprovisedWeapons from "../helpers/improvised-weapons.js";
 import { actionStrainDue, adjustRollPool, chargeActionStrain } from "../helpers/crit-automation.js";
-import { applyToTargetActor, onceEffectIds } from "../helpers/gm-bridge.js";
+import { applyToTargetActor, forcePowerEffectIds, onceEffectIds } from "../helpers/gm-bridge.js";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
@@ -88,6 +95,12 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
     this._twoWeapon = TwoWeapon.fromSent(rollOptions?.twoWeapon);
     /** Sorry About the Mess decided by whoever sent this pool (helpers/first-strike.js). */
     this._sentCritReduction = rollOptions?.critReduction?.amount ? { ...rollOptions.critReduction } : null;
+    /** Anything Can Kill (Improved) ticked by whoever sent this pool: its die is already in it (helpers/improvised-weapons.js). */
+    this._improvisedAck = Boolean(rollOptions?.improvisedAck);
+    /** Talent options chosen by whoever sent this pool: already in it, charged when it is rolled (helpers/talent-options.js). */
+    this._talentSent = TalentOptions.fromSent(rollOptions?.talentOptions);
+    // the talents around the check, read when the dialog opened (helpers/talent-combat.js)
+    this.talentCombat = rollOptions?.talentCombat ?? null;
     this.adversaryRanks = RollBuilderFFG._computeAdversaryRanks();
     // Which pool the dialog shows/rolls when an Adversary is targeted. Defaults
     // to the Adversary pool so the upgrade is applied by default. Only takes
@@ -297,8 +310,14 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
 
     this._activateProfileControls(html);
     RangeBands.decorateRollBuilder(this, html);
+    // dice passed on to this character out of combat (helpers/passed-dice.js)
+    PassedDice.decorateRollBuilder(this, html);
     AttackModifiers.decorateRollBuilder(this, html);
+    // talents used as the check is made, mostly for strain (helpers/talent-options.js)
+    TalentOptions.decorateRollBuilder(this, html);
     WeaponQualities.decorateRollBuilder(this, html);
+    // an improvised weapon's threat and breaking, Killer Instincts, Anything Can Kill (Improved)
+    ImprovisedWeapons.decorateRollBuilder(this, html);
     TwoWeapon.decorateRollBuilder(this, html);
     AttackBoosts.decorateRollBuilder(this, html);
     // a Called Shot (the Aim maneuver aimed at an item or component; helpers/ion.js)
@@ -326,7 +345,11 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       // `targetToken` hook (see above), so capturing the resolved pool here --
       // rather than reading ranks after the awaits (status-effect cleanup, ammo/item
       // updates) -- keeps the executed roll consistent with the on-screen preview.
-      const rollPool = this._effectivePool();
+      // Dice passed on to the next character are laid over it once they are claimed, further down.
+      let rollPool = this._effectivePool({ passed: false });
+      // what goes to a player the pool is sent to: their own dialog lays the roller's Flyn's Echo (and
+      // passed-on dice) over it
+      const sendablePool = this._effectivePool({ echo: false, passed: false });
       // Forward roll diagnostics to the GM machine (and log locally) so the table
       // can audit what each player's client computed -- on every roll. The
       // adversary pool is only meaningful when an Adversary is targeted (ranks > 0).
@@ -392,7 +415,7 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       const sentToPlayer = html.find(".user-selection")?.[0]?.value;
       if (sentToPlayer) {
         let container = $(`<div class='dice-pool'></div>`)[0];
-        rollPool.renderAdvancedPreview(container);
+        sendablePool.renderAdvancedPreview(container);
 
         const messageText = `<div>
           <div>${game.i18n.localize("SWFFG.SentDicePoolRollHint")}</div>
@@ -407,12 +430,16 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
             starwarsffg: {
               roll: this._sendableRoll(),
               // a plain copy: the message's flags keep only plain objects, and stored the pool itself as {}
-              dicePool: JSON.parse(JSON.stringify(rollPool)),
+              dicePool: JSON.parse(JSON.stringify(sendablePool)),
               description: this.description,
               attackBoosts: AttackBoosts.normalize(this._attackBoosts),
               twoWeapon: TwoWeapon.sendable(this),
               // Sorry About the Mess as decided here (the targets, or Shoot First ticked in this dialog)
               critReduction: FirstStrike.forRoll(this),
+              // Anything Can Kill (Improved): the die is in the pool, so the tick box comes along ticked
+              improvisedAck: Boolean(this._improvisedAck),
+              // the talent options ticked here: their dice are in the pool, their strain is charged at the roll
+              talentOptions: TalentOptions.sendable(this),
             },
           },
         };
@@ -437,11 +464,20 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
         // Remove one-time status effects. A player rolling a pool sent for an actor they do not own
         // cannot delete them, so the active GM does it for them (helpers/gm-bridge.js).
         const roller = this.roll.data?.document;
-        if (roller instanceof Actor && onceEffectIds(roller).length) {
-          await applyToTargetActor(roller, { type: "roll-costs", onceEffects: true });
+        // Flyn's Echo, laid over a check with Force dice, is used up by it (helpers/flyns-echo.js)
+        const echoUsed = roller instanceof Actor && !!FlynsEcho.appliedTo(rollPool) && forcePowerEffectIds(roller).length > 0;
+        if (roller instanceof Actor && (onceEffectIds(roller).length || echoUsed)) {
+          await applyToTargetActor(roller, { type: "roll-costs", onceEffects: true, forcePowerEffects: echoUsed });
         }
       } catch (error) {
         CONFIG.logger.warn(`Caught error in roller: ${error}`);
+      }
+
+      try {
+        // dice passed on to the next character to roll: claimed now, so nobody else uses them too
+        rollPool = await PassedDice.useOn(this, rollPool);
+      } catch (error) {
+        CONFIG.logger.warn("Could not claim the passed-on dice", error);
       }
 
       try {
@@ -491,7 +527,10 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       const roll = new game.ffg.RollFFG(rollPool.renderDiceExpression(), this.roll.item, rollPool, this.roll.flavor);
       // one-attack damage / Critical / quality changes from the Attack Boosts section (helpers/attack-boosts.js)
       try {
-        const boosts = await AttackBoosts.forRoll(this);
+        // Killer Instincts' Pierce rides along with them (helpers/improvised-weapons.js)
+        // and Martial Grace's damage / Merciful Shot's Stun Damage (helpers/talent-options.js)
+        // and Finish the Fight's (helpers/talent-combat.js)
+        const boosts = await TalentCombat.withBoosts(this, await TalentOptions.withBoosts(this, await ImprovisedWeapons.withKillerInstincts(this, await AttackBoosts.forRoll(this))));
         if (boosts) roll.attackBoosts = boosts;
       } catch (error) {
         CONFIG.logger.warn("Could not read the attack boosts", error);
@@ -527,6 +566,10 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
         flags: {
           starwarsffg: {
             ...(this.messageFlags ?? {}),
+            // the item Exceed Specifications pushed, for the GM's spends on it
+            ...TalentOptions.messageFlags(this),
+            // Finish the Fight (Improved)'s Critical bonus, for Apply Crit
+            ...TalentCombat.messageFlags(this),
             attack: {
               targets: Array.from(game.user.targets ?? []).map((token) => token.document?.uuid).filter(Boolean),
               autofire: this._autoFire,
@@ -553,11 +596,31 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       } catch (error) {
         CONFIG.logger.warn("Charging an attack option's strain failed", error);
       }
+      // the strain of the talent options, and the limited ones marked used
+      try {
+        await TalentOptions.afterRoll(this, message);
+      } catch (error) {
+        CONFIG.logger.warn("Charging a talent option's strain failed", error);
+      }
+      // Dodges used up, Tactical Dodge earned, Low Blow's strain, Hot Swap's weapon
+      try {
+        await TalentCombat.afterRoll(this, message, roll);
+        // Do No Harm ends with a combat check of the character's own (helpers/talent-actions.js)
+        await TalentActions.afterRoll(this, message);
+      } catch (error) {
+        CONFIG.logger.warn("Settling the talents around the check failed", error);
+      }
       // Guns Blazing's strain and the second weapon's ammunition
       try {
         await TwoWeapon.afterRoll(this, message, roll);
       } catch (error) {
         CONFIG.logger.warn("Charging the second weapon's costs failed", error);
+      }
+      // an improvised weapon broken by a despair or two threat, or used up by Anything Can Kill (Improved)
+      try {
+        await ImprovisedWeapons.afterRoll(this, message, roll);
+      } catch (error) {
+        CONFIG.logger.warn("Checking the improvised weapon failed", error);
       }
 
       await this.close();
@@ -637,6 +700,8 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       attackBoosts: flags.attackBoosts,
       twoWeapon: flags.twoWeapon,
       critReduction: flags.critReduction,
+      improvisedAck: flags.improvisedAck,
+      talentOptions: flags.talentOptions,
     }).render(true);
   }
 
@@ -677,13 +742,17 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       this.dicePool = adjustRollPool(rolled.dicePool, { actor: this.roll.data?.document, item: this.roll.item });
       // Declared Auto-fire is a choice made in this dialog, not part of the assembled pool, so the
       // rebuild has just dropped its difficulty die.
-      if (this._autoFire) this.dicePool.difficulty += 1;
+      if (this._autoFire && !TalentTactics.ignoresAutoFire(this.roll.data?.document)) this.dicePool.difficulty += 1;
       // so are the talents ticked for this attack
       AttackModifiers.reapply(this);
       // and a two-weapon check's extra difficulty (picking the second weapon is itself such a swap)
       TwoWeapon.reapply(this);
       // and a Called Shot's setback
       IonRules.reapply(this);
+      // and Anything Can Kill (Improved)'s proficiency die
+      ImprovisedWeapons.reapply(this);
+      // and the talent options' dice
+      TalentOptions.reapply(this);
       // Keep the chat card honest: the flavor line names the skill that was actually rolled.
       this.roll.skillName = rolled.label ?? this.roll.skillName;
       // The "(default - X)" characteristic option depends on the selected skill, so it is relabelled
@@ -797,13 +866,18 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
    * difficulty upgraded once per Adversary rank, leaving the base pool untouched so
    * the two modes can be toggled back and forth freely.
    */
-  _effectivePool() {
+  _effectivePool({ echo = true, passed = true } = {}) {
     const ranks = this._appliedAdversaryRanks();
     const adversaryActive = this._adversaryMode && ranks > 0 && this._hasDifficultyDice();
-    if (!adversaryActive) return this.dicePool;
-    const clone = this._clonePool();
-    clone.upgradeDifficulty(ranks);
-    return clone;
+    let pool = this.dicePool;
+    if (adversaryActive) {
+      pool = this._clonePool();
+      pool.upgradeDifficulty(ranks);
+    }
+    // Flyn's Echo: a check with Force dice gets the roller's waiting pips, on a copy (helpers/flyns-echo.js)
+    if (echo) pool = FlynsEcho.layer(this, pool);
+    // dice passed on to the next character to roll, out of combat (helpers/passed-dice.js)
+    return passed ? PassedDice.layer(this, pool) : pool;
   }
 
   /**

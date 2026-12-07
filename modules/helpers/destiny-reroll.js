@@ -215,7 +215,9 @@ export default class DestinyReroll {
         ${loc("SWFFG.DestinyReroll.Count", { used: paid.used ?? "?", limit: paid.limit ?? "?" })}</span>`;
     } else {
       strip.classList.add("replaced");
-      strip.innerHTML = `<i class="fa-solid fa-dharmachakra"></i> <span>${loc("SWFFG.DestinyReroll.Replaced")}</span>`;
+      // a Talent Reroll replaces a card the same way (helpers/talent-rerolls.js)
+      const byTalent = message.flags?.starwarsffg?.talentRerolledAs === replaced;
+      strip.innerHTML = `<i class="fa-solid ${byTalent ? "fa-rotate" : "fa-dharmachakra"}"></i> <span>${loc(byTalent ? "SWFFG.TalentRerolls.Replaced" : "SWFFG.DestinyReroll.Replaced")}</span>`;
     }
     content.append(strip);
   }

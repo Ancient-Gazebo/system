@@ -80,10 +80,13 @@ import RollRequestApp from "./apps/roll-request.js";
 import CharacterPilot from "./apps/character-pilot.js";
 import RelationshipWeb from "./apps/relationship-web.js";
 import SpendResults from "./helpers/spend-results.js";
+import PassedDice from "./helpers/passed-dice.js";
 import BondInvocation from "./helpers/bond-invocation.js";
 import DestinyReroll from "./helpers/destiny-reroll.js";
 import ImprovisedDetonation from "./apps/improvised-detonation.js";
+import ImprovisedWeapons from "./helpers/improvised-weapons.js";
 import DestinySession from "./helpers/destiny-session.js";
+import FlynsEcho from "./helpers/flyns-echo.js";
 import { buildReroll } from "./dice/reroll.js";
 import { registerCombatCarousel, registerCombatCarouselSettings } from "./apps/combat-carousel.js";
 import { registerDefenseSkillSettings } from "./settings/defense-skills-settings.js";
@@ -98,6 +101,12 @@ import ForcePoints from "./helpers/force-points.js";
 import FearCheck from "./apps/fear-check.js";
 import Hazards from "./helpers/hazards.js";
 import TalentUses from "./helpers/talent-uses.js";
+import TalentAutomation from "./helpers/talent-automation.js";
+import TalentCombat from "./helpers/talent-combat.js";
+import TalentActions from "./helpers/talent-actions.js";
+import TalentReactions from "./helpers/talent-reactions.js";
+import TalentRerolls from "./helpers/talent-rerolls.js";
+import TalentAttacks from "./helpers/talent-attacks.js";
 import ForceDuel from "./apps/force-duel.js";
 import NpcGenerator from "./apps/npc-generator.js";
 import ImportReview from "./apps/import-review.js";
@@ -198,8 +207,12 @@ Hooks.once("init", async function () {
     BondInvocation,
     DestinyReroll,
     DestinySession,
+    // `game.ffg.FlynsEcho.rollSession()` rolls the session's Flyn's Echo (GM).
+    FlynsEcho,
     // `game.ffg.ImprovisedDetonation.open(actor)` opens the explosive builder for a character with the talent.
     ImprovisedDetonation,
+    // `game.ffg.ImprovisedWeapons.openAddDialog(actor)` adds an improvised weapon (Table 6-5) to a sheet.
+    ImprovisedWeapons,
     // Recovery: `game.ffg.StrainRecovery.open(actor)`, `game.ffg.Medicine.open(healer)`, and
     // `game.ffg.EncounterRecovery.endEncounter()` to end a narrative encounter (GM).
     StrainRecovery,
@@ -424,10 +437,12 @@ Hooks.once("init", async function () {
   registerDefenseSkillSettings();
   SpendResults.registerSettings();
   DestinySession.registerSettings();
+  FlynsEcho.registerSettings();
   BondInvocation.registerSettings();
   RelationshipWeb.registerSettings();
   DestinyReroll.registerSettings();
   DestinyReroll.registerContextMenu();
+  TalentRerolls.registerContextMenu();
   BondInvocation.registerContextMenu();
   registerCombatCarouselSettings();
   registerChatFollowSettings();
@@ -954,19 +969,18 @@ Hooks.once("init", async function () {
         },
       }
     });
-    // Pull of the Force: add a Light/Dark pip to the next check (consumed after the next roll,
-    // like the other "Next Check" statuses). Pips only matter on rolls that include Force dice;
-    // on a non-Force check the pip is shown but inert, and the status is still consumed.
+    // Flyn's Echo (ids from its old name, Pull of the Force): a Light/Dark pip on the next check
+    // that includes Force dice - a Force power check, or one combined with a skill check. No changes:
+    // the roll dialog lays the pip over such a pool and the roll uses the status up, so an ordinary
+    // check neither shows it nor consumes it (helpers/flyns-echo.js).
     CONFIG.statusEffects.push({
       id: "starwarsffg-pull-force-dark",
       img: `systems/starwarsffg/images/dice/${CONFIG.FFG.theme}/darkside.png`,
       name: "SWFFG.Status.PullOfTheForce.Dark",
-      changes: allSkillChanges['dark'],
-      // V14's strict ActiveEffectTypeDataModel strips unknown `system` keys, so the
-      // per-roll/per-combat duration marker lives in flags (free-form) to survive creation.
+      changes: [],
       flags: {
         starwarsffg: {
-          duration: "once",
+          duration: "forcePower",
         },
       }
     });
@@ -974,12 +988,10 @@ Hooks.once("init", async function () {
       id: "starwarsffg-pull-force-light",
       img: `systems/starwarsffg/images/dice/${CONFIG.FFG.theme}/lightside.png`,
       name: "SWFFG.Status.PullOfTheForce.Light",
-      changes: allSkillChanges['light'],
-      // V14's strict ActiveEffectTypeDataModel strips unknown `system` keys, so the
-      // per-roll/per-combat duration marker lives in flags (free-form) to survive creation.
+      changes: [],
       flags: {
         starwarsffg: {
-          duration: "once",
+          duration: "forcePower",
         },
       }
     });
@@ -1613,10 +1625,16 @@ Hooks.on("renderChatMessageHTML", async (app, html, messageData) => {
     BondInvocation.bindChatMessage(app, html);
     DestinyReroll.bindChatMessage(app, html);
     ImprovisedDetonation.bindChatMessage(app, html);
+    ImprovisedWeapons.bindChatMessage(app, html);
     SpendResults.bindChatMessage(app, html);
     ForcePoints.bindChatMessage(app, html);
     bindCritAutomationCard(app, html);
     EncounterRecovery.bindCard(app, html);
+    TalentCombat.decorateCritCard(app, html);
+    if (TalentAutomation.enabled) TalentAttacks.decorateCritCard(app, html);
+    TalentActions.bindChatMessage(app, html);
+    TalentRerolls.bindChatMessage(app, html);
+    TalentReactions.bindChatMessage(app, html);
   } catch (err) {
     CONFIG.logger.warn("Failed to decorate a chat message with the table tools", err);
   }
@@ -2144,8 +2162,19 @@ Hooks.once("ready", async () => {
   // Display Destiny Pool
   let destinyPool = { light: game.settings.get("starwarsffg", "dPoolLight"), dark: game.settings.get("starwarsffg", "dPoolDark") };
 
-  // The house-rule Destiny Point spends that are limited per session, as a localization key suffix.
-  const sessionLimits = [BondInvocation.enabled && "Bonds", DestinyReroll.enabled && "Rerolls"].filter(Boolean).join("");
+  // What a new session resets or rolls: the per-session Destiny Point spends and talents (one
+  // session id, helpers/destiny-session.js), Flyn's Echo, and the dice passed on out of combat that
+  // nobody rolled (helpers/passed-dice.js).
+  const sessionLimits = BondInvocation.enabled || DestinyReroll.enabled || TalentUses.enabled;
+  const sessionTools = sessionLimits || FlynsEcho.enabled || SpendResults.enabled;
+  const startSession = async ({ notify = false } = {}) => {
+    if (sessionLimits) await DestinySession.reset();
+    await PassedDice.clear();
+    if (FlynsEcho.enabled) await FlynsEcho.rollSession();
+    if (notify) ui.notifications.info(game.i18n.localize("SWFFG.DestinySession.NewSessionDone"));
+  };
+  // Ending an encounter that is not a combat: encounter talents, Flyn's Echo, strain recovery.
+  const encounterTools = EncounterRecovery.endable;
 
   // future functionality to allow multiple menu items to be passed to destiny pool
   const defaultDestinyMenu = [
@@ -2174,9 +2203,10 @@ Hooks.once("ready", async () => {
           content: messageText,
         });
 
-        // Rolling for destiny is how a session starts, so bonds and Destiny Rerolls come back with it.
-        if (sessionLimits) {
-          DestinySession.reset().catch((err) => CONFIG.logger.warn("Failed to start a new destiny session", err));
+        // Rolling for destiny is how a session starts: bonds, Destiny Rerolls and session talents come
+        // back with it, and Flyn's Echo is rolled.
+        if (sessionTools) {
+          startSession().catch((err) => CONFIG.logger.warn("Failed to start a new destiny session", err));
         }
       },
       minimumRole: CONST.USER_ROLES.GAMEMASTER,
@@ -2193,12 +2223,21 @@ Hooks.once("ready", async () => {
       minimumRole: CONST.USER_ROLES.PLAYER,
     },
   ];
-  if (sessionLimits) {
+  if (sessionTools) {
     // For tables that start a session without rolling for destiny.
     defaultDestinyMenu.push({
-      name: game.i18n.localize(`SWFFG.DestinySession.Reset.${sessionLimits}`),
+      name: game.i18n.localize("SWFFG.DestinySession.NewSession"),
       icon: '<i class="fa-solid fa-rotate-left"></i>',
-      callback: () => DestinySession.reset({ notify: game.i18n.localize("SWFFG.DestinySession.Reset.Done") }),
+      callback: () => startSession({ notify: true }).catch((err) => CONFIG.logger.warn("Failed to start a new session", err)),
+      minimumRole: CONST.USER_ROLES.GAMEMASTER,
+    });
+  }
+  if (encounterTools) {
+    // A combat ending does this by itself (helpers/encounter-recovery.js).
+    defaultDestinyMenu.push({
+      name: game.i18n.localize("SWFFG.EncounterRecovery.End.MenuEntry"),
+      icon: '<i class="fa-solid fa-flag-checkered"></i>',
+      callback: () => EncounterRecovery.endEncounter({ confirm: true }).catch((err) => CONFIG.logger.warn("Failed to end the encounter", err)),
       minimumRole: CONST.USER_ROLES.GAMEMASTER,
     });
   }
@@ -2217,7 +2256,9 @@ Hooks.once("ready", async () => {
   SpendResults.register();
   BondInvocation.register();
   DestinyReroll.register();
+  TalentRerolls.register();
   ImprovisedDetonation.register();
+  ImprovisedWeapons.register();
   CharacterPilot.register();
   RelationshipWeb.register();
   registerCombatCarousel();
@@ -2229,6 +2270,11 @@ Hooks.once("ready", async () => {
   IonRules.register();
   Hazards.register();
   TalentUses.register();
+  TalentAutomation.register();
+  TalentCombat.register();
+  TalentAttacks.register(TalentAutomation.enabled);
+  TalentActions.register();
+  TalentReactions.register();
   ForceDuel.register();
 
   if (game.settings.get("starwarsffg", "useGenericSlots")) {

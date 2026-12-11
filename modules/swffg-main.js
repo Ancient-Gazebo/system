@@ -106,6 +106,7 @@ import TalentCombat from "./helpers/talent-combat.js";
 import TalentActions from "./helpers/talent-actions.js";
 import TalentReactions from "./helpers/talent-reactions.js";
 import TalentRerolls from "./helpers/talent-rerolls.js";
+import Caretaker from "./helpers/caretaker.js";
 import TalentAttacks from "./helpers/talent-attacks.js";
 import ForceDuel from "./apps/force-duel.js";
 import NpcGenerator from "./apps/npc-generator.js";
@@ -1634,6 +1635,7 @@ Hooks.on("renderChatMessageHTML", async (app, html, messageData) => {
     if (TalentAutomation.enabled) TalentAttacks.decorateCritCard(app, html);
     TalentActions.bindChatMessage(app, html);
     TalentRerolls.bindChatMessage(app, html);
+    Caretaker.bindChatMessage(app, html);
     TalentReactions.bindChatMessage(app, html);
   } catch (err) {
     CONFIG.logger.warn("Failed to decorate a chat message with the table tools", err);
@@ -2257,6 +2259,7 @@ Hooks.once("ready", async () => {
   BondInvocation.register();
   DestinyReroll.register();
   TalentRerolls.register();
+  Caretaker.register();
   ImprovisedDetonation.register();
   ImprovisedWeapons.register();
   CharacterPilot.register();

@@ -89,6 +89,10 @@ const APPLY_EVENT = "ffgApplyToTarget";
  * @param {number} [op.strain]  For "medicine": strain healed (never below zero).
  * @param {?number} [op.encounter] For "medicine": the encounter the patient was treated in, recorded
  *   in `flags.starwarsffg.recovery.medicine` with the healing (see encounter-recovery.js).
+ * @param {?string} [op.healer] For "medicine": the healer's key, when the treatment healed something; added
+ *   to `flags.starwarsffg.recovery.healedBy` for the encounter (Caretaker, helpers/caretaker.js).
+ * @param {boolean} [op.caretaker] For "medicine": an out-of-combat Caretaker repeat, recorded in
+ *   `flags.starwarsffg.recovery.caretaker` for the encounter.
  * @param {string} [op.kind]    For "next-check": boost / setback / upgradeAbility / upgradeDifficulty.
  * @param {number} [op.amount]  For "next-check": how many stacks to add.
  * @param {object} [op.status]  For "status": the spec handed to applyStatusLocal.
@@ -142,7 +146,17 @@ async function performApply(actor, op) {
     };
     heal("wounds", op.wounds);
     heal("strain", op.strain);
-    if (op.encounter !== undefined && op.encounter !== null) update["flags.starwarsffg.recovery.medicine"] = Number(op.encounter);
+    if (op.encounter !== undefined && op.encounter !== null) {
+      const encounter = Number(op.encounter);
+      update["flags.starwarsffg.recovery.medicine"] = encounter;
+      // Caretaker (helpers/caretaker.js): who healed the patient this encounter, and its out-of-combat repeat
+      if (op.healer) {
+        const record = actor.flags?.starwarsffg?.recovery?.healedBy;
+        const healers = Number(record?.encounter) === encounter && Array.isArray(record?.healers) ? record.healers : [];
+        update["flags.starwarsffg.recovery.healedBy"] = { encounter, healers: [...new Set([...healers, String(op.healer)])] };
+      }
+      if (op.caretaker) update["flags.starwarsffg.recovery.caretaker"] = encounter;
+    }
     if (Object.keys(update).length) await actor.update(update);
   } else if (op.type === "kill-minion") {
     await killMinion(actor);

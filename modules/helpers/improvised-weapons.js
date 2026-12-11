@@ -285,7 +285,12 @@ export default class ImprovisedWeapons {
     if (actor.verifyEditModeIsNotEnabled && !actor.verifyEditModeIsNotEnabled()) return;
     const { DialogV2 } = foundry.applications.api;
     const ack = this.talents(actor).anythingCanKill;
-    const qualityOptions = ACK_QUALITIES.map((quality) => `<option value="${quality.key}">${escapeHTML(`${game.i18n.localize(`SWFFG.Qualities.Name.${quality.key}`)} ${quality.rank}`)}</option>`).join("");
+    // "None" first: a quality only comes from the check, so picking one swaps Add to Sheet for the roll
+    // (Add to Sheet used to take the dialog with a quality picked and quietly build a plain weapon).
+    const qualityOptions = [
+      `<option value="">${tl("Add.NoQuality")}</option>`,
+      ...ACK_QUALITIES.map((quality) => `<option value="${quality.key}">${escapeHTML(`${game.i18n.localize(`SWFFG.Qualities.Name.${quality.key}`)} ${quality.rank}`)}</option>`),
+    ].join("");
     const content = `<div class="ffg-improvised-dialog">
         <p class="ffg-improvised-note">${tl("Add.Hint")}</p>
         <div class="ffg-improvised-sizes">${this._sizeRows()}</div>
@@ -295,6 +300,7 @@ export default class ImprovisedWeapons {
             ? `<div class="ffg-improvised-ack">
                 <p class="ffg-improvised-note">${tl("Add.AnythingCanKill", { difficulty: game.i18n.localize("SWFFG.DifficultyAverage") })}</p>
                 <div class="ffg-improvised-row"><label>${tl("Add.Quality")}</label><select name="quality">${qualityOptions}</select></div>
+                <p class="ffg-improvised-note">${tl("Add.QualityHint")}</p>
               </div>`
             : ""
         }
@@ -304,12 +310,22 @@ export default class ImprovisedWeapons {
       return {
         size: root.querySelector("[name=size]:checked")?.value ?? "small",
         name: root.querySelector("[name=name]")?.value ?? "",
-        quality: root.querySelector("[name=quality]")?.value ?? ACK_QUALITIES[0].key,
+        quality: root.querySelector("[name=quality]")?.value ?? "",
       };
     };
     const buttons = [{ action: "add", icon: "fa-solid fa-plus", label: t("Add.Add"), default: true, callback: (_e, _b, dialog) => ({ mode: "add", ...read(dialog) }) }];
-    if (ack) buttons.push({ action: "fashion", icon: "fa-solid fa-dice-d20", label: t("Add.Fashion"), callback: (_e, _b, dialog) => ({ mode: "fashion", ...read(dialog) }) });
+    if (ack) buttons.push({ action: "fashion", icon: "fa-solid fa-dice-d20", label: t("Add.Fashion"), disabled: true, callback: (_e, _b, dialog) => ({ mode: "fashion", ...read(dialog) }) });
     buttons.push({ action: "cancel", icon: "fa-solid fa-times", label: game.i18n.localize("SWFFG.ApplyDamage.Cancel") });
+
+    // With a quality picked only the roll can make the weapon; with none, only Add to Sheet.
+    const syncButtons = (dialog) => {
+      const root = dialog.element;
+      const picked = Boolean(root?.querySelector("[name=quality]")?.value);
+      const add = root?.querySelector("button[data-action=add]");
+      const fashion = root?.querySelector("button[data-action=fashion]");
+      if (add) add.disabled = picked;
+      if (fashion) fashion.disabled = !picked;
+    };
 
     const choice = await DialogV2.wait({
       window: { title: t("Add.Title", { actor: actor.name }), icon: "fa-solid fa-wine-bottle" },
@@ -318,9 +334,16 @@ export default class ImprovisedWeapons {
       content,
       buttons,
       rejectClose: false,
+      render: (_event, dialog) => {
+        dialog.element.querySelector("[name=quality]")?.addEventListener("change", () => syncButtons(dialog));
+        syncButtons(dialog);
+      },
     });
     if (!choice || typeof choice !== "object" || !SIZE_KEYS.includes(choice.size)) return;
-    if (choice.mode === "fashion") return this.rollAnythingCanKill(actor, choice);
+    if (choice.mode === "fashion") {
+      if (!ACK_QUALITIES.some((quality) => quality.key === choice.quality)) return;
+      return this.rollAnythingCanKill(actor, choice);
+    }
     const data = await this.weaponData(choice.size, { name: choice.name });
     const [item] = await actor.createEmbeddedDocuments("Item", [data]);
     if (item) ui.notifications.info(t("Added", { name: item.name, actor: actor.name }));

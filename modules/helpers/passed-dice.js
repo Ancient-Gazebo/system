@@ -143,6 +143,7 @@ export default class PassedDice {
       else if (grant.kind === "upgradeAbility") copy.upgrade(1);
       else if (grant.kind === "upgradeDifficulty") copy.upgradeDifficulty(1);
       else if (grant.kind === "difficulty") copy.difficulty += 1;
+      else if (grant.kind === "advantage") copy.advantage += 1;
     }
     return copy;
   }

@@ -15,8 +15,20 @@ import FirstStrike from "../helpers/first-strike.js";
 import FlynsEcho from "../helpers/flyns-echo.js";
 import PassedDice from "../helpers/passed-dice.js";
 import ImprovisedWeapons from "../helpers/improvised-weapons.js";
+import Caretaker from "../helpers/caretaker.js";
 import { actionStrainDue, adjustRollPool, chargeActionStrain } from "../helpers/crit-automation.js";
 import { applyToTargetActor, forcePowerEffectIds, onceEffectIds } from "../helpers/gm-bridge.js";
+import { skillKeyIn } from "../helpers/skill-keys.js";
+
+/**
+ * The per-skill dice fields Active Effects write (ActorFFG.SKILL_DICE_FIELDS, without damage), which
+ * DiceHelpers.buildSkillPool reads into a pool. Those that are added to the pool as they are; the
+ * pairs that cancel are netted in RollBuilderFFG#_syncSkillDice the way buildSkillPool nets them.
+ */
+const SKILL_DICE = ["boost", "setback", "remsetback", "force", "advantage", "dark", "light", "failure", "threat", "success", "triumph", "despair", "upgrades", "downgradeAbility", "difficulty", "decreaseDifficulty", "upgradeDifficulty", "downgradeDifficulty"];
+const SKILL_DICE_ADDED = ["boost", "setback", "remsetback", "force", "advantage", "dark", "light", "failure", "threat", "success", "triumph", "despair"];
+/** Dice, which never go below zero; the rest are symbols, which a modifier may make negative. */
+const SKILL_DICE_COUNTED = new Set(["boost", "setback", "remsetback", "force"]);
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
@@ -112,6 +124,108 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
     // no challenge die in `this.dicePool` to convert -- it has to reduce the
     // number of upgrades applied on top of it instead. See _applyDifficultyUpgrade.
     this._adversaryDowngrades = 0;
+    /**
+     * The rolled skill's dice fields as the pool was built from them. A status put on (or taken off)
+     * the roller while the dialog is open - the GM granting an advantage as the player is about to
+     * roll - changes the skill, not this pool, and the Roll button then used the status up without
+     * its dice. {@link RollBuilderFFG#_syncSkillDice} adds the difference.
+     */
+    this._statusSkill = rollOptions?.skillKey ?? this.profile?.skillKey ?? null;
+    this._skillDice = this._readSkillDice();
+  }
+
+  /** The actor rolling, when the dialog has one. */
+  _roller() {
+    const actor = this.roll.data?.document;
+    return actor instanceof Actor ? actor : null;
+  }
+
+  /** The key of the skill the pool was built from, in the roller's skill list; null when unknown. */
+  _rolledSkillKey(skills) {
+    const name = this.roll.skillName;
+    for (const candidate of [this._statusSkill, name ? game.i18n.localize(name) : null, name]) {
+      if (!candidate) continue;
+      const key = skillKeyIn(skills, candidate);
+      if (key && skills[key]) return key;
+    }
+    return null;
+  }
+
+  /** @returns {?{key: string, values: object}} the rolled skill's dice fields now */
+  _readSkillDice() {
+    const skills = this._roller()?.system?.skills;
+    if (!skills || typeof skills !== "object") return null;
+    const key = this._rolledSkillKey(skills);
+    if (!key) return null;
+    const skill = skills[key];
+    return { key, values: Object.fromEntries(SKILL_DICE.map((field) => [field, Number(skill?.[field]) || 0])) };
+  }
+
+  /**
+   * Lay over the pool whatever the roller's rolled skill gained or lost since the pool was built (or
+   * last synced), leaving the dice adjusted by hand in the dialog alone.
+   * @returns {boolean} whether the pool changed
+   */
+  _syncSkillDice() {
+    const before = this._skillDice;
+    const now = this._readSkillDice();
+    this._skillDice = now;
+    if (!before || !now || before.key !== now.key) return false;
+    const delta = (field) => now.values[field] - before.values[field];
+    const pool = this.dicePool;
+    let changed = false;
+    for (const field of SKILL_DICE_ADDED) {
+      const change = delta(field);
+      if (!change) continue;
+      const value = (Number(pool[field]) || 0) + change;
+      pool[field] = SKILL_DICE_COUNTED.has(field) ? Math.max(0, value) : value;
+      changed = true;
+    }
+    const difficulty = delta("difficulty") - delta("decreaseDifficulty");
+    if (difficulty) {
+      pool.difficulty = Math.max(0, (Number(pool.difficulty) || 0) + difficulty);
+      changed = true;
+    }
+    const upgrades = delta("upgrades") - delta("downgradeAbility");
+    if (upgrades) {
+      pool.upgrades = (Number(pool.upgrades) || 0) + upgrades;
+      pool.upgrade(upgrades);
+      changed = true;
+    }
+    const upgradeDifficulty = delta("upgradeDifficulty") - delta("downgradeDifficulty");
+    if (upgradeDifficulty) {
+      pool.upgradeDifficulty(upgradeDifficulty);
+      changed = true;
+    }
+    return changed;
+  }
+
+  /** Follow the roller's Active Effects and data while the dialog is open (see _syncSkillDice). */
+  _watchRoller() {
+    if (this._rollerHookIds) return;
+    const roller = this._roller();
+    if (!roller) return;
+    // core prepares the actor's data around these hooks, so the skill is read once they have all run
+    const refresh = () => setTimeout(() => {
+      // stopped once Roll is pressed: the roll itself then uses the status up, which must not take
+      // its dice back out of the pool being rolled
+      if (!this._rollerHookIds || !this.rendered || !this._syncSkillDice()) return;
+      const current = $(this.element);
+      this._initializeInputs(current);
+      this._syncAdversaryButtons(current);
+    }, 0);
+    const owner = (doc) => (doc instanceof Actor ? doc : doc?.parent instanceof Actor ? doc.parent : doc?.parent?.parent);
+    const concerned = (doc) => {
+      const actor = owner(doc);
+      if (actor && (actor === roller || actor.uuid === roller.uuid)) refresh();
+    };
+    this._rollerHookIds = ["createActiveEffect", "updateActiveEffect", "deleteActiveEffect", "updateActor", "updateItem"].map((hook) => [hook, Hooks.on(hook, concerned)]);
+  }
+
+  /** Stop following the roller (the dialog is rolling or closing). */
+  _unwatchRoller() {
+    for (const [hook, id] of this._rollerHookIds ?? []) Hooks.off(hook, id);
+    this._rollerHookIds = null;
   }
 
   /**
@@ -324,6 +438,8 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
     IonRules.decorateRollBuilder(this, html);
 
     this._refreshAdversary(html);
+    // a status put on the roller while the dialog is open reaches the pool
+    this._watchRoller();
     // one listener per dialog, however many times it renders
     if (this._adversaryHookId) Hooks.off("targetToken", this._adversaryHookId);
     this._adversaryHookId = Hooks.on("targetToken", (user) => {
@@ -338,6 +454,11 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       // ApplicationV2 port no longer wires form submission, so stop the
       // default submit and close the dialog explicitly once the roll is sent.
       event.preventDefault();
+      // anything the roller's skill gained since the last refresh (that one runs a tick after the change),
+      // then no more: `rollPool` below is often this.dicePool itself, and using the one-time statuses up
+      // further down would otherwise take their dice back out of it before it is rolled
+      this._syncSkillDice();
+      this._unwatchRoller();
       // Snapshot the pool to roll NOW, synchronously, before any of the awaits
       // below. In Adversary mode this returns a clone of the base pool upgraded by
       // the targeted Adversary's ranks; in Base mode it returns this.dicePool as-is.
@@ -460,14 +581,20 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       }
 
 
+      // Caretaker's reroll (helpers/caretaker.js), read before the one-time statuses are used up below
+      let caretakerFlags = {};
       try {
         // Remove one-time status effects. A player rolling a pool sent for an actor they do not own
         // cannot delete them, so the active GM does it for them (helpers/gm-bridge.js).
         const roller = this.roll.data?.document;
         // Flyn's Echo, laid over a check with Force dice, is used up by it (helpers/flyns-echo.js)
         const echoUsed = roller instanceof Actor && !!FlynsEcho.appliedTo(rollPool) && forcePowerEffectIds(roller).length > 0;
-        if (roller instanceof Actor && (onceEffectIds(roller).length || echoUsed)) {
-          await applyToTargetActor(roller, { type: "roll-costs", onceEffects: true, forcePowerEffects: echoUsed });
+        // The one-time statuses add to skills, so a Force power's own roll (Force dice only, no skill)
+        // gets none of their dice: it leaves them for the next check instead of using them up.
+        const usesOnce = roller instanceof Actor && this.roll.item?.type !== "forcepower" && onceEffectIds(roller).length > 0;
+        if (usesOnce) caretakerFlags = Caretaker.messageFlags(roller);
+        if (usesOnce || echoUsed) {
+          await applyToTargetActor(roller, { type: "roll-costs", onceEffects: usesOnce, forcePowerEffects: echoUsed });
         }
       } catch (error) {
         CONFIG.logger.warn(`Caught error in roller: ${error}`);
@@ -570,6 +697,8 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
             ...TalentOptions.messageFlags(this),
             // Finish the Fight (Improved)'s Critical bonus, for Apply Crit
             ...TalentCombat.messageFlags(this),
+            // Caretaker: the roller may reroll two positive dice of this check
+            ...caretakerFlags,
             attack: {
               targets: Array.from(game.user.targets ?? []).map((token) => token.document?.uuid).filter(Boolean),
               autofire: this._autoFire,
@@ -740,6 +869,9 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
         return;
       }
       this.dicePool = adjustRollPool(rolled.dicePool, { actor: this.roll.data?.document, item: this.roll.item });
+      // the rebuilt pool holds the new skill's dice as they are now
+      this._statusSkill = rolled.profile?.skill ?? this._statusSkill;
+      this._skillDice = this._readSkillDice();
       // Declared Auto-fire is a choice made in this dialog, not part of the assembled pool, so the
       // rebuild has just dropped its difficulty die.
       if (this._autoFire && !TalentTactics.ignoresAutoFire(this.roll.data?.document)) this.dicePool.difficulty += 1;
@@ -1014,6 +1146,7 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       Hooks.off("targetToken", this._adversaryHookId);
       this._adversaryHookId = null;
     }
+    this._unwatchRoller();
     return super.close(options);
   }
 

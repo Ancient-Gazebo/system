@@ -28,6 +28,7 @@
  */
 import DiceHelpers from "./dice-helpers.js";
 import EncounterRecovery from "./encounter-recovery.js";
+import Caretaker from "./caretaker.js";
 import SpendResults from "./spend-results.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
@@ -433,6 +434,7 @@ export default class Medicine {
       const notes = [];
       let difficulty = null;
       let blocked = !patient;
+      let caretaker = false;
       if (patient && mode === "wounds") {
         difficulty = this.woundDifficulty(patient, { self, noKit });
         const wounds = patient.system.stats.wounds;
@@ -440,8 +442,16 @@ export default class Medicine {
         reasons.push(game.i18n.localize(n(wounds.value) > n(wounds.max) ? "SWFFG.Medicine.Reason.Over" : n(wounds.value) > n(wounds.max) / 2 ? "SWFFG.Medicine.Reason.AboveHalf" : "SWFFG.Medicine.Reason.HalfOrLess"));
         if (n(wounds.value) <= 0 && strain <= 0) notes.push(game.i18n.format("SWFFG.Medicine.Errors.Healthy", { name: patient.name }));
         if (EncounterRecovery.used(patient, "medicine")) {
-          notes.push(game.i18n.format("SWFFG.EncounterRecovery.Already.Medicine", { name: patient.name }));
-          if (!game.user.isGM) blocked = true;
+          // Caretaker: the healer who healed this patient may treat it again, for strain only
+          const care = Caretaker.repeat(healer, patient);
+          caretaker = care.ok;
+          if (care.ok) {
+            notes.push(game.i18n.format(care.outOfCombat ? "SWFFG.Caretaker.Note.OutOfCombat" : "SWFFG.Caretaker.Note.InCombat", { name: patient.name }));
+          } else {
+            notes.push(game.i18n.format("SWFFG.EncounterRecovery.Already.Medicine", { name: patient.name }));
+            if (care.reason === "UsedOutOfCombat") notes.push(game.i18n.format("SWFFG.Caretaker.Note.Used", { name: patient.name }));
+            if (!game.user.isGM) blocked = true;
+          }
         }
       } else if (patient) {
         const crit = patient.items.get(critSelect.value);
@@ -478,7 +488,8 @@ export default class Medicine {
       // patient with a strain track)
       const talents = [];
       if (patient && mode === "wounds") {
-        if (bonus.wounds) talents.push(game.i18n.format(names.wounds === "Machine Mender" ? "SWFFG.Medicine.Talent.MachineMender" : "SWFFG.Medicine.Talent.Surgeon", { rank: bonus.wounds }));
+        // a Caretaker repeat heals no wounds, so Surgeon / Machine Mender add nothing to it
+        if (bonus.wounds && !caretaker) talents.push(game.i18n.format(names.wounds === "Machine Mender" ? "SWFFG.Medicine.Talent.MachineMender" : "SWFFG.Medicine.Talent.Surgeon", { rank: bonus.wounds }));
         if (bonus.strain && strainTrack(patient, false) === "strain") talents.push(game.i18n.format("SWFFG.Medicine.Talent.Physician", { rank: bonus.strain }));
       }
       talentView.hidden = !talents.length;
@@ -531,6 +542,7 @@ export default class Medicine {
 
     let difficulty;
     let override = false;
+    let caretaker = null;
     let crit = null;
     if (choice.mode === "crit") {
       crit = patient.items.get(choice.critId);
@@ -550,8 +562,14 @@ export default class Medicine {
       }
       difficulty = this.critDifficulty(crit, options);
     } else {
-      override = EncounterRecovery.used(patient, "medicine");
-      if (!(await EncounterRecovery.allow(patient, "medicine"))) return;
+      // Caretaker: a repeat by the healer who healed this patient, for strain only (helpers/caretaker.js)
+      const care = Caretaker.repeat(healer, patient);
+      if (care.ok) {
+        caretaker = { outOfCombat: care.outOfCombat };
+      } else {
+        override = EncounterRecovery.used(patient, "medicine");
+        if (!(await EncounterRecovery.allow(patient, "medicine"))) return;
+      }
       difficulty = this.woundDifficulty(patient, options);
     }
 
@@ -564,7 +582,7 @@ export default class Medicine {
     const flavor = crit
       ? game.i18n.format(`SWFFG.Medicine.Flavor.Critical${flavorKey}`, { crit: crit.name, patient: patientName })
       : game.i18n.format(`SWFFG.Medicine.Flavor.Wounds${flavorKey}`, { patient: patientName });
-    const plan = { patientUuid: patient.uuid, mode: crit ? "crit" : "wounds", critId: crit?.id ?? null, override, method };
+    const plan = { patientUuid: patient.uuid, mode: crit ? "crit" : "wounds", critId: crit?.id ?? null, override, method, caretaker };
 
     await DiceHelpers.displayRollDialog(
       await healer.sheet.getData(),
@@ -609,8 +627,15 @@ export default class Medicine {
       return post(game.i18n.format("SWFFG.Medicine.Result.CritFailed", { crit: crit.name, patient: name, days: RETRY_DAYS }));
     }
 
-    // A second dialog opened before the first was rolled gets no second treatment.
-    if (!plan.override && EncounterRecovery.used(patient, "medicine")) {
+    // A second dialog opened before the first was rolled gets no second treatment (nor a second
+    // out-of-combat Caretaker repeat).
+    let caretaker = plan.caretaker ? Caretaker.repeat(healer, patient) : null;
+    if (plan.caretaker && !caretaker.ok) {
+      // the encounter ended while the roll dialog was open: no longer a repeat, an ordinary treatment
+      if (!EncounterRecovery.used(patient, "medicine")) caretaker = null;
+      else return post(game.i18n.format(caretaker.reason === "UsedOutOfCombat" ? "SWFFG.Caretaker.Note.Used" : "SWFFG.EncounterRecovery.Already.Medicine", { name }));
+    }
+    if (!plan.override && !plan.caretaker && EncounterRecovery.used(patient, "medicine")) {
       return post(game.i18n.format("SWFFG.EncounterRecovery.Already.Medicine", { name }));
     }
     const stats = patient.system?.stats ?? {};
@@ -618,14 +643,23 @@ export default class Medicine {
     const strain = strainTrack(patient, false) === "strain" ? Math.max(0, n(stats.strain?.value)) : 0;
     // Surgeon and Physician add to a check that succeeds
     const bonus = successes >= 1 ? this.talentBonus(healer, plan.method) : { wounds: 0, strain: 0 };
-    const healWounds = Math.min(successes + bonus.wounds, wounds);
-    const surgeonWounds = healWounds - Math.min(successes, wounds);
+    // a Caretaker repeat restores strain only: no wounds from successes or Surgeon
+    const healWounds = caretaker ? 0 : Math.min(successes + bonus.wounds, wounds);
+    const surgeonWounds = caretaker ? 0 : healWounds - Math.min(successes, wounds);
     // Physician's strain first, so the fewest advantages are used up; the rest stay on the card
     const physicianStrain = Math.min(bonus.strain, strain);
     const advantageStrain = Math.min(advantages, strain - physicianStrain);
     const healStrain = physicianStrain + advantageStrain;
     const encounter = game.settings.get("starwarsffg", SETTING) && EncounterRecovery.tracked ? EncounterRecovery.current : null;
-    const applied = await applyToTargetActor(patient, { type: "medicine", wounds: healWounds, strain: healStrain, encounter });
+    const applied = await applyToTargetActor(patient, {
+      type: "medicine",
+      wounds: healWounds,
+      strain: healStrain,
+      encounter,
+      // who healed the patient, for Caretaker's repeats; and the out-of-combat repeat used up
+      healer: healWounds + healStrain > 0 ? Caretaker.healerKey(healer) : null,
+      caretaker: Boolean(caretaker?.outOfCombat),
+    });
     if (!applied) return;
     if (advantageStrain > 0) await this._spendAdvantages(message, advantageStrain, name);
 
@@ -642,6 +676,14 @@ export default class Medicine {
       ? game.i18n.format("SWFFG.Medicine.Result.Healed", { patient: name, healed: parts.join(game.i18n.localize("SWFFG.Medicine.Result.And")) })
       : game.i18n.format("SWFFG.Medicine.Result.Nothing", { patient: name });
     await post(text);
+    // Caretaker: a repeat that succeeds lets the patient reroll two positive dice on their next check
+    if (caretaker && successes >= 1) {
+      try {
+        if (await Caretaker.grant(healer, patient)) await post(game.i18n.format("SWFFG.Caretaker.Granted", { name, count: 2 }));
+      } catch (err) {
+        CONFIG.logger?.warn?.("Caretaker: could not give the reroll", err);
+      }
+    }
     // Knowledgeable Healing: a Destiny Point for more wounds healed (helpers/talent-reactions.js)
     if (healWounds > 0) {
       try {

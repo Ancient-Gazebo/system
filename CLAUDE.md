@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `5.0.11`, compatibility minimum 13 /
+(`system.json`: id `starwarsffg`, version `5.0.12`, compatibility minimum 13 /
 verified `"14.370"` — it runs on **both V13 and V14**). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -188,7 +188,12 @@ on purpose — they are not build output to be regenerated.
     encounter, recorded on the actor when the check is rolled; the end-of-encounter
     card), `helpers/medicine.js` (Medicine on wounds or a Critical Injury, with the
     healer's Surgeon / Physician ranks read from `actor.talentList`; writes to
-    other players' characters go through the GM bridge) and `helpers/range-bands.js`
+    other players' characters go through the GM bridge; the "medicine" op also records
+    who healed the patient, `flags.starwarsffg.recovery.healedBy`, for
+    `helpers/caretaker.js`: the homebrew Caretaker talent's strain-only repeat
+    treatments and the `caretaker-reroll` "once" marker, which the roll builder turns
+    into a card flag and a Reroll Dice button that rerolls up to two positive dice of
+    the stored roll and recounts `ffg` from the faces and `addedResults`) and `helpers/range-bands.js`
     (edge-to-edge distance in scene units, per-scene band sizes as a scene flag set
     in Scene Config, the range rings, and the measured difficulty `rollSkill` /
     `rollItem` open weapon attacks at; ship weapons are left alone).

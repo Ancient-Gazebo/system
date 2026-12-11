@@ -425,7 +425,7 @@ export default class RollRequestApp extends HandlebarsApplicationMixin(Applicati
       { name: label, type: "skill" },
       request.label || undefined,
       undefined,
-      { rollMode: request.rollMode }
+      { rollMode: request.rollMode, skillKey: rolled.profile?.skill }
     );
   }
 

@@ -314,6 +314,8 @@ export default class DiceHelpers {
       // rows that carry a roll button, and the only ones the stored override is ever read back for.
       canStore: Boolean(item?.setFlag) && ["weapon", "shipweapon"].includes(item.type),
       baseSkillKey: rolled.profile.baseSkill,
+      // the skill entry the pool was built from, which the dialog keeps following (RollBuilderFFG#_syncSkillDice)
+      skillKey: rolled.profile.skill,
       selectedSkill: stored.skill ?? "",
       selectedCharacteristic: stored.characteristic ?? "",
       // Open the control by default when a substitution is already in force, so it is never in
@@ -726,12 +728,42 @@ export function get_dice_pool(actor_id, skill_name, incoming_roll, item = null, 
   // Upgrade" total as ability upgrades (the crew/vehicle callers apply weapon-borne upgrades
   // themselves via applySkillModifiers), and turning it on would silently change every vehicle
   // roll. The field is still carried on the pool, exactly as before.
-  return DiceHelpers.buildSkillPool({
+  const pool = DiceHelpers.buildSkillPool({
     skill,
     characteristic,
     incoming: incoming_roll,
     consumeUpgrades: false,
   });
+  // A status's upgrades are the exception: Upgrade (Next Check) / (This Combat) on a gunner were
+  // used up by the roll without ever reaching it.
+  pool.upgrade(statusSkillUpgrades(actor, resolved_skill_name));
+  return pool;
+}
+
+/**
+ * The ability upgrades (less downgrades) a skill gets from the actor's statuses alone - not from
+ * talents, gear or other modifiers. Each status counts once per stack (ActiveEffectFFG#getStackCount).
+ * @param {?Actor} actor
+ * @param {string} skillKey
+ * @returns {number}
+ */
+export function statusSkillUpgrades(actor, skillKey) {
+  if (!actor?.effects || !skillKey) return 0;
+  const up = `system.skills.${skillKey}.upgrades`;
+  const down = `system.skills.${skillKey}.downgradeAbility`;
+  let total = 0;
+  for (const effect of actor.effects) {
+    if (!effect.statuses?.size || !effect.active) continue;
+    let sum = 0;
+    // `_source.changes` reads the stored list on V13 and V14 alike (V14 keeps it at system.changes)
+    for (const change of effect._source?.changes ?? []) {
+      const value = Number(change?.value) || 0;
+      if (change?.key === up) sum += value;
+      else if (change?.key === down) sum -= value;
+    }
+    if (sum) total += sum * (effect.getStackCount?.() ?? 1);
+  }
+  return Math.trunc(total);
 }
 
 /**

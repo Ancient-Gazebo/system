@@ -317,14 +317,20 @@ export default class ImprovisedWeapons {
     if (ack) buttons.push({ action: "fashion", icon: "fa-solid fa-dice-d20", label: t("Add.Fashion"), disabled: true, callback: (_e, _b, dialog) => ({ mode: "fashion", ...read(dialog) }) });
     buttons.push({ action: "cancel", icon: "fa-solid fa-times", label: game.i18n.localize("SWFFG.ApplyDamage.Cancel") });
 
-    // With a quality picked only the roll can make the weapon; with none, only Add to Sheet.
+    // With a quality picked only the roll can make the weapon; with none, only Add to Sheet. The button
+    // that cannot be used is hidden, not just disabled: the Space Opera theme draws a disabled button
+    // exactly like an enabled one, so a disabled Add to Sheet looked like it silently did nothing.
+    // (Inline display, since the theme's own display rule would beat the `hidden` attribute.)
     const syncButtons = (dialog) => {
       const root = dialog.element;
       const picked = Boolean(root?.querySelector("[name=quality]")?.value);
-      const add = root?.querySelector("button[data-action=add]");
-      const fashion = root?.querySelector("button[data-action=fashion]");
-      if (add) add.disabled = picked;
-      if (fashion) fashion.disabled = !picked;
+      const show = (button, on) => {
+        if (!button) return;
+        button.disabled = !on;
+        button.style.display = on ? "" : "none";
+      };
+      show(root?.querySelector("button[data-action=add]"), !picked);
+      show(root?.querySelector("button[data-action=fashion]"), picked);
     };
 
     const choice = await DialogV2.wait({
@@ -720,24 +726,45 @@ export default class ImprovisedWeapons {
     if (!content || content.querySelector(".ffg-improvised-actions")) return;
     const actions = document.createElement("div");
     actions.className = "ffg-chat-actions ffg-improvised-actions";
+    // Clicked through the page-wide capture listener (register): a listener bound here is lost when the
+    // card's dice symbols are redrawn after this hook, which on a slow table left the button dead.
     const button = document.createElement("button");
     button.type = "button";
+    button.className = "ffg-improvised-fashion";
     button.innerHTML = `<i class="fa-solid fa-wine-bottle"></i> ${loc("SWFFG.ImprovisedWeapon.AnythingCanKill.Button")}`;
-    button.addEventListener("click", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      this._fashion(message).catch((err) => {
-        CONFIG.logger?.error?.("Improvised weapons: could not fashion the weapon", err);
-        ui.notifications.error(t("Errors.Failed"));
-      });
-    });
     actions.append(button);
     content.append(actions);
+  }
+
+  /** Messages whose Fashion Weapon dialog is open, so a second click does not build a second weapon. */
+  static _fashioning = new Set();
+
+  /** The Fashion Weapon button, for the whole page (capture phase, before the card or core see it). */
+  static _onFashionClick(event) {
+    const button = typeof event.target?.closest === "function" ? event.target.closest(".ffg-improvised-fashion") : null;
+    if (!button) return;
+    const message = game.messages?.get(button.closest("[data-message-id]")?.dataset.messageId);
+    if (!message) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const origin = this.origin(message);
+    const key = origin?.id ?? message.id;
+    if (this._fashioning.has(key)) return;
+    this._fashioning.add(key);
+    this._fashion(message)
+      .catch((err) => {
+        CONFIG.logger?.error?.("Improvised weapons: could not fashion the weapon", err);
+        ui.notifications.error(t("Errors.Failed"));
+      })
+      .finally(() => this._fashioning.delete(key));
   }
 
   /** Hooks. Call once at ready. */
   static register() {
     if (!this.enabled) return;
     Hooks.on("renderActorSheetFFG", (app, element) => this.decorateSheet(app, element));
+    const onClick = (event) => this._onFashionClick(event);
+    document.addEventListener("click", onClick, { capture: true });
+    Hooks.on("openDetachedWindow", (_id, win) => win?.document?.addEventListener("click", onClick, { capture: true }));
   }
 }

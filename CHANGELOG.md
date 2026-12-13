@@ -32,6 +32,11 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`5.0.13`
+* Fixes:
+  * Add Improvised Weapon (5.0.12 follow-up): with a quality picked, Add to Sheet was switched off but the Space Opera theme draws a switched-off button exactly like a working one, so clicking it seemed to do nothing and no weapon was added. The dialog now shows only the button that applies: Add to Sheet while the Quality is None, Roll Anything Can Kill once a quality is picked.
+  * The Fashion Weapon button on an Anything Can Kill check could stop responding when the card was redrawn after it appeared (more likely on a slow connection), so the weapon and its qualities were never added. It is now handled for the whole page like the Apply Damage buttons, and a second click while its window is open no longer opens another.
+
 `5.0.12`
 * Talent Automation: **Caretaker** (homebrew; a talent or an ability item of that name, as P.N.C.A.'s PNCA Model species gives it). A character with it who healed a patient's wounds or strain with Medicine this encounter may treat that patient again, past the once-per-encounter limit, as often as they like in combat and once more per encounter out of combat (no running combat with either of them in it; the attempt uses it up even when it fails). A repeat rolls at the usual difficulty but heals no wounds: advantage restores strain, and Physician's extra strain still applies on a success (Surgeon does not). A repeat with a success puts a Caretaker: Reroll 2 Dice status on the patient, used up by their next check like the other one-time statuses. That check's card gets a Reroll Dice button: the roller (or the GM) picks up to two of its Ability, Proficiency and Boost dice, only those are rolled again, and the check is posted as a new card marked as a Talent Reroll, replacing the old one. Several successful repeats before that check still give one reroll. "Healed" means a treatment by that character that restored at least one wound or strain; a treatment that healed nothing does not unlock repeats, and the GM can still allow a normal extra treatment as before.
 * Fixes:

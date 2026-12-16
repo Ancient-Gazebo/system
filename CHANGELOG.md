@@ -32,6 +32,10 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`5.0.14`
+* Fixes:
+  * The roll dialog's weapon qualities panel (the Auto-fire tick box and the Cumbersome, Prepare, Slow-Firing, Limited Ammo and Linked notes) never appeared for a character who was offered a talent option in the same dialog, such as Steady Nerves (Improved). An Auto-fire weapon could then not be fired with Auto-fire declared, and Cumbersome's extra difficulty showed with nothing to explain it. The panel now appears alongside the Talents panel.
+
 `5.0.13`
 * Fixes:
   * Add Improvised Weapon (5.0.12 follow-up): with a quality picked, Add to Sheet was switched off but the Space Opera theme draws a switched-off button exactly like a working one, so clicking it seemed to do nothing and no weapon was added. The dialog now shows only the button that applies: Add to Sheet while the Quality is None, Roll Anything Can Kill once a quality is picked.

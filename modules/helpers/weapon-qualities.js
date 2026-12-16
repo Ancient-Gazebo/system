@@ -216,9 +216,11 @@ export default class WeaponQualities {
     if (!item || !["weapon", "shipweapon"].includes(item.type) || !this.enabled) return;
     const root = html?.[0] ?? html;
     const anchor = root?.querySelector?.(".dice-pool-dialog .dice-pool");
-    // the talents' tick boxes (attack-modifiers.js), the second weapon (two-weapon.js), improvised weapons
-    // and the Called Shot share the panel's look and class; only this panel counts
-    if (!anchor || root.querySelector(".ffg-quality-panel:not(.ffg-attack-options):not(.ffg-two-weapon):not(.ffg-improvised-panel):not(.ffg-ion-called)")) return;
+    // Other panels (attack options, Talents, second weapon, improvised weapons, Called Shot) share the
+    // .ffg-quality-panel look, so this one carries its own marker and looks only for that. An exclusion
+    // list missed the Talents panel, which is drawn first, and hid Auto-fire and Cumbersome whenever a
+    // talent option was offered.
+    if (!anchor || root.querySelector(".ffg-weapon-qualities")) return;
 
     const qualities = this.qualities(item);
     const lines = [];
@@ -245,7 +247,7 @@ export default class WeaponQualities {
     if (!lines.length && !autofire) return;
 
     const panel = document.createElement("div");
-    panel.className = "ffg-quality-panel";
+    panel.className = "ffg-quality-panel ffg-weapon-qualities";
     panel.innerHTML = `${autofire}${lines.join("")}`;
     anchor.before(panel);
 

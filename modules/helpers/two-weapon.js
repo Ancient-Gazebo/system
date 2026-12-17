@@ -406,8 +406,9 @@ export default class TwoWeapon {
       pair.boosts = boosts;
       data = AttackBoosts.applyToItemData(data, boosts);
     }
-    // the special ammo loaded in the second weapon, with a round left
-    const ammo = SpecialAmmo.forRoll(second);
+    // the special ammo loaded in the second weapon, with a round left (one each, when both weapons
+    // fire the same ammo)
+    const ammo = SpecialAmmo.forRoll(second, { sharedWith: SpecialAmmo.loaded(this._primary(app))?.id ?? null });
     if (ammo) {
       pair.specialAmmo = ammo;
       data = SpecialAmmo.applyToItemData(data, ammo);

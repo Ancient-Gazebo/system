@@ -59,26 +59,35 @@ export default class SpecialAmmo {
   }
 
   /**
-   * Whether ammo has a round to fire, by the module's own rules: unlimited ammo always; a magazine
-   * (Threshold above 0) while it has a round, or a spare to refill it from when Automatically Deplete
-   * is on; anything else while its quantity lasts.
+   * The rounds ammo has left, by the module's own rules: unlimited ammo has no end; a magazine
+   * (Threshold above 0) has its current rounds, and with Automatically Deplete on, a full magazine for
+   * each further unit of quantity (an empty magazine with quantity behind it is refilled first);
+   * anything else has its quantity.
    * @param {Item} ammo
+   * @returns {number}
    */
-  static hasRound(ammo) {
+  static roundsLeft(ammo) {
     const data = moduleFlags(ammo)?.["ammo-data"] ?? {};
-    if (data.unlimited === true) return true;
+    if (data.unlimited === true) return Infinity;
     const quantity = Number(ammo.system?.quantity?.value ?? ammo.system?.quantity ?? 0) || 0;
-    if ((Number(data.ammoMax) || 0) > 0) {
-      if ((Number(data.ammoCurrent) || 0) > 0) return true;
+    const max = Number(data.ammoMax) || 0;
+    if (max > 0) {
+      const current = Math.max(0, Number(data.ammoCurrent) || 0);
       let deplete = false;
       try {
         deplete = Boolean(game.settings.get(MODULE_ID, "special-ammo-auto-deplete"));
       } catch (err) {
         deplete = false;
       }
-      return deplete && quantity > 0;
+      if (!deplete || quantity <= 0) return current;
+      return (current > 0 ? current : max) + (quantity - 1) * max;
     }
-    return quantity > 0;
+    return Math.max(0, quantity);
+  }
+
+  /** @returns {boolean} whether ammo has a round to fire */
+  static hasRound(ammo) {
+    return this.roundsLeft(ammo) > 0;
   }
 
   /**
@@ -122,9 +131,11 @@ export default class SpecialAmmo {
   }
 
   /**
-   * The ammo's skill-scoped modifiers (Skill Boost: Ranged (Heavy), ...) for the skill being rolled.
+   * Gear ammo's skill-scoped modifiers (Skill Boost: Ranged (Heavy), ...) for the skill being rolled.
    * On gear they would have reached the skill as effects; ammo gear's effects are suppressed, so the
-   * attack gathers them here instead.
+   * attack gathers them here instead. Weapon ammo is left out: a weapon's skill-scoped modifiers reach
+   * the character through its own effects while it is equipped, and adding them here as well counted
+   * them twice.
    * @param {DicePoolFFG} dicePool
    * @param {string} skill the skill key or name rolled
    * @param {Item} weapon
@@ -132,7 +143,7 @@ export default class SpecialAmmo {
    */
   static applySkills(dicePool, skill, weapon, applySkillModifiers) {
     const ammo = this.loaded(weapon);
-    if (!ammo || !skill) return dicePool;
+    if (!ammo || ammo.type !== "gear" || !skill) return dicePool;
     for (const source of this.sources(ammo)) {
       // a bare carrier, so the helper reads these attributes and nothing installed on the ammo twice
       dicePool = applySkillModifiers(dicePool, skill, { system: { attributes: source.system?.attributes ?? {} } });
@@ -144,11 +155,15 @@ export default class SpecialAmmo {
    * The ammo's share of one attack, to keep on the roll: its damage and Critical changes and its
    * qualities, in the shape Attack Boosts use, plus which ammo it was.
    * @param {Item} weapon
+   * @param {object} [options]
+   * @param {?string} [options.sharedWith]  the id of ammo another weapon of the same attack fires (a
+   *   Two-Weapon attack's primary weapon): when it is this ammo, it needs a round for each weapon
    * @returns {?{ammoId: string, name: string, img: string, damage: number, crit: number, qualities: object[], note: string}}
    */
-  static forRoll(weapon) {
+  static forRoll(weapon, { sharedWith = null } = {}) {
     const ammo = this.loaded(weapon);
     if (!ammo) return null;
+    if (sharedWith && sharedWith === ammo.id && this.roundsLeft(ammo) < 2) return null;
     let damage = 0;
     let crit = 0;
     for (const source of this.sources(ammo)) {

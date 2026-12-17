@@ -32,6 +32,12 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`5.0.17`
+* Fixes (Special Ammo, with FFG Star Wars Enhancements 3.0.4):
+  * A skill-specific modifier on weapon ammo (Skill Boost: Ranged (Light) on a missile, say) was counted twice when the weapon firing it attacked: once from the ammo itself, which is equipped and gives it to the character anyway, and again from the ammo. Weapon ammo now leaves skill-specific modifiers to its own effects. Gear ammo still brings them, since its effects are switched off.
+  * Overpowered's Free Attack spent no round of special ammo, since it is built like a reroll. It is a new attack: it now spends a round, and with the ammo empty it gets none of the ammo's bonuses.
+  * Two-Weapon Combat with both weapons on the same ammo and one round left gave both weapons the ammo's bonuses, while only one round was there to spend. The second weapon now gets the ammo only when a round is left for it as well.
+
 `5.0.16`
 * Fixes (with FFG Star Wars Enhancements 3.0.4's Special Ammo):
   * A quality on special ammo did nothing for the weapon firing it: Superior's extra damage and advantage, Accurate's boost, Pierce and the rest were only shown as labels on the chat card. The loaded ammo now acts on the attack like a quality installed on the weapon: its dice go into the roll dialog's pool, its damage and Critical changes and its qualities go onto the weapon card, and Apply Damage, Apply Crit, Apply Blast and Spend Results use them. This works for gear ammo (magazines, special rounds) and weapon ammo (missiles, grenades). Gear ammo brings its own modifiers and its qualities; weapon ammo brings its qualities, not its own damage. Ammo that is out of rounds adds nothing.

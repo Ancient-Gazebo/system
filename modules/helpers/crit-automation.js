@@ -762,7 +762,23 @@ async function freeAttack(sourceMessageId) {
   if (source.blind) rollMode = "blindroll";
   else if (source.whisper?.length) rollMode = source.whisper.every((id) => game.users.get(id)?.isGM) ? "gmroll" : "selfroll";
   const tag = game.i18n.localize("SWFFG.CritAutomation.Overpowered.Tag");
-  await buildReroll(original).toMessage(
+  // a new attack with the same pool, not a reroll of the old one: it fires the weapon's special ammo again
+  const attack = buildReroll(original);
+  attack.rerolled = false;
+  // ...as the ammo is now: none when it has run dry since (integrations/special-ammo.js)
+  const weaponUuid = original.data?.flags?.starwarsffg?.uuid;
+  if (original.specialAmmo && weaponUuid) {
+    const [weapon, { default: SpecialAmmo }] = await Promise.all([
+      fromUuid(weaponUuid).catch(() => null),
+      import("../integrations/special-ammo.js"),
+    ]);
+    if (weapon) {
+      const ammo = SpecialAmmo.forRoll(weapon);
+      if (ammo) attack.specialAmmo = ammo;
+      else delete attack.specialAmmo;
+    }
+  }
+  await attack.toMessage(
     { user: game.user.id, speaker: source.speaker, flavor: source.flavor ? `${source.flavor} (${tag})` : tag },
     { rollMode }
   );

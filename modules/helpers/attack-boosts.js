@@ -124,19 +124,24 @@ export default class AttackBoosts {
   /**
    * Lay the boosts over a roll's weapon copy. Returns the copy to use: the same object, changed, or a
    * plain copy when it was given a live document (which must never be changed).
+   * Special Ammo (integrations/special-ammo.js) lays the loaded ammo over the copy through here too,
+   * with a marker and a summary flag of its own, so the two never block each other.
    * @param {object|Item} data
    * @param {?object} boosts
+   * @param {object} [options]
+   * @param {string} [options.mark]  the flag that marks a copy as done
+   * @param {string} [options.flag]  where the summary goes (`flags.starwarsffg.<flag>`)
    * @returns {object|Item}
    */
-  static applyToItemData(data, boosts) {
+  static applyToItemData(data, boosts, { mark = MARK, flag = "attackBoosts" } = {}) {
     const b = this.normalize(boosts);
     if (!b || !data || !this.appliesTo(data)) return data;
     if (data instanceof foundry.abstract.DataModel) data = data.toObject(false);
     data.flags ??= {};
     data.flags.starwarsffg ??= {};
-    if (data.flags.starwarsffg[MARK]) return data;
-    data.flags.starwarsffg[MARK] = true;
-    data.flags.starwarsffg.attackBoosts = { summary: this.summary(b), note: b.note };
+    if (data.flags.starwarsffg[mark]) return data;
+    data.flags.starwarsffg[mark] = true;
+    data.flags.starwarsffg[flag] = { summary: this.summary(b), note: b.note };
 
     const system = (data.system ??= {});
     const source = b.note || t("Title");

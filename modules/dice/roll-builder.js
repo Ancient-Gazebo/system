@@ -19,6 +19,7 @@ import Caretaker from "../helpers/caretaker.js";
 import { actionStrainDue, adjustRollPool, chargeActionStrain } from "../helpers/crit-automation.js";
 import { applyToTargetActor, forcePowerEffectIds, onceEffectIds } from "../helpers/gm-bridge.js";
 import { skillKeyIn } from "../helpers/skill-keys.js";
+import SpecialAmmo from "../integrations/special-ammo.js";
 
 /**
  * The per-skill dice fields Active Effects write (ActorFFG.SKILL_DICE_FIELDS, without damage), which
@@ -661,6 +662,15 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
         if (boosts) roll.attackBoosts = boosts;
       } catch (error) {
         CONFIG.logger.warn("Could not read the attack boosts", error);
+      }
+      // the special ammo loaded in the weapon: its damage, Critical and qualities ride on the roll
+      // (integrations/special-ammo.js; its dice are already in the pool)
+      try {
+        const fired = this.roll.item instanceof Item ? this.roll.item : (this.roll.item?.uuid ? await foundry.utils.fromUuid(this.roll.item.uuid) : null);
+        const ammo = SpecialAmmo.forRoll(fired);
+        if (ammo) roll.specialAmmo = ammo;
+      } catch (error) {
+        CONFIG.logger.warn("Could not read the special ammo", error);
       }
       // the second weapon of a two-weapon attack (helpers/two-weapon.js)
       try {

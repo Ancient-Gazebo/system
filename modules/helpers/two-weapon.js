@@ -33,6 +33,9 @@
  *   - the hits Apply Damage has applied so far: `flags.starwarsffg.twoWeaponApplied` on the message.
  * Attack Boosts change the primary weapon only. Killer Instincts' Pierce (helpers/improvised-weapons.js)
  * reaches the second weapon too: it is kept on the pair as `boosts` and laid over every copy built of it.
+ * So does the special ammo loaded in the second weapon (integrations/special-ammo.js): its damage, Critical
+ * and qualities, kept on the pair as `specialAmmo`, act on the second weapon's hits. Its dice stay out of
+ * the combined check, as the second weapon's own qualities do; FFG Enhancements spends its round.
  */
 import RollProfiles from "./roll-profiles.js";
 import RangeBands, { RANGE_BANDS } from "./range-bands.js";
@@ -46,6 +49,7 @@ import AttackBoosts from "./attack-boosts.js";
 import ImprovisedWeapons from "./improvised-weapons.js";
 import { attackerActor } from "./attack-target.js";
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
+import SpecialAmmo from "../integrations/special-ammo.js";
 
 const SETTING = "enableTwoWeaponCombat";
 /** The Spend Results options this adds. */
@@ -393,12 +397,22 @@ export default class TwoWeapon {
     if (!info) return null;
     const second = await fromUuid(info.uuid);
     if (!second) return null;
-    const data = second.toObject();
+    let data = second.toObject();
     data.system = await second.getItemDetails();
+    const pair = { ...info };
     // Killer Instincts, when the second weapon is improvised or a Brawl weapon
     const boosts = await ImprovisedWeapons.secondWeaponBoosts(this._actor(app), second);
-    if (!boosts) return { ...info, data };
-    return { ...info, boosts, data: AttackBoosts.applyToItemData(data, boosts) };
+    if (boosts) {
+      pair.boosts = boosts;
+      data = AttackBoosts.applyToItemData(data, boosts);
+    }
+    // the special ammo loaded in the second weapon, with a round left
+    const ammo = SpecialAmmo.forRoll(second);
+    if (ammo) {
+      pair.specialAmmo = ammo;
+      data = SpecialAmmo.applyToItemData(data, ammo);
+    }
+    return { ...pair, data };
   }
 
   /**
@@ -446,6 +460,8 @@ export default class TwoWeapon {
       data.system = await item.getItemDetails();
       // the boosts kept with the pair (Killer Instincts) go over the rebuilt copy as well
       if (pair.boosts) data = AttackBoosts.applyToItemData(data, pair.boosts);
+      // and the special ammo it fired
+      if (pair.specialAmmo) data = SpecialAmmo.applyToItemData(data, pair.specialAmmo);
       return { ...pair, name: item.name, data };
     } catch (err) {
       CONFIG.logger?.debug?.("Two-weapon combat: could not refresh the second weapon", err);

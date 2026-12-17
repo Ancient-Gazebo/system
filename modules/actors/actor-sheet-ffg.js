@@ -48,6 +48,7 @@ import { AE_MODES } from "../config/ffg-active-effect-modes.js";
 import { GuardedDialogV2 as DialogV2 } from "../helpers/dialog-helpers.js";
 import { toggleSuppressed } from "../helpers/crit-automation.js";
 import { normalizeOggDudeBreaks } from "../helpers/oggdude-markup.js";
+import SpecialAmmo from "../integrations/special-ammo.js";
 
 export class ActorSheetFFG extends FFGActorSheet {
   constructor(...args) {
@@ -2795,6 +2796,8 @@ export class ActorSheetFFG extends FFGActorSheet {
     // the weapon granting "Skill Add Upgrade: Gunnery"). getModifiers only handles the generic Dice/Roll
     // /Result modtypes, so these skill-scoped ones are gathered separately.
     pool = DiceHelpers.applySkillModifiers(pool, weaponSkill, weapon);
+    // ...and those of the special ammo loaded in it (integrations/special-ammo.js)
+    pool = SpecialAmmo.applySkills(pool, weaponSkill, weapon, (p, s, c) => DiceHelpers.applySkillModifiers(p, s, c));
     // vehicle-wide ship attachments (e.g. a targeting array installed on the hull rather than on the
     // weapon) also benefit the gunner. The gunner is a separate actor, so the vehicle's attachment
     // modifiers never reach them via the actor's own skills - gather them here. Only attachments

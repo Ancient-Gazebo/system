@@ -11,6 +11,7 @@ import AttackModifiers from "./attack-modifiers.js";
 import { VEHICLE_STATUS, attackUpgradesAgainst, findStatusEffect } from "./status-effects.js";
 import ImprovisedWeapons from "./improvised-weapons.js";
 import TalentCombat from "./talent-combat.js";
+import SpecialAmmo from "../integrations/special-ammo.js";
 
 export default class DiceHelpers {
   /**
@@ -154,6 +155,8 @@ export default class DiceHelpers {
     }
 
     dicePool = new DicePoolFFG(await this.getModifiers(dicePool, itemData));
+    // the loaded special ammo's skill-scoped modifiers (its pool modifiers came with getModifiers)
+    dicePool = SpecialAmmo.applySkills(dicePool, profile.skill, item, (pool, skillName, carrier) => this.applySkillModifiers(pool, skillName, carrier));
     // an improvised weapon's automatic threat (helpers/improvised-weapons.js), re-derived with the pool
     if (ImprovisedWeapons.addsThreat(item)) dicePool.threat += 1;
     // automatic advantage from the situation (Design Flaw against droids, helpers/talent-automation.js)
@@ -610,6 +613,8 @@ export default class DiceHelpers {
           dicePool = await ModifierHelpers.getDicePoolModifiers(dicePool, modifier, []);
         });
       }
+      // the special ammo loaded in it acts like a quality installed on it (integrations/special-ammo.js)
+      dicePool = await SpecialAmmo.applyToPool(dicePool, item);
     }
 
     return dicePool;

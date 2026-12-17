@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `5.0.15`, compatibility minimum 13 /
+(`system.json`: id `starwarsffg`, version `5.0.16`, compatibility minimum 13 /
 verified `"14.370"` — it runs on **both V13 and V14**). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -45,6 +45,17 @@ on purpose — they are not build output to be regenerated.
     Active Effects pipeline (suppression + apply overrides feed the dice pool).
   - `helpers/`, `apps/`, `config/`, `importer/` (OggDude/SWA import),
     `integrations/`, `settings/`, `tokens/`, `dice/`.
+  - `integrations/special-ammo.js` — FFG Star Wars Enhancements' Special Ammo (the module spends the
+    rounds; the system applies them). The loaded ammo's Roll / Result / Dice modifiers join the
+    weapon's pool in `DiceHelpers.getModifiers` (skill-scoped ones in `assemblePool` / the crew roll),
+    and its damage / Critical / qualities ride on the roll as `RollFFG#specialAmmo`, laid over the
+    weapon copy like Attack Boosts (`AttackBoosts.applyToItemData`'s `mark` / `flag` options). Gear
+    flagged as ammo has its effects suppressed (`isSpecialAmmoGearEffect` in active-effect-ffg.js):
+    gear explodes Roll / Result / Dice modifiers onto EVERY skill. A reroll carries `specialAmmo` and
+    `rerolled`, which the module reads to spend no second round. A Two-Weapon attack's second weapon
+    carries its own ammo as `twoWeapon.specialAmmo` (damage / crit / qualities on its hits only, no
+    dice in the combined check); the module spends and shows both. Module flags are read directly
+    (`flags["ffg-star-wars-enhancements"]`), never through `getFlag`.
   - **Table tools** (each behind its own toggle in Configure Settings → Table
     Tools): `apps/roll-request.js` (GM roll requests, sent as a whispered chat
     card), `helpers/spend-results.js` (spending advantage/threat/triumph/despair

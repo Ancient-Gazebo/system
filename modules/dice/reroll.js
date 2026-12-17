@@ -57,5 +57,10 @@ export function buildReroll(original, { escalate = false, adjust = null } = {}) 
   const reroll = new RollFFG(formula, original.data, added, original.flavorText);
   // the attack's boosts are part of the attack, not of the dice (helpers/attack-boosts.js)
   if (original.attackBoosts) reroll.attackBoosts = original.attackBoosts;
+  // so is the special ammo it fired; the reroll is the same shot, so no round is spent on it
+  if (original.specialAmmo) reroll.specialAmmo = original.specialAmmo;
+  // and a two-weapon attack's second weapon (helpers/two-weapon.js), which used to drop off the reroll
+  if (original.twoWeapon) reroll.twoWeapon = original.twoWeapon;
+  reroll.rerolled = true;
   return reroll;
 }

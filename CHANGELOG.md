@@ -32,6 +32,14 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`5.0.16`
+* Fixes (with FFG Star Wars Enhancements 3.0.4's Special Ammo):
+  * A quality on special ammo did nothing for the weapon firing it: Superior's extra damage and advantage, Accurate's boost, Pierce and the rest were only shown as labels on the chat card. The loaded ammo now acts on the attack like a quality installed on the weapon: its dice go into the roll dialog's pool, its damage and Critical changes and its qualities go onto the weapon card, and Apply Damage, Apply Crit, Apply Blast and Spend Results use them. This works for gear ammo (magazines, special rounds) and weapon ammo (missiles, grenades). Gear ammo brings its own modifiers and its qualities; weapon ammo brings its qualities, not its own damage. Ammo that is out of rounds adds nothing.
+  * A quality on gear ammo applied to every check the carrier made while the ammo was equipped: Accurate added a boost and Superior an advantage to Charm, Perception and everything else. Gear flagged as ammo no longer gives its carrier anything; its modifiers belong to the weapon that fires it.
+  * Rerolling a weapon attack (Reroll, Destiny Reroll, Talent Reroll) spent another round of its special ammo. The reroll is the same shot: it keeps the ammo's bonuses and spends nothing.
+  * Two-Weapon Combat: the second weapon now uses its own special ammo. Its damage, Critical and qualities act on the second weapon's hits (the card's second weapon, Apply Damage and Apply Crit), and a round of it is spent with the attack; the chat card shows each weapon's ammo. Its dice stay out of the combined check, as the second weapon's own qualities always have.
+  * Rerolling a Two-Weapon Combat attack dropped the second weapon. The reroll keeps it.
+
 `5.0.15`
 * Fixes:
   * Armour that was not being worn could still add soak (or anything else) to its owner. An attachment's effects are copied onto the armour as they were on the dropped attachment, and the equip toggle left the effects of modifications that are not installed alone instead of switching them off - so a Superior Armor Customization whose Superior (Armor) modification was never ticked kept adding +1 soak from armour in the bag, whatever was equipped. Equipping or unequipping now switches such effects off, a dropped attachment's effects follow the armour's equip state at once, and the update repairs existing characters once (also `game.ffg.repairUninstalledModEffects()`). An attachment's modification only applies once it is ticked as installed, as the armour's own soak already showed.

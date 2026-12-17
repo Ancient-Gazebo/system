@@ -510,6 +510,9 @@ export default class ItemHelpers {
   static async updateEncumbranceOnEquip(item, activeEffect, equipped) {
     CONFIG.logger.debug("Updating encumbrance Active Effect on equip state change");
     const realEncumbrance = item?.system?.encumbrance?.value;
+    // Only the armour's own (inherent) effect carries its weight. A quality such as Superior has an
+    // encumbrance change of its own (-1), which this used to overwrite with the armour's whole weight.
+    if (activeEffect?.name !== "(inherent)") return;
     if (item.type === "armour" && realEncumbrance) {
       const encumbranceModPath = ModifierHelpers.getModKeyPath("Stat", "Encumbrance");
       let updatedEncumbrance;

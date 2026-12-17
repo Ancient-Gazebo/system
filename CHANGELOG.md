@@ -32,6 +32,11 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`5.0.15`
+* Fixes:
+  * Armour that was not being worn could still add soak (or anything else) to its owner. An attachment's effects are copied onto the armour as they were on the dropped attachment, and the equip toggle left the effects of modifications that are not installed alone instead of switching them off - so a Superior Armor Customization whose Superior (Armor) modification was never ticked kept adding +1 soak from armour in the bag, whatever was equipped. Equipping or unequipping now switches such effects off, a dropped attachment's effects follow the armour's equip state at once, and the update repairs existing characters once (also `game.ffg.repairUninstalledModEffects()`). An attachment's modification only applies once it is ticked as installed, as the armour's own soak already showed.
+  * Equipping or unequipping armour overwrote the encumbrance change of its other effects (the Superior quality's -1) with the armour's whole weight. Character encumbrance is counted from the items, so the total was not affected; the stored value is now left alone.
+
 `5.0.14`
 * Fixes:
   * The roll dialog's weapon qualities panel (the Auto-fire tick box and the Cumbersome, Prepare, Slow-Firing, Limited Ammo and Linked notes) never appeared for a character who was offered a talent option in the same dialog, such as Steady Nerves (Improved). An Auto-fire weapon could then not be fired with Auto-fire declared, and Cumbersome's extra difficulty showed with nothing to explain it. The panel now appears alongside the Talents panel.

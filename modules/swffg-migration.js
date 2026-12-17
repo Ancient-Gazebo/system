@@ -96,6 +96,12 @@ async function handleMigration(oldVersion, newVersion) {
     await repairCriticalTables();
     await repairCriticalItems();
   }
+  // 5.0.15: the equip toggle used to leave the effects of uninstalled modifications as they were, so
+  // ones that arrived switched on (Superior Armor Customization dropped onto armour) applied from
+  // armour nobody was wearing.
+  if (!oldVersion || foundry.utils.isNewerVersion("5.0.15", oldVersion)) {
+    await repairUninstalledModEffects();
+  }
   await warnTheme();
 }
 
@@ -899,6 +905,53 @@ export async function repairInherentStatEffects() {
   }
   CONFIG.logger.debug(`repairInherentStatEffects: scanned ${scanned}, repaired ${repaired}`);
   return { scanned, repaired, items };
+}
+
+/**
+ * Switch off the Active Effects of modifications that are not installed on characters' weapons and
+ * armour (and switch on what the equip state says should apply).
+ *
+ * Before 5.0.15 the equip toggle skipped such effects instead of suspending them, so an effect that
+ * arrived switched on - an attachment's effects are copied as they were on the dropped attachment -
+ * stayed on whatever the item's equip state: unworn armour with Superior Armor Customization added
+ * soak to its owner. Only items with such an effect switched on are touched, and they get exactly
+ * what toggling their equip state now does.
+ *
+ * Run as a GM via:
+ *   game.ffg.repairUninstalledModEffects()
+ * @returns {Promise<{scanned: number, repaired: number, items: string[]}>}
+ */
+export async function repairUninstalledModEffects() {
+  if (!game.user?.isGM) {
+    ui.notifications.warn("The modification-effect repair must be run by a GM.");
+    return { scanned: 0, repaired: 0, items: [] };
+  }
+  let scanned = 0;
+  const items = [];
+  for (const actor of game.actors.filter((a) => a.type === "character")) {
+    for (const item of actor.items) {
+      if (!["armour", "weapon"].includes(item.type) || !item.system?.equippable) continue;
+      scanned += 1;
+      try {
+        let stray = false;
+        for (const effect of item.effects) {
+          if (effect.disabled) continue;
+          if (!(await ItemHelpers.shouldUpdateAEStatus(item, effect))) { stray = true; break; }
+        }
+        if (!stray) continue;
+        await item._syncEquipEffects();
+        items.push(`${actor.name} :: ${item.name} [${item.type}]`);
+      } catch (e) {
+        CONFIG.logger.error(`Failed to repair modification effects on "${item?.name}"`, e);
+      }
+    }
+  }
+  if (items.length) {
+    ui.notifications.info(`Modification-effect repair: ${items.length} weapon/armour item(s) had effects of uninstalled modifications switched on; fixed (listed in the console).`);
+    console.info(`starwarsffg | modification-effect repair updated:\n${items.join("\n")}`);
+  }
+  CONFIG.logger.debug(`repairUninstalledModEffects: scanned ${scanned}, repaired ${items.length}`);
+  return { scanned, repaired: items.length, items };
 }
 
 async function warnUnsupportedWorld() {

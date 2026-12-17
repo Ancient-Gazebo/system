@@ -51,7 +51,7 @@ import LanguageSettings from "./settings/language-settings.js";
 import {register_dice_enricher, register_oggdude_tag_enricher, register_roll_tag_enricher} from "./helpers/journal.js";
 import {drawAdversaryCount, drawMinionCount, registerTokenControls} from "./helpers/token.js";
 import {promptDispositionChange, registerDispositionControls, setTokenDisposition} from "./helpers/token-disposition.js";
-import {handleUpdate, migrateSpeciesInherentEffects, cleanupSpeciesTalentEffects, repairEncumbranceThresholds, repairInherentStatEffects} from "./swffg-migration.js";
+import {handleUpdate, migrateSpeciesInherentEffects, cleanupSpeciesTalentEffects, repairEncumbranceThresholds, repairInherentStatEffects, repairUninstalledModEffects} from "./swffg-migration.js";
 import SWAImporter from "./importer/swa-importer.js";
 import ActorHelpers, {xpLogUndo} from "./helpers/actor-helpers.js";
 import StackHelpers from "./helpers/stack-helpers.js";
@@ -193,6 +193,7 @@ Hooks.once("init", async function () {
     cleanupSpeciesTalentEffects,
     repairEncumbranceThresholds,
     repairInherentStatEffects,
+    repairUninstalledModEffects,
     setupCriticalTables,
     migrateLegacyScope,
     // Bulk token disposition, for a hotbar macro: `game.ffg.promptDispositionChange()`.

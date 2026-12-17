@@ -351,14 +351,19 @@ export class ItemFFG extends ItemBaseFFG {
     const run = async () => {
       const effects = this.getEmbeddedCollection("ActiveEffect");
       await ItemHelpers.syncAEStatus(this, effects);
+      const equipped = ItemHelpers.isEffectivelyEquipped(this);
       for (const effect of effects) {
-        if (!(await ItemHelpers.shouldUpdateAEStatus(this, effect))) continue;
-        const equipped = ItemHelpers.isEffectivelyEquipped(this);
-        await ItemHelpers.updateEncumbranceOnEquip(this, effect, equipped);
+        // An effect of a modification that is not installed is switched OFF, not left as it is: one
+        // that arrived switched on (copied with its attachment, or a modification with no installed
+        // state at all) used to keep applying whatever the item's equip state, so unworn armour
+        // added soak to its owner.
+        const installed = await ItemHelpers.shouldUpdateAEStatus(this, effect);
+        if (installed) await ItemHelpers.updateEncumbranceOnEquip(this, effect, equipped);
+        const disabled = !(equipped && installed);
         // Skip the write when the suspension state already matches: this fires on every write inside
         // `equippable`, and the carried-state migration walks every gear item on every actor, where
         // the state is already correct.
-        if (effect.disabled !== !equipped) await effect.update({ disabled: !equipped });
+        if (effect.disabled !== disabled) await effect.update({ disabled });
       }
     };
     // a failed sync must not stall the ones queued behind it

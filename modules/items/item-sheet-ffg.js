@@ -2474,6 +2474,12 @@ export class ItemSheetFFG extends FFGDocumentSheet {
       CONFIG.logger.debug(toCreate);
       const createdEffects = await this.object.createEmbeddedDocuments("ActiveEffect", toCreate);
       await ItemHelpers.syncAEStatus(this.object, createdEffects);
+      // The copies keep the on/off state they had on the dropped item; put them in line with this
+      // item's equip state and the modifications' installed state, or an attachment's effects could
+      // apply from armour nobody is wearing.
+      if (this.object.system?.equippable && typeof this.object._syncEquipEffects === "function") {
+        await this.object._syncEquipEffects();
+      }
     } else {
       CONFIG.logger.debug(`Rejected transferring AEs for drag-and-drop of ${droppedType} -> ${myType}`);
     }

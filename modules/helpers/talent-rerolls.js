@@ -20,7 +20,7 @@
  * (`destinyRerolledAs`, which Spend Results and the other card tools already honour, plus
  * `talentRerolledAs`), through the active GM when the user cannot write to it.
  */
-import { buildReroll } from "../dice/reroll.js";
+import { buildReroll, carriedFlags } from "../dice/reroll.js";
 import SpendResults from "./spend-results.js";
 import TalentAutomation, { talentRanks } from "./talent-automation.js";
 import TalentUses from "./talent-uses.js";
@@ -278,7 +278,7 @@ export default class TalentRerolls {
       author: game.user.id,
       speaker: message.speaker,
       flavor,
-      flags: { starwarsffg: { [FLAG]: { of: message.id, talent: entry.talent, by: entry.actor.uuid, userId: game.user.id }, ...(message.flags?.starwarsffg?.attack ? { attack: message.flags.starwarsffg.attack } : {}), ...(message.flags?.starwarsffg?.check ? { check: skillLabel ? { ...message.flags.starwarsffg.check, skill: entry.kind === "quickWitted" ? this._skillKey(roller, "Cool") : skill } : message.flags.starwarsffg.check } : {}) } },
+      flags: { starwarsffg: { ...carriedFlags(message), [FLAG]: { of: message.id, talent: entry.talent, by: entry.actor.uuid, userId: game.user.id }, ...(message.flags?.starwarsffg?.check ? { check: skillLabel ? { ...message.flags.starwarsffg.check, skill: entry.kind === "quickWitted" ? this._skillKey(roller, "Cool") : skill } : message.flags.starwarsffg.check } : {}) } },
     };
     const draft = await reroll.toMessage(data, { create: false });
     draft.updateSource({ whisper: (message.whisper ?? []).map((user) => user?.id ?? user).filter(Boolean), blind: Boolean(message.blind) });

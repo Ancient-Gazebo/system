@@ -15,7 +15,7 @@
  * it, with the old card's speaker and visibility, and says what was spent. The old card is marked as
  * replaced and cannot be destiny-rerolled a second time.
  */
-import { buildReroll } from "../dice/reroll.js";
+import { buildReroll, carriedFlags } from "../dice/reroll.js";
 import SpendResults from "./spend-results.js";
 import DestinySession from "./destiny-session.js";
 import { escapeHTML, loc } from "./html.js";
@@ -168,7 +168,7 @@ export default class DestinyReroll {
         author: user.id,
         speaker: message.speaker,
         flavor: message.flavor ? `${message.flavor} (${tag})` : tag,
-        flags: { starwarsffg: { [FLAG]: { of: message.id, side, userId: user.id, pool: DestinySession.afterSpend(side), used, limit: this.limit } } },
+        flags: { starwarsffg: { ...carriedFlags(message), [FLAG]: { of: message.id, side, userId: user.id, pool: DestinySession.afterSpend(side), used, limit: this.limit } } },
       };
       const draft = await reroll.toMessage(data, { create: false });
       // Same visibility as the roll it replaces, not the GM's current roll mode.

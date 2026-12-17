@@ -77,12 +77,12 @@ function isSwitchedOffCrit(effect) {
   return !!holder?.items?.get?.(flags.critSource)?.flags?.starwarsffg?.critSuppressed;
 }
 
-/** Whether the Ion table tool is on (read lazily: settings exist only once init has run). */
 /**
  * Whether an effect is one of the modifiers of gear that FFG Star Wars Enhancements flags as ammo
  * ("Can Be Used As Ammo"). Gear turns Roll / Result / Dice Modifiers into effects on every skill, so
  * Accurate on a box of rounds added a boost to every check its carrier made; the ammo's modifiers act
- * on the weapon that fires it instead (integrations/special-ammo.js). The "(inherent)" effect stays.
+ * on the weapon that fires it instead (integrations/special-ammo.js). The "(inherent)" effect stays, and
+ * nothing is suppressed unless the module's Special Ammo setting is on: gear ticked as ammo is ordinary gear then.
  * Kept here, like the checks above, so this file imports nothing heavier; the module's flags are read
  * directly because getFlag throws for a scope that is not active.
  * @param {ActiveEffect} effect
@@ -91,9 +91,16 @@ function isSpecialAmmoGearEffect(effect) {
   const item = effect.parent;
   if (!(item instanceof Item) || item.type !== "gear" || effect.name === "(inherent)") return false;
   if (item.flags?.["ffg-star-wars-enhancements"]?.["ammo-data"]?.canBeUsedAsAmmo !== true) return false;
-  return Boolean(game.modules?.get("ffg-star-wars-enhancements")?.active);
+  // only while Special Ammo is running, or the modifiers would reach neither the carrier nor a weapon
+  if (!game.modules?.get("ffg-star-wars-enhancements")?.active) return false;
+  try {
+    return Boolean(game.settings.get("ffg-star-wars-enhancements", "special-ammo-enable"));
+  } catch (err) {
+    return false;
+  }
 }
 
+/** Whether the Ion table tool is on (read lazily: settings exist only once init has run). */
 function ionRulesOn() {
   try {
     return Boolean(game.settings.get("starwarsffg", "enableIonRules"));

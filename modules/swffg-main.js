@@ -87,7 +87,7 @@ import ImprovisedDetonation from "./apps/improvised-detonation.js";
 import ImprovisedWeapons from "./helpers/improvised-weapons.js";
 import DestinySession from "./helpers/destiny-session.js";
 import FlynsEcho from "./helpers/flyns-echo.js";
-import { buildReroll } from "./dice/reroll.js";
+import { buildReroll, carriedFlags } from "./dice/reroll.js";
 import { registerCombatCarousel, registerCombatCarouselSettings } from "./apps/combat-carousel.js";
 import { registerDefenseSkillSettings } from "./settings/defense-skills-settings.js";
 import { registerStatusExpiry } from "./helpers/status-effects.js";
@@ -113,6 +113,7 @@ import NpcGenerator from "./apps/npc-generator.js";
 import ImportReview from "./apps/import-review.js";
 import { registerCopySync } from "./helpers/copy-sync.js";
 import StrainRecovery from "./helpers/strain-recovery.js";
+import SpecialAmmo from "./integrations/special-ammo.js";
 
 import { GuardedDialogV2 as DialogV2 } from "./helpers/dialog-helpers.js";
 
@@ -1703,6 +1704,8 @@ async function rerollMessage(li, { escalate = false } = {}) {
       user: game.user.id,
       speaker: message.speaker,
       flavor: message.flavor ? `${message.flavor} (${tag})` : tag,
+      // the attack and talent details of the card it rerolls (dice/reroll.js)
+      flags: { starwarsffg: carriedFlags(message) },
     },
     { rollMode }
   );
@@ -2280,6 +2283,7 @@ Hooks.once("ready", async () => {
   TalentActions.register();
   TalentReactions.register();
   ForceDuel.register();
+  SpecialAmmo.register();
 
   if (game.settings.get("starwarsffg", "useGenericSlots")) {
 

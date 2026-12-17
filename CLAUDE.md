@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `5.0.17`, compatibility minimum 13 /
+(`system.json`: id `starwarsffg`, version `5.0.18`, compatibility minimum 13 /
 verified `"14.370"` — it runs on **both V13 and V14**). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -50,8 +50,11 @@ on purpose — they are not build output to be regenerated.
     weapon's pool in `DiceHelpers.getModifiers` (skill-scoped ones in `assemblePool` / the crew roll),
     and its damage / Critical / qualities ride on the roll as `RollFFG#specialAmmo`, laid over the
     weapon copy like Attack Boosts (`AttackBoosts.applyToItemData`'s `mark` / `flag` options). Gear
-    flagged as ammo has its effects suppressed (`isSpecialAmmoGearEffect` in active-effect-ffg.js):
-    gear explodes Roll / Result / Dice modifiers onto EVERY skill. A reroll carries `specialAmmo` and
+    flagged as ammo has its effects suppressed (`isSpecialAmmoGearEffect` in active-effect-ffg.js) while
+    the module's Special Ammo setting is on, and is ordinary gear while it is off: gear explodes Roll /
+    Result / Dice modifiers onto EVERY skill. The setting does not reload, so `SpecialAmmo.register`
+    re-prepares the actors carrying such gear when it changes. Other gear is never touched (a tool's
+    modifiers reach `actor.system.skills`, which is what the Crafting Wizard reads). A reroll carries `specialAmmo` and
     `rerolled`, which the module reads to spend no second round. A Two-Weapon attack's second weapon
     carries its own ammo as `twoWeapon.specialAmmo` (damage / crit / qualities on its hits only, no
     dice in the combined check); the module spends and shows both. Module flags are read directly
@@ -223,7 +226,10 @@ on purpose — they are not build output to be regenerated.
     that `DiceHelpers.getDefenseUpgrades` reads off an attack's targets) and `helpers/combat-turns.js` (whose turn it is,
     slot-aware); the two Destiny Point rules also share
     `helpers/destiny-session.js` (paying from the pool, per-session counts and
-    their reset), and every reroll is rebuilt by `dice/reroll.js`. Their styles
+    their reset), and every reroll is rebuilt by `dice/reroll.js`. A reroll is a NEW card: every path that
+    posts one (chat Reroll / Escalate, Destiny Reroll, Talent Reroll, Caretaker, Overpowered's Free Attack)
+    copies the old card's attack and talent flags with `carriedFlags(message)` (`CARRIED_FLAGS`); a new
+    card flag that card buttons read belongs in that list unless it is the old card's alone. Their styles
     are in `styles/ffg-tools.css`.
 - `templates/` — Handlebars (`.html`) templates for sheets, chat, dialogs.
 - `lib/` — **vendored** third-party libs referenced directly by `system.json`

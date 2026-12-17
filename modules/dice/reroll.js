@@ -2,6 +2,31 @@ import { RollFFG } from "./roll.js";
 import { DicePoolFFG } from "./pool.js";
 
 /**
+ * What a roll card records about the attack and the talents behind it, which a reroll (or Overpowered's
+ * Free Attack) of that card keeps: the targets, Auto-fire declared and a Called Shot (`attack`), the check
+ * made (`check`), Finish the Fight (Improved)'s and Hunter's Critical bonuses, the Talents panel options
+ * ticked and Exceed Specifications' item. A reroll is posted as a new card, and without these the card
+ * buttons fell back to whatever was targeted at the click, forgot Auto-fire and the Called Shot, and left
+ * the talents out of Apply Crit and Spend Results. What belongs to the old card alone (its Spend Results
+ * record, Blast applied, the reroll markers, Caretaker's one-off reroll, a check's own Apply button) stays.
+ */
+export const CARRIED_FLAGS = ["attack", "check", "finishTheFight", "talentOptions", "talentCritBonus", "exceedSpecs"];
+
+/**
+ * The attack and talent details of a roll card, to put on its reroll's card (`flags.starwarsffg`).
+ * @param {?ChatMessage} message  the card being rerolled
+ * @returns {object}
+ */
+export function carriedFlags(message) {
+  const source = message?.flags?.starwarsffg ?? {};
+  const out = {};
+  for (const key of CARRIED_FLAGS) {
+    if (source[key] !== undefined && source[key] !== null) out[key] = foundry.utils.deepClone(source[key]);
+  }
+  return out;
+}
+
+/**
  * Rebuild an FFG roll's dice pool as a fresh, unevaluated roll. Shared by the chat log's Reroll and
  * Escalate entries and by the Destiny Reroll table tool.
  * @param {RollFFG} original
@@ -61,6 +86,8 @@ export function buildReroll(original, { escalate = false, adjust = null } = {}) 
   if (original.specialAmmo) reroll.specialAmmo = original.specialAmmo;
   // and a two-weapon attack's second weapon (helpers/two-weapon.js), which used to drop off the reroll
   if (original.twoWeapon) reroll.twoWeapon = original.twoWeapon;
+  // and Sorry About the Mess's lower Critical rating (helpers/first-strike.js), also lost on a reroll
+  if (original.critReduction) reroll.critReduction = original.critReduction;
   reroll.rerolled = true;
   return reroll;
 }

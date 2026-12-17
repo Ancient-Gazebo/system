@@ -24,6 +24,7 @@
  */
 import TalentAutomation, { talentRanks } from "./talent-automation.js";
 import TalentRerolls from "./talent-rerolls.js";
+import { carriedFlags } from "../dice/reroll.js";
 import SpendResults from "./spend-results.js";
 import EncounterRecovery from "./encounter-recovery.js";
 import { activeCombat } from "./combat-turns.js";
@@ -301,8 +302,8 @@ export default class Caretaker {
       starwarsffg: {
         // marked as a Talent Reroll, so the old card is replaced through talent-rerolls' GM query
         talentReroll: { of: message.id, talent: TALENT, by: roller?.uuid ?? null, userId: game.user.id },
-        ...(message.flags?.starwarsffg?.attack ? { attack: message.flags.starwarsffg.attack } : {}),
-        ...(message.flags?.starwarsffg?.check ? { check: message.flags.starwarsffg.check } : {}),
+        // the attack and talent details of the card (dice/reroll.js)
+        ...carriedFlags(message),
       },
     };
     const draft = await roll.toMessage({ user: game.user.id, author: game.user.id, speaker: message.speaker, flavor, flags }, { create: false });

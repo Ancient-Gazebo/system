@@ -32,6 +32,15 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`5.0.18`
+* Fixes (Special Ammo):
+  * Gear ticked "Can Be Used As Ammo" gave its carrier nothing whenever FFG Star Wars Enhancements was active, even with its Special Ammo setting switched off, when nothing fires it either: its modifiers were simply lost. It now counts as ammo only while Special Ammo is on, and as ordinary gear otherwise. Switching the setting refreshes the characters carrying such gear at once.
+  * Checked: other gear (Rene's Cigar Box Tool, say) still gives its modifiers to the character's skills, and the Crafting Wizard's pool and roll use them.
+  * Overpowered's Free Attack on a Two-Weapon Combat attack kept the second weapon's special ammo bonuses even when that ammo had run dry since, while the card said it was out of ammo. The second weapon's ammo is now checked again, like the first weapon's.
+* Fixes:
+  * A reroll (Reroll, Escalate, Destiny Reroll, Talent Reroll) or a Free Attack dropped Sorry About the Mess: the weapon's Critical rating went back up. The reroll keeps the lower rating, on both weapons of a Two-Weapon Combat attack.
+  * A reroll's card forgot what the original attack card recorded. The chat menu's Reroll and Escalate, Destiny Reroll and Overpowered's Free Attack kept none of it, and Talent Reroll and Caretaker's Reroll Dice only the targets, Auto-fire and Called Shot. So Apply Damage, Apply Crit, Apply Blast and Spend Results used whatever was targeted at the click (or asked), declared Auto-fire and a Called Shot were forgotten, Apply Crit left out Finish the Fight (Improved)'s and Hunter's bonus, and the spends that depend on a ticked talent option (Merciful Shot (Improved), Sarlacc Sweep, Exceed Specifications' item) were not offered. Every reroll now keeps them. What belongs to the old card alone stays with it: its Spend Results record, Blast already applied, and Caretaker's one-off reroll.
+
 `5.0.17`
 * Fixes (Special Ammo, with FFG Star Wars Enhancements 3.0.4):
   * A skill-specific modifier on weapon ammo (Skill Boost: Ranged (Light) on a missile, say) was counted twice when the weapon firing it attacked: once from the ammo itself, which is equipped and gives it to the character anyway, and again from the ammo. Weapon ammo now leaves skill-specific modifiers to its own effects. Gear ammo still brings them, since its effects are switched off.

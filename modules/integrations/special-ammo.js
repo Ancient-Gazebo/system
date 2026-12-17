@@ -43,6 +43,24 @@ const int = (value) => {
 const moduleFlags = (doc) => doc?.flags?.[MODULE_ID];
 
 export default class SpecialAmmo {
+  /**
+   * Gear ticked as ammo gives its carrier nothing while Special Ammo is on (ActiveEffectFFG#isSuppressed)
+   * and is ordinary gear while it is off. The module's setting does not reload the page, so the
+   * characters carrying such gear are prepared again when it changes, on every client.
+   */
+  static register() {
+    Hooks.on("updateSetting", (setting) => {
+      if (setting?.key !== `${MODULE_ID}.special-ammo-enable`) return;
+      const actors = new Set(game.actors ?? []);
+      for (const token of canvas?.tokens?.placeables ?? []) if (token.actor) actors.add(token.actor);
+      for (const actor of actors) {
+        if (!actor.items?.some((item) => item.type === "gear" && this.isAmmo(item))) continue;
+        actor.reset();
+        if (actor.sheet?.rendered) actor.sheet.render();
+      }
+    });
+  }
+
   /** @returns {boolean} whether the module is running with Special Ammo switched on */
   static get enabled() {
     if (!game.modules?.get(MODULE_ID)?.active) return false;

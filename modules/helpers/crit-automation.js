@@ -752,7 +752,7 @@ async function postCard({ actor, item, lines = [], notes = [], buttons = [], sou
 /** Free attack for Overpowered: the attack's pool rolled again, as the attacker, with its visibility. */
 async function freeAttack(sourceMessageId) {
   const source = game.messages.get(sourceMessageId);
-  const [{ RollFFG }, { buildReroll }] = await Promise.all([import("../dice/roll.js"), import("../dice/reroll.js")]);
+  const [{ RollFFG }, { buildReroll, carriedFlags }] = await Promise.all([import("../dice/roll.js"), import("../dice/reroll.js")]);
   const original = source?.rolls?.find((roll) => roll instanceof RollFFG);
   if (!original) {
     ui.notifications.warn(game.i18n.localize("SWFFG.CritAutomation.Overpowered.Missing"));
@@ -765,21 +765,31 @@ async function freeAttack(sourceMessageId) {
   // a new attack with the same pool, not a reroll of the old one: it fires the weapon's special ammo again
   const attack = buildReroll(original);
   attack.rerolled = false;
-  // ...as the ammo is now: none when it has run dry since (integrations/special-ammo.js)
+  // ...as the ammo is now: none when it has run dry since (integrations/special-ammo.js). The same for a
+  // two-weapon attack's second weapon, which needs a round of its own when both fire the same ammo.
   const weaponUuid = original.data?.flags?.starwarsffg?.uuid;
-  if (original.specialAmmo && weaponUuid) {
-    const [weapon, { default: SpecialAmmo }] = await Promise.all([
-      fromUuid(weaponUuid).catch(() => null),
-      import("../integrations/special-ammo.js"),
-    ]);
-    if (weapon) {
+  const secondUuid = original.twoWeapon?.uuid;
+  if ((original.specialAmmo && weaponUuid) || original.twoWeapon?.specialAmmo) {
+    const { default: SpecialAmmo } = await import("../integrations/special-ammo.js");
+    const live = async (uuid) => (uuid ? await fromUuid(uuid).catch(() => null) : null);
+    const weapon = await live(weaponUuid);
+    if (original.specialAmmo && weapon) {
       const ammo = SpecialAmmo.forRoll(weapon);
       if (ammo) attack.specialAmmo = ammo;
       else delete attack.specialAmmo;
     }
+    const second = await live(secondUuid);
+    if (second) {
+      // a copy: the pair is shared with the original roll
+      attack.twoWeapon = { ...original.twoWeapon };
+      const ammo = SpecialAmmo.forRoll(second, { sharedWith: attack.specialAmmo?.ammoId ?? null });
+      if (ammo) attack.twoWeapon.specialAmmo = ammo;
+      else delete attack.twoWeapon.specialAmmo;
+    }
   }
   await attack.toMessage(
-    { user: game.user.id, speaker: source.speaker, flavor: source.flavor ? `${source.flavor} (${tag})` : tag },
+    // against the same target, with the same Auto-fire, Called Shot and talents (dice/reroll.js)
+    { user: game.user.id, speaker: source.speaker, flavor: source.flavor ? `${source.flavor} (${tag})` : tag, flags: { starwarsffg: carriedFlags(source) } },
     { rollMode }
   );
   return true;

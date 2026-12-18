@@ -32,6 +32,12 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`5.0.20`
+* Foundry 14.371: marked as verified on the new build (on 5.0.19 Foundry showed the system as unverified). Checked against the release's breaking changes and tested in a copy of Zyraitix as a GM and as a player, with nothing else to change:
+  * Script macros a Player-role user makes by dragging a weapon or skill to the hotbar now need a GM's approval before anyone else can run them. The player who made one owns it and runs it as before. At Zyraitix's Trusted role no approval is needed.
+  * Creating a document with an id that already exists is now refused. The system only does this for status effects, after checking that the actor does not already have them.
+  * The dice pool, its roll and the chat card work with 14.371's new roll formula parser.
+
 `5.0.19`
 * Fixes:
   * Opening Crew Roles (Configure Settings) while the Data Importer was open closed the importer and put Crew Roles in its place, since both windows had the same id. Crew Roles has its own window now, and its title says Crew Roles instead of UI Settings Manager.

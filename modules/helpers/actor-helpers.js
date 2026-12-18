@@ -431,7 +431,7 @@ export function purchaseCost(value) {
  */
 export async function xpLogSpend(actor, action, cost, available, total, statusId=undefined, refund=undefined) {
   const xpLog = actor.getFlag("starwarsffg", "xpLog") || [];
-  const date = new Date().toISOString().slice(0, 10);
+  const date = logDate();
   const newEntry = {
     action: 'purchased',
     id: statusId,
@@ -479,7 +479,7 @@ async function notifyXpSpend(actor, action) {
  */
 export async function xpLogEarn(actor, grant, available, total, note, granter="GM", statusId=undefined) {
   const xpLog = actor.getFlag("starwarsffg", "xpLog") || [];
-  const date = new Date().toISOString().slice(0, 10);
+  const date = logDate();
   let action;
   if (granter === "GM") {
     action = "granted";
@@ -501,6 +501,16 @@ export async function xpLogEarn(actor, grant, available, total, note, granter="G
 }
 
 /**
+ * Today's date as YYYY-MM-DD in the user's own time zone, for XP log entries. `toISOString` gives
+ * the UTC date, which is already tomorrow on an American evening.
+ * @returns {string}
+ */
+export function logDate() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/**
  * Undoes an XP grant, e.g., from removing a species
  * @param actor - ffgActor object
  * @param undone - XP undone
@@ -510,7 +520,7 @@ export async function xpLogEarn(actor, grant, available, total, note, granter="G
  */
 export async function xpLogUndo(actor, undone, available, total) {
   const xpLog = actor.getFlag("starwarsffg", "xpLog") || [];
-  const date = new Date().toISOString().slice(0, 10);
+  const date = logDate();
   const newEntry = {
     action: "undid",
     id: undefined,

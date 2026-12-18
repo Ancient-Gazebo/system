@@ -54,7 +54,7 @@ export default class Gear {
             };
 
             //data.data.description += ImportHelpers.getSources(item?.Sources ?? item?.Source);
-            const mods = await ImportHelpers.processMods(item);
+            const mods = await ImportHelpers.processMods(item, "gear");
             if (mods) {
               if (mods.baseMods) {
                 data.data.attributes = mods.baseMods.attributes;

@@ -2,10 +2,12 @@ import { FFGFormApplication } from "../apps/ffg-form-application.js";
 
 export default class CrewSettings extends FFGFormApplication {
   static DEFAULT_OPTIONS = {
-    id: "data-importer",
+    // its own id: the Data Importer is "data-importer", and two open windows sharing an id
+    // replaced one another
+    id: "ffg-crew-settings",
     classes: ["starwarsffg", "data-import"],
     window: {
-      title: "SWFFG.UISettingsLabel",
+      title: "SWFFG.Crew.Settings.Name",
       resizable: true,
     },
     position: {

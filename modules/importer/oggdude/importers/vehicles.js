@@ -132,7 +132,7 @@ export default class Vehicles {
                   });
 
                   if (weapon?.Qualities) {
-                    const mods = await ImportHelpers.processMods(weapon);
+                    const mods = await ImportHelpers.processMods(weapon, "shipweapon");
                     if (mods.qualities) {
                       weaponData.system.itemmodifier = weaponData.system.itemmodifier.concat(mods.qualities.itemmodifier);
                     }

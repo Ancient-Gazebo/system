@@ -608,6 +608,9 @@ export default class TalentTactics {
         if (!(await mayUse(actor, talent, "session"))) return;
         const max = key === "noTimeToBleed" ? rankOf(actor, "Discipline") : Math.max(rankOf(actor, "Cool"), rankOf(actor, "Discipline"));
         if (!max) return ui.notifications.warn(t("Errors.NoRanks"));
+        // the maneuver is spent before the Destiny Point is paid: an empty pool must stop it first
+        const empty = DestinySession.emptyReason(DestinySession.side(actor));
+        if (empty) return ui.notifications.warn(empty);
         const split = await DialogV2.prompt({
           window: { title: talent },
           classes: ["dialog", "starwarsffg"],

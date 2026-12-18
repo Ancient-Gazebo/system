@@ -46,6 +46,7 @@ import TalentAttacks from "./talent-attacks.js";
 import TalentTactics from "./talent-tactics.js";
 import TalentReactions from "./talent-reactions.js";
 import { applyToTargetActor } from "./gm-bridge.js";
+import { markDeleted } from "./update-operators.js";
 import { AE_MODES } from "../config/ffg-active-effect-modes.js";
 import { escapeHTML } from "./html.js";
 
@@ -799,7 +800,8 @@ export default class TalentActions {
         const mods = foundry.utils.deepClone(item._source.system?.itemmodifier ?? []);
         const mod = mods[state.index]?.name === state.name ? mods[state.index] : mods.find((entry) => entry?.name === state.name);
         if (mod?.system) mod.system.rank = Math.max(1, (Number(mod.system.rank) || 0) - (Number(state.added) || 2));
-        const update = { "system.itemmodifier": mods, "flags.starwarsffg.-=masterOfArms": null };
+        const update = { "system.itemmodifier": mods };
+        markDeleted(update, "flags.starwarsffg.masterOfArms");
         if (state.malfunction) {
           update["system.status"] = ITEM_STEPS[3];
           lines.push(t("Done.Malfunctioned", { item: item.name, name: actor.name }));

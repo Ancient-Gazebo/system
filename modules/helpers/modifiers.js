@@ -877,6 +877,85 @@ export default class ModifierHelpers {
   }
 
   /**
+   * Keep one Active Effect per modifier of an actor's own Modifiers tab (character, rival, nemesis,
+   * minion: `system.attributes`). Those modifiers were stored but never applied: items get their
+   * effects from the item sheet's save (applyActiveEffectOnUpdate), and nothing did the same for an
+   * actor, so a Wounds +2 typed on a character changed nothing.
+   *
+   * The effects are found by `flags.starwarsffg.actorModifier` (the modifier's key), never by name,
+   * so XP purchases, statuses and other actor-level effects are never touched. Created, rewritten
+   * and deleted to match the list; an effect's enabled state is the user's (the Effects tab), and
+   * is left alone. Not run while edit mode is on: that mode suspends the actor's effects in memory
+   * only, and an effect made in between would apply to the base values being edited. Turning edit
+   * mode off runs it.
+   * @param {Actor} actor
+   * @returns {Promise<{created: number, updated: number, deleted: number}>}
+   */
+  static async syncActorModifierEffects(actor) {
+    const result = {created: 0, updated: 0, deleted: 0};
+    if (!actor || !["character", "rival", "nemesis", "minion"].includes(actor.type)) return result;
+    if (actor.getFlag("starwarsffg", "config.enableEditMode")) return result;
+    const attributes = actor._source?.system?.attributes ?? {};
+    const wanted = new Map();
+    for (const [key, attribute] of Object.entries(attributes)) {
+      // Only the tab's own rows ("attr" + a timestamp, from the + button). The SWA adversary
+      // importer keeps a record of the stat block under other keys (Soak, every skill rank) whose
+      // values are already in the stored stats: applying them would count them twice.
+      if (!key.startsWith("attr") || !attribute || typeof attribute !== "object") continue;
+      if (typeof attribute.mod !== "string" || !attribute.mod || !attribute.modtype) continue;
+      const value = attribute.modtype === "Career Skill" ? !!attribute.value : (Number(attribute.value) || 0);
+      const changes = [];
+      for (const curMod of ModifierHelpers.explodeMod(attribute.modtype, attribute.mod, actor.type) ?? []) {
+        const changeKey = ModifierHelpers.getModKeyPath(curMod.modType, curMod.mod);
+        if (changeKey) changes.push({key: changeKey, mode: AE_MODES.ADD, value});
+      }
+      if (!changes.length) continue;
+      const label = game.i18n.localize(Object.values(CONFIG.FFG?.allowableModifierChoices?.[attribute.modtype] ?? {})
+        .find((choice) => choice?.value === attribute.mod)?.label ?? attribute.mod);
+      const shown = typeof value === "boolean" ? "" : ` ${value >= 0 ? "+" : ""}${value}`;
+      wanted.set(key, {name: `${game.i18n.localize("SWFFG.Modifier")}: ${label}${shown}`, changes});
+    }
+
+    const owned = actor.effects.filter((effect) => effect.getFlag("starwarsffg", "actorModifier"));
+    const toCreate = [];
+    const toUpdate = [];
+    const toDelete = [];
+    const seen = new Set();
+    for (const effect of owned) {
+      const key = effect.getFlag("starwarsffg", "actorModifier");
+      const want = wanted.get(key);
+      if (!want || seen.has(key)) {
+        toDelete.push(effect.id);
+        continue;
+      }
+      seen.add(key);
+      const stored = effect._source?.changes ?? effect._source?.system?.changes ?? [];
+      const sameChanges = ModifierHelpers._changesSignature(stored) === ModifierHelpers._changesSignature(want.changes);
+      if (!sameChanges || effect.name !== want.name) {
+        toUpdate.push({_id: effect.id, name: want.name, ...(sameChanges ? {} : {changes: want.changes})});
+      }
+    }
+    for (const [key, want] of wanted.entries()) {
+      if (seen.has(key)) continue;
+      toCreate.push({name: want.name, img: "icons/svg/upgrade.svg", changes: want.changes, flags: {starwarsffg: {actorModifier: key}}});
+    }
+
+    if (toDelete.length) {
+      await actor.deleteEmbeddedDocuments("ActiveEffect", toDelete);
+      result.deleted = toDelete.length;
+    }
+    if (toUpdate.length) {
+      await actor.updateEmbeddedDocuments("ActiveEffect", toUpdate);
+      result.updated = toUpdate.length;
+    }
+    if (toCreate.length) {
+      await actor.createEmbeddedDocuments("ActiveEffect", toCreate);
+      result.created = toCreate.length;
+    }
+    return result;
+  }
+
+  /**
    * Write an effect's changes only when they differ from what is stored.
    *
    * Every item-sheet save - including the silent submit-on-close of a sheet that was only looked

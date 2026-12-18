@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `5.0.18`, compatibility minimum 13 /
+(`system.json`: id `starwarsffg`, version `5.0.19`, compatibility minimum 13 /
 verified `"14.370"` — it runs on **both V13 and V14**). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -49,7 +49,9 @@ on purpose — they are not build output to be regenerated.
     rounds; the system applies them). The loaded ammo's Roll / Result / Dice modifiers join the
     weapon's pool in `DiceHelpers.getModifiers` (skill-scoped ones in `assemblePool` / the crew roll),
     and its damage / Critical / qualities ride on the roll as `RollFFG#specialAmmo`, laid over the
-    weapon copy like Attack Boosts (`AttackBoosts.applyToItemData`'s `mark` / `flag` options). Gear
+    weapon copy like Attack Boosts (`AttackBoosts.applyToItemData`'s `mark` / `flag` options). Ammo
+    never brings Limited Ammo (`SpecialAmmo.sources`): a dart's own "Limited Ammo 1" was added to the
+    launcher's, and the module counts the rounds anyway. Gear
     flagged as ammo has its effects suppressed (`isSpecialAmmoGearEffect` in active-effect-ffg.js) while
     the module's Special Ammo setting is on, and is ordinary gear while it is off: gear explodes Roll /
     Result / Dice modifiers onto EVERY skill. The setting does not reload, so `SpecialAmmo.register`
@@ -182,9 +184,16 @@ on purpose — they are not build output to be regenerated.
     to neither is customized and kept. Modifiers compare by value, never by key. The importer also keeps
     non-default compendium images, flags the entries a run adds (`importAdded`), and skips entries the GM
     deleted from an import compendium (world setting `importDeletedEntries`, recorded by delete hooks).
-    Without Item Modifier compendiums (`oggdude*mods`) named qualities cannot be looked up: the import keeps
-    an entry's stored ones and the review compares and writes only "Unique Mod N" qualities, or it would
-    strip Stun Setting and the like from every copy),
+    Named qualities are looked up in an Item Modifier compendium (`oggdude*mods`), which OggDude data sets
+    almost never allow (ItemDescriptors.xml is not exported). A key none holds falls back on the world's own
+    quality item of that name (the Items directory's "Qualities": copies match it exactly), then OggDude's
+    built-in list `importer/oggdude/item-descriptors-data.js` (`ImportHelpers.builtInQuality`; the importers
+    pass the item kind for "Cortosis (Weapons)" / "(Armor)"). So `ImportRun.hasDescriptors()` is always true:
+    imports write qualities and Review Updates compares them; before 5.0.19 they were dropped. A data set's
+    stats are the book's finished figures, so a borrowed quality's stat modifier (Inferior: -1 damage) is taken
+    back out of the base (`offsetQualityStats`). Every imported modifier gets its own "attr*" key
+    (`ImportHelpers.attrKey`): one keyed any other way makes no Active Effect and does nothing; keys OggDude
+    has no descriptor for are mapped in `extraModKey`),
     `apps/npc-generator.js` (builds a minion group / rival / nemesis in one window over an item
     browser read from compendium indexes, `getIndex({fields})`, never whole documents; World Items
     shadow compendium entries of the same type and name (`shadowKey`) or copied from them; its NPCs keep
@@ -347,6 +356,11 @@ npx eslint modules
 - **Chromium sticks at the end of about 1 in 8 audio buffers** (no loop wrap, no
   `ended`). `helpers/chromium-audio-fix.js` trims those by a frame or two before
   they play; its start-up probe switches it off where the bug is absent.
+- **An actor's Modifiers tab applies through Active Effects flagged `flags.starwarsffg.actorModifier`**
+  (the row's key), kept in step by `ModifierHelpers.syncActorModifierEffects` from `ActorFFG#_onUpdate`.
+  Only "attr*" keys are rows: the SWA adversary importer stored `Soak` and skill-rank entries in the same
+  `system.attributes` as a record of figures already in the stat block (about 40 Zyraitix minions carry
+  one). Applying them would count them twice.
 - **Only sweep statuses, never `actor.effects`.** XP purchases, species and
   talent modifiers are actor-level Active Effects too. Anything that "clears
   effects" must go through `temporaryStatusEffects()` (helpers/status-effects.js).
@@ -390,6 +404,17 @@ npx eslint modules
   `SWFFG.Fear` string (or `X.Tick` next to `X.Tick.Breath`) makes the expansion fail, and the WHOLE
   file is dropped silently: every `SWFFG.*` string shows as its raw key. Check new keys against the
   file for prefix clashes before merging them.
+- **A quality's `system.rank` may be a STRING.** About one in six imported quality entries store it as
+  text ("4"), so summing from 0 printed "Pierce 04" on cards. Convert with `Number()` before adding.
+- **`ChatMessage.getSpeaker({actor})` names no token**, and a sheet opened from the Actors directory
+  has none, so modules that find a roller by `speaker.token` (attack animations, Chat Portrait) found
+  nothing. A roll's speaker comes from `rollSpeaker(actor, token)` (helpers/roll-speaker.js): the
+  sheet's token, else the actor's token in view, the selected one first.
+- **Legacy `{"-=key": null}` deletions are converted at the door.** V14 logs a deprecation for each (removed
+  in V16), but much of the sheet / editor submit code finds deletions by their `-=` key while it builds the
+  update, so `ActorFFG` / `ItemBaseFFG` override `updateDocuments` and run `legacyDeletionsToOperators`
+  (helpers/update-operators.js) on every update. New code should still use `markDeleted`; the converter only
+  covers Actor and Item updates (not flags on other documents, nor a local `mergeObject`).
 - **Never edit `lib/`.** It's vendored and shipped; fixes belong in `modules/`,
   not in third-party code.
 

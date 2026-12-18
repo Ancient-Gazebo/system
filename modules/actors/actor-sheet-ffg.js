@@ -8,7 +8,7 @@ import { preparedSystemCopy } from "../datamodels/sheet-data.js";
 import ActorOptions from "./actor-ffg-options.js";
 import ImportHelpers from "../importer/import-helpers.js";
 import ModifierHelpers from "../helpers/modifiers.js";
-import ActorHelpers, {purchaseCost, xpLogEarn, xpLogSpend} from "../helpers/actor-helpers.js";
+import ActorHelpers, {logDate, purchaseCost, xpLogEarn, xpLogSpend} from "../helpers/actor-helpers.js";
 import TalentTree from "../helpers/talent-tree.js";
 import ItemHelpers from "../helpers/item-helpers.js";
 import StackHelpers from "../helpers/stack-helpers.js";
@@ -49,6 +49,7 @@ import { GuardedDialogV2 as DialogV2 } from "../helpers/dialog-helpers.js";
 import { toggleSuppressed } from "../helpers/crit-automation.js";
 import { normalizeOggDudeBreaks } from "../helpers/oggdude-markup.js";
 import SpecialAmmo from "../integrations/special-ammo.js";
+import { rollSpeaker } from "../helpers/roll-speaker.js";
 
 export class ActorSheetFFG extends FFGActorSheet {
   constructor(...args) {
@@ -1268,7 +1269,7 @@ export class ActorSheetFFG extends FFGActorSheet {
           const roll = await new Roll(`1d4 + ${ranks}`).evaluate();
           healed = Math.max(0, Number(roll.total) || 0);
           detail = game.i18n.format("SWFFG.RestWounds.DetailRoll", { ranks });
-          await roll.toMessage({ speaker: ChatMessage.getSpeaker({ actor }), flavor: game.i18n.format("SWFFG.RestWounds.Flavor", { ranks }) });
+          await roll.toMessage({ speaker: rollSpeaker(actor, this.token), flavor: game.i18n.format("SWFFG.RestWounds.Flavor", { ranks }) });
         }
         const before = Math.max(0, Number(actor.system.stats.wounds?.value) || 0);
         const after = Math.max(0, before - healed);
@@ -3102,6 +3103,16 @@ export class ActorSheetFFG extends FFGActorSheet {
     }
     if (this._ffgContextMenuSelectors.has(selector)) return null;
     this._ffgContextMenuSelectors.add(selector);
+    // V14 renamed the entry keys to label / visible / onClick; the old ones still work there but
+    // warn until V16. These menus pass jQuery:false, so onClick's target is the element callback got.
+    if (game.release.generation >= 14) {
+      menuItems = menuItems.map(({ name, condition, callback, ...entry }) => ({
+        ...entry,
+        label: entry.label ?? name,
+        ...(condition !== undefined && !("visible" in entry) ? { visible: condition } : {}),
+        ...(callback && !entry.onClick ? { onClick: (_event, target) => callback(target) } : {}),
+      }));
+    }
     return new foundry.applications.ux.ContextMenu(root, selector, menuItems, options);
   }
 
@@ -3431,7 +3442,7 @@ export class ActorSheetFFG extends FFGActorSheet {
                 await this.object.deleteEmbeddedDocuments("ActiveEffect", [purchasedEffect.id]);
                 CONFIG.logger.debug("deleted AE, updating log");
 
-                const date = new Date().toISOString().slice(0, 10);
+                const date = logDate();
                 logEntries.unshift({
                   action: 'refunded',
                   id: undefined,
@@ -3560,7 +3571,7 @@ export class ActorSheetFFG extends FFGActorSheet {
                     available: effectiveAvailableBefore + refundAmount,
                     total: effectiveTotal,
                   },
-                  date: new Date().toISOString().slice(0, 10),
+                  date: logDate(),
                   description: match ? match.description : node.name,
                 });
                 await this.actor.setFlag("starwarsffg", "xpLog", log);
@@ -3680,7 +3691,7 @@ export class ActorSheetFFG extends FFGActorSheet {
                     available: effectiveAvailableBefore + refundAmount,
                     total: effectiveTotal,
                   },
-                  date: new Date().toISOString().slice(0, 10),
+                  date: logDate(),
                   description: match ? match.description : `forcepower ${item.name}`,
                 });
                 await this.actor.setFlag("starwarsffg", "xpLog", log);
@@ -3789,7 +3800,7 @@ export class ActorSheetFFG extends FFGActorSheet {
                     available: effectiveAvailableBefore + refundAmount,
                     total: effectiveTotal,
                   },
-                  date: new Date().toISOString().slice(0, 10),
+                  date: logDate(),
                   description: match ? match.description : `signatureability ${item.name}`,
                 });
                 await this.actor.setFlag("starwarsffg", "xpLog", log);
@@ -3882,7 +3893,7 @@ export class ActorSheetFFG extends FFGActorSheet {
                     available: effectiveAvailableBefore + refundAmount,
                     total: effectiveTotal,
                   },
-                  date: new Date().toISOString().slice(0, 10),
+                  date: logDate(),
                   description: match ? match.description : `specialization ${item.name}`,
                 });
                 await this.actor.setFlag("starwarsffg", "xpLog", log);

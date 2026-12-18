@@ -525,7 +525,9 @@ export default class TalentCombat {
     const extras = app?.talentCombat;
     if (!extras) return;
     const ffg = roll?.ffg ?? message?.rolls?.[0]?.ffg ?? {};
-    const hit = Number(ffg.success) > 0;
+    // Test of Mettle writes its success into the roll further down (TalentReactions.afterRoll): the attack
+    // is a hit already, so no Tactical Dodge for a "miss", and Low Blow / Persistent Targeting count it
+    const hit = Number(ffg.success) > 0 || Boolean(extras.testOfMettle && message);
     const attacker = await fromUuid(extras.attackerUuid).catch(() => null);
     const lines = [];
 

@@ -8,7 +8,7 @@ import ImportHelpers from "../importer/import-helpers.js";
 import DiceHelpers from "../helpers/dice-helpers.js";
 import item from "../helpers/embeddeditem-helpers.js";
 import EmbeddedItemHelpers from "../helpers/embeddeditem-helpers.js";
-import ActorHelpers, {purchaseCost, xpLogSpend} from "../helpers/actor-helpers.js";
+import ActorHelpers, {logDate, purchaseCost, xpLogSpend} from "../helpers/actor-helpers.js";
 import ItemOptions from "./item-ffg-options.js";
 import {forcePowerEditor, itemEditor, talentEditor} from "./item-editor.js";
 import TalentTree from "../helpers/talent-tree.js";
@@ -644,7 +644,8 @@ export class ItemSheetFFG extends FFGDocumentSheet {
           continue;
         }
         const modName = mod.name;
-        const rank = mod.system.rank;
+        // a number: 700-odd imported qualities store their rank as text, and "0" + "4" showed Pierce 04
+        const rank = Number(mod.system.rank) || 0;
         const description = mod.system.description;
         const modId = mod._id;
         let modIndex = data.data.doNotSubmit.qualities.findIndex(i => i.name === modName);
@@ -684,7 +685,7 @@ export class ItemSheetFFG extends FFGDocumentSheet {
               continue;
             }
             const modName = mod.name;
-            const rank = mod.system.rank;
+            const rank = Number(mod.system.rank) || 0;
             const description = mod.system.description;
             let modIndex = data.data.doNotSubmit.qualities.findIndex(i => i.name === modName);
             if (modIndex < 0) {
@@ -1750,7 +1751,7 @@ export class ItemSheetFFG extends FFGDocumentSheet {
                     available: effectiveAvailableBefore + refundAmount,
                     total: effectiveTotal,
                   },
-                  date: new Date().toISOString().slice(0, 10),
+                  date: logDate(),
                   description: logDescription,
                 });
                 await owner.setFlag("starwarsffg", "xpLog", log);

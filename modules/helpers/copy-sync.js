@@ -146,7 +146,19 @@ const SYMBOL_TAGS = {
 /** Formatting tags: they change how text looks, not what it says. */
 const FORMAT_TAGS = new Set(["B", "I", "U", "H1", "H2", "H3", "H4", "H5", "H6"]);
 const BREAK_TAGS = new Set(["P", "BR"]);
-const ENTITIES = { "&nbsp;": " ", "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": "\"", "&#39;": "'", "&#039;": "'", "&apos;": "'" };
+const ENTITIES = {
+  "&nbsp;": " ", "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": "\"", "&#39;": "'", "&#039;": "'", "&apos;": "'",
+  // typographic ones: a quality item saved through the editor holds "&rsquo;" where the data set has "’"
+  "&rsquo;": "\u2019", "&lsquo;": "\u2018", "&rdquo;": "\u201D", "&ldquo;": "\u201C", "&ndash;": "\u2013", "&mdash;": "\u2014", "&hellip;": "\u2026",
+};
+/** An entity as the character it stands for: a named one from {@link ENTITIES}, or a numeric one. */
+function decodeEntity(entity) {
+  const lower = entity.toLowerCase();
+  if (ENTITIES[lower] !== undefined) return ENTITIES[lower];
+  const code = lower.startsWith("&#x") ? parseInt(lower.slice(3, -1), 16) : lower.startsWith("&#") ? parseInt(lower.slice(2, -1), 10) : NaN;
+  if (code === 160) return " ";
+  return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : entity;
+}
 
 /**
  * A description reduced to what it says. The same text is stored in several shapes: the data set's
@@ -157,7 +169,8 @@ const ENTITIES = { "&nbsp;": " ", "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot
  */
 function plainText(value) {
   let text = String(value ?? "");
-  text = text.replace(/<span class="dietype starwars ([a-z]+)">[^<]*<\/span>/gi, (_m, name) => ` ⟦${name.toLowerCase()}⟧ `);
+  // one symbol per glyph: <span>aa</span> and two <span>a</span> are the same two advantages
+  text = text.replace(/<span class="dietype starwars ([a-z]+)">([^<]*)<\/span>/gi, (_m, name, glyphs) => ` ⟦${name.toLowerCase()}⟧ `.repeat(Math.max(1, glyphs.replace(/\s/g, "").length)));
   text = text.replace(/\[([A-Za-z0-9]{1,12})\]/g, (match, tag) => {
     const upper = tag.toUpperCase();
     if (SYMBOL_TAGS[upper]) return ` ⟦${SYMBOL_TAGS[upper]}⟧ `;
@@ -167,7 +180,7 @@ function plainText(value) {
   });
   text = text.replace(/<\s*(br|p|\/p|div|\/div|li|\/li|h\d|\/h\d|ul|\/ul|ol|\/ol)\b[^>]*>/gi, "¶");
   text = text.replace(/<[^>]+>/g, "");
-  text = text.replace(/&[a-z#0-9]+;/gi, (entity) => ENTITIES[entity.toLowerCase()] ?? entity);
+  text = text.replace(/&[a-z#0-9]+;/gi, decodeEntity);
   text = text.replace(/\s+/g, " ");
   // runs of breaks (and the spaces around them) are one break; none at either end
   text = text.replace(/\s*¶[\s¶]*/g, "¶").replace(/^¶|¶$/g, "");
@@ -217,6 +230,8 @@ const NORM = {
  */
 function isLiveModifier(key, attr) {
   if (!attr || typeof attr !== "object") return false;
+  // a stat changed by 0 is not changed (the world's Auto-Fire quality holds a "+0 damage")
+  if ((attr.modtype === "Weapon Stat" || attr.modtype === "Armor Stat") && Number(attr.value) === 0) return false;
   return key.startsWith("attr") || attr.modtype === "Weapon Stat" || attr.modtype === "Armor Stat";
 }
 
@@ -422,11 +437,15 @@ export const ImportRun = {
   },
 
   /**
-   * Whether any Item Descriptors compendium exists: weapon, armour and attachment qualities are looked
-   * up there by key, and without one every quality of an updated entry would be dropped.
+   * Whether the importer can resolve named qualities. They are looked up in an Item Descriptors compendium
+   * by key, and before 5.0.19 a world without one (most: OggDude never exports its ItemDescriptors.xml)
+   * lost every quality of an updated entry, so imports kept the stored ones and Review Updates compared
+   * only "Unique Mod" entries. The importer now falls back on the world's own quality items and OggDude's
+   * built-in list (ImportHelpers.builtInQuality), so qualities always resolve. Kept as the one switch for
+   * those guarded paths.
    */
   hasDescriptors() {
-    return game.packs.some((pack) => isImportPack(pack) && /mods$/.test(pack.metadata.name) && pack.index.size > 0);
+    return true;
   },
 
   /** Whether an update should leave the entry's image alone. */

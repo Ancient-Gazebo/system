@@ -386,6 +386,8 @@ export default class WeaponQualities {
     if (!context) throw new Error(game.i18n.localize("SWFFG.Spend.Errors.NotAnAttack"));
     const key = automation.quality;
     const rank = Math.max(1, Number(automation.rank) || 1);
+    // Powerful Blast's damage, as on the option (spendOptions): the summary must name the same figure
+    if (key === "blast") context.blastBonus = TalentAutomation.blastBonus(TalentAutomation.attacker(message), context.item);
     const data = { ...this._qualityData(context, key, rank), target: target?.name ?? game.i18n.localize("SWFFG.Spend.Target.Unknown") };
     const summary = (suffix = "Summary") => game.i18n.format(`SWFFG.Spend.Quality.${key}.${suffix}`, data);
 

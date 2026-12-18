@@ -35,6 +35,9 @@ const AMMO_TYPES = ["gear", "weapon", "shipweapon"];
 /** Marker on a weapon copy once the ammo is on it (see AttackBoosts.applyToItemData). */
 const MARK = "specialAmmoApplied";
 
+/** The Limited Ammo quality, by name as OggDude imports it ("Limited Ammo"). */
+const isLimitedAmmo = (quality) => String(quality?.name ?? "").trim().toLowerCase() === "limited ammo";
+
 const int = (value) => {
   const n = Math.trunc(Number(value));
   return Number.isFinite(n) ? n : 0;
@@ -126,11 +129,17 @@ export default class SpecialAmmo {
   /**
    * What carries the ammo's modifiers: gear's own modifiers and its qualities, a weapon's qualities.
    * A quality applies unless it is explicitly switched off, as on a weapon.
+   *
+   * Limited Ammo is left out. It counts the shots of the weapon that has it, and the module counts
+   * the ammo's rounds itself; a dart or a missile used as ammo has Limited Ammo 1 only because it is
+   * a single shot when used as a weapon, and that 1 was added to the launcher's (4 became 5).
    * @param {Item} ammo
    * @returns {object[]}
    */
   static sources(ammo) {
-    const qualities = (ammo.system?.itemmodifier ?? []).filter((m) => m?.system && m.system.active !== false);
+    const qualities = (ammo.system?.itemmodifier ?? []).filter(
+      (m) => m?.system && m.system.active !== false && !isLimitedAmmo(m)
+    );
     return ammo.type === "gear" ? [ammo, ...qualities] : qualities;
   }
 

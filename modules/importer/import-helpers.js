@@ -7,6 +7,7 @@ import { loadImporterLibs } from "../helpers/lazy-libs.js";
 import { markRemovedKeys } from "../helpers/update-operators.js";
 import { ImportRun, ADDED_FLAG, recordImportHistory, isUniqueQuality } from "../helpers/copy-sync.js";
 import { careerSkillChanges, systemSkillKey } from "../helpers/skill-keys.js";
+import { OGGDUDE_DESCRIPTORS } from "./oggdude/item-descriptors-data.js";
 
 export default class ImportHelpers {
   /**
@@ -2683,13 +2684,27 @@ export default class ImportHelpers {
     return parentFolder;
   }
 
+  /**
+   * A new modifier key. Modifiers work through the Active Effects named after their "attr*" key, and keys
+   * made from the clock in one millisecond collided: two modifiers of one item overwrote each other.
+   */
+  static attrKey() {
+    ImportHelpers._lastAttrKey = Math.max(Date.now(), (ImportHelpers._lastAttrKey ?? 0) + 1);
+    return `attr${ImportHelpers._lastAttrKey}`;
+  }
+
+  /** The OggDude dice fields a skill modifier can carry, read by {@link processSkillMod}. */
+  static DIE_COUNT_FIELDS = [
+    "BoostCount", "SetbackCount", "AddSetbackCount", "ForceCount", "AdvantageCount", "ThreatCount", "SuccessCount",
+    "FailureCount", "DecreaseDifficultyCount", "UpgradeAbilityCount", "TriumphCount", "DespairCount",
+  ];
+
   static processCharacteristicMod(mod) {
-    const nk = new Date().getTime();
     const modtype = "Characteristic";
     const type = ImportHelpers.convertOGCharacteristic(mod.Key);
 
     return {
-      type: `attr${nk}`,
+      type: ImportHelpers.attrKey(),
       value: {
         mod: type,
         modtype,
@@ -2717,7 +2732,9 @@ export default class ImportHelpers {
     } else {
       if (mod.SkillIsCareer) {
         modtype = "Career Skill";
-      } else if (mod.BoostCount || mod.SetbackCount || mod.AddSetbackCount || mod.ForceCount || mod.AdvantageCount || mod.ThreatCount || mod.SuccessCount || mod.FailureCount || mod.DecreaseDifficultyCount) {
+        // read as "is it set": the count the data set gives a career skill (none: 0) made it do nothing
+        value = true;
+      } else if (ImportHelpers.DIE_COUNT_FIELDS.some((field) => mod[field])) {
         modtype = "Skill Boost";
 
         if (mod.AddSetbackCount) {
@@ -2756,6 +2773,19 @@ export default class ImportHelpers {
           modtype = "Skill Decrease Difficulty";
           value = parseInt(mod.DecreaseDifficultyCount, 10);
         }
+        // "upgrade the ability of Stealth checks" (Mimetic Suit, Cascader): it fell through to a "+0 skill rank"
+        if (mod.UpgradeAbilityCount) {
+          modtype = "Skill Add Upgrade";
+          value = parseInt(mod.UpgradeAbilityCount, 10);
+        }
+        if (mod.TriumphCount) {
+          modtype = "Skill Add Triumph";
+          value = parseInt(mod.TriumphCount, 10);
+        }
+        if (mod.DespairCount) {
+          modtype = "Skill Add Despair";
+          value = parseInt(mod.DespairCount, 10);
+        }
       } else {
         modtype = "Skill Rank";
       }
@@ -2772,6 +2802,14 @@ export default class ImportHelpers {
     }
   }
 
+  /**
+   * OggDude dice modifiers ("add a boost to Survival", "a setback to every Brawn and Agility skill") as
+   * skill modifiers: one per skill and per dice field. A characteristic's or skill type's skills used to
+   * share one key, so they collapsed into the first skill with the counts added up (a Biogel Suit's one
+   * setback per Brawn / Agility skill became 4 on Athletics and 7 on Coordination), and an entry with two
+   * fields (Physician's Kit: a boost and an advantage) kept only the last. A field the system has no
+   * modifier for (UpgradeDifficultyCount) makes none, rather than a "+0 skill rank".
+   */
   static async processDieMod(mod) {
     if (!Array.isArray(mod.DieModifier)) {
       mod.DieModifier = [mod.DieModifier];
@@ -2781,58 +2819,130 @@ export default class ImportHelpers {
       attributes: {},
     };
 
+    const themeSkills = async () => {
+      const skillTheme = await game.settings.get("starwarsffg", "skilltheme");
+      const allSkillsLists = await game.settings.get("starwarsffg", "arraySkillList");
+      return allSkillsLists.find((i) => i.id === skillTheme)?.skills ?? {};
+    };
+
     await ImportHelpers.asyncForEach(mod.DieModifier, async (dieMod) => {
-      const key = `attr${new Date().getTime()}`;
-      // ensure further keys have a new entry
-      await new Promise(r => setTimeout(r, 1));
-      if (!dieMod) {
-        return;
-      } else if (dieMod.SkillKey) {
-        // this is a skill modifier
-        const skillModifier = ImportHelpers.processSkillMod({ Key: dieMod.SkillKey, ...dieMod });
-        // processSkillMod returns undefined for mods that don't map to a known skill; skip those
-        if (skillModifier) output.attributes[key] = skillModifier.value;
+      if (!dieMod) return;
+      const fields = ImportHelpers.DIE_COUNT_FIELDS.filter((field) => dieMod[field]);
+      let targets;
+      if (dieMod.SkillKey) {
+        targets = [{ Key: dieMod.SkillKey }];
       } else if (dieMod.SkillChar) {
-        // this is a skill modifier based on characteristic (ex all Brawn skills);
-        const skillTheme = await game.settings.get("starwarsffg", "skilltheme");
-        const allSkillsLists = await game.settings.get("starwarsffg", "arraySkillList");
-        const skills = allSkillsLists.find((i) => i.id === skillTheme).skills;
-        const characteristicSkills = Object.keys(skills).filter((s) => skills[s].characteristic === ImportHelpers.convertOGCharacteristic(dieMod.SkillChar));
-
-        characteristicSkills.forEach((cs) => {
-          const skillModifier = ImportHelpers.processSkillMod({ Skill: cs, ...dieMod });
-          if (!skillModifier) return;
-          if (output.attributes[key]) {
-            output.attributes[key].value += skillModifier.value.value;
-          } else {
-            output.attributes[key] = skillModifier.value;
-          }
-        });
+        const skills = await themeSkills();
+        const characteristic = ImportHelpers.convertOGCharacteristic(dieMod.SkillChar);
+        targets = Object.keys(skills).filter((s) => skills[s].characteristic === characteristic).map((Skill) => ({ Skill }));
       } else if (dieMod.SkillType) {
-        const skillTheme = await game.settings.get("starwarsffg", "skilltheme");
-        const allSkillsLists = await game.settings.get("starwarsffg", "arraySkillList");
-        const skills = allSkillsLists.find((i) => i.id === skillTheme).skills;
-        const characteristicSkills = Object.keys(skills).filter((s) => skills[s].type.toLowerCase() === dieMod.SkillType.toLowerCase());
-
-        characteristicSkills.forEach((cs) => {
-          const skillModifier = ImportHelpers.processSkillMod({ Skill: cs, ...dieMod });
-          if (!skillModifier) return;
-          if (output.attributes[key]) {
-            output.attributes[key].value += skillModifier.value.value;
-          } else {
-            output.attributes[key] = skillModifier.value;
-          }
-        });
+        const skills = await themeSkills();
+        targets = Object.keys(skills).filter((s) => String(skills[s].type ?? "").toLowerCase() === dieMod.SkillType.toLowerCase()).map((Skill) => ({ Skill }));
       } else {
+        // no skill named: an "all checks" modifier (only boosts are read)
         const skillModifier = ImportHelpers.processSkillMod({ Key: dieMod.SkillKey, ...dieMod }, true);
-        if (skillModifier) output.attributes[key] = skillModifier.value;
+        if (skillModifier) output.attributes[ImportHelpers.attrKey()] = skillModifier.value;
+        return;
+      }
+      for (const target of targets) {
+        for (const field of fields) {
+          const skillModifier = ImportHelpers.processSkillMod({ ...target, [field]: dieMod[field] });
+          // processSkillMod returns undefined for mods that don't map to a known skill; skip those
+          if (skillModifier) output.attributes[ImportHelpers.attrKey()] = skillModifier.value;
+        }
       }
     });
 
     return output;
   }
 
-  static async processModsData(modifiersData) {
+  /**
+   * What an OggDude modifier key that is neither a skill, a characteristic nor a quality does to an item.
+   * Stats the system models become modifiers (an encumbrance threshold, soak, the Force pool); the rest
+   * become a line of text, so the rule is not lost.
+   * @param {string} key  the OggDude key ("ENCTADD")
+   * @param {number} count  its count
+   * @param {?string} itemType  "weapon", "armour", "gear", "shipweapon"
+   * @returns {{attributes: object[], special: ?string, text: ?string}|null} null for a key it does not know
+   */
+  static extraModKey(key, count, itemType = null) {
+    const stat = (mod, value, modtype = "Stat") => ({ mod, modtype, value });
+    const weapon = ["weapon", "shipweapon"].includes(itemType);
+    const MAP = {
+      ENCTADD: () => [stat("EncumbranceMax", count)],
+      ENCTADD3: () => [stat("EncumbranceMax", 3 * count)],
+      // a gear implant adds to the character's soak; on armour it is the armour's own
+      SOAKADD: () => [itemType === "armour" ? stat("soak", count, "Armor Stat") : stat("Soak", count)],
+      FORCEADD: () => [stat("ForcePool", count)],
+      // the Toughened talent: +2 wound threshold per rank
+      TOUGH: () => [stat("Wounds", 2 * count)],
+      BOOSTADD: () => (weapon ? [{ mod: "Add Boost", modtype: "Roll Modifiers", value: count }] : null),
+      SETBACKADD: () => (weapon ? [{ mod: "Add Setback", modtype: "Roll Modifiers", value: count }] : null),
+    };
+    const attributes = MAP[key]?.() ?? [];
+    if (key === "NOSTUN") return { attributes, special: "Cannot deal Strain damage.", text: null };
+    const desc = OGGDUDE_DESCRIPTORS[key];
+    const text = desc?.t ? desc.t.replace("{0}", count) : null;
+    if (!attributes.length && !text) return null;
+    return { attributes, special: null, text };
+  }
+
+  /**
+   * A named quality (Pierce, Stun Setting...) for a key no compendium holds. OggDude keeps its quality
+   * definitions (ItemDescriptors.xml) inside the program and never exports them, so most worlds have no
+   * Item Modifier compendium, and every quality key went unresolved: imported weapons lost them all.
+   * The world's own quality item of that name is used first (the Items directory's "Qualities"), so the
+   * entry matches the copies already made from it; then OggDude's built-in list, bundled with the system.
+   * @param {string} key  the OggDude key ("PIERCE")
+   * @param {number} count  its rank
+   * @param {?string} itemType  the kind of item it is for ("weapon", "armour", ...), to pick between
+   *   same-named qualities such as "Cortosis (Weapons)" and "Cortosis (Armor)"
+   * @returns {?object} the quality's data, or null when the key is not a quality
+   */
+  static builtInQuality(key, count, itemType = null) {
+    const desc = OGGDUDE_DESCRIPTORS[key];
+    if (!desc?.q) return null;
+    // only the kind a world quality is for ("Cortosis (Weapons)") is ignored; "(Droid Only)" names another quality
+    const bare = (name) => String(name ?? "").replace(/\((weapons?|armou?r[^)]*)\)/gi, "").toLowerCase().replace(/[^a-z]/g, "");
+    const wanted = bare(desc.n);
+    const kinds = itemType === "armour" ? ["armour"] : ["weapon", "shipweapon"].includes(itemType) ? ["weapon", "shipweapon"] : [];
+    const named = (game.items?.contents ?? []).filter((item) => item.type === "itemmodifier" && bare(item.name) === wanted);
+    const world = named.find((item) => kinds.includes(item.system?.type)) ?? named.find((item) => item.system?.type === "all") ?? (kinds.length ? null : named[0]);
+    let quality;
+    if (world) {
+      quality = world.toObject();
+      for (const field of ["_id", "folder", "sort", "ownership", "_stats"]) delete quality[field];
+      // a modifier of 0 does nothing (the world's Auto-Fire holds a "+0 damage"), and would only add an effect
+      for (const [attrKey, attr] of Object.entries(quality.system?.attributes ?? {})) {
+        if (attr && typeof attr === "object" && ["Weapon Stat", "Armor Stat"].includes(attr.modtype) && !Number(attr.value)) delete quality.system.attributes[attrKey];
+      }
+    } else {
+      // OggDude's own text for a variant ("Vicious (Droid Only) {0}") is only its name: borrow the rules of the
+      // world's quality it varies ("Vicious"), as earlier imports did
+      const plainName = (name) => String(name ?? "").replace(/\([^)]*\)/g, "").toLowerCase().replace(/[^a-z]/g, "");
+      const textIsName = !desc.t || plainName(desc.t.replace("{0}", "")) === plainName(desc.n);
+      const base = textIsName && plainName(desc.n) !== wanted
+        ? (game.items?.contents ?? []).filter((item) => item.type === "itemmodifier" && plainName(item.name) === plainName(desc.n))
+          .sort((a, b) => Number(kinds.includes(b.system?.type)) - Number(kinds.includes(a.system?.type)))[0]
+        : null;
+      quality = {
+        name: desc.n,
+        type: "itemmodifier",
+        system: {
+          description: base?.system?.description || (desc.t ? desc.t.replace("{0}", count) : desc.n),
+          attributes: {},
+          type: kinds[0] ?? "all",
+        },
+      };
+    }
+    quality.id = foundry.utils.randomID();
+    quality.system.rank = count;
+    quality.system.showInQualities = true;
+    quality.flags = foundry.utils.mergeObject(quality.flags ?? {}, { starwarsffg: { ffgimportid: key } });
+    return quality;
+  }
+
+  static async processModsData(modifiersData, itemType = null) {
     let output = {
       attributes: {},
       description: "",
@@ -2866,7 +2976,14 @@ export default class ImportHelpers {
             output.attributes[attribute.type] = attribute.value;
           } else {
             const compendiumEntry = await ImportHelpers.findCompendiumEntityByImportId("Item", modifier.Key);
+            const extra = compendiumEntry ? null : ImportHelpers.extraModKey(modifier.Key, modifier?.Count ? parseInt(modifier.Count, 10) : 1, itemType);
             if (compendiumEntry) {
+              if (compendiumEntry?.type !== "itemmodifier") {
+                // a talent the item grants (TOUGH: Toughened): its name, and the modifier the system has for it
+                const count = modifier?.Count ? parseInt(modifier.Count, 10) : 1;
+                for (const value of ImportHelpers.extraModKey(modifier.Key, count, itemType)?.attributes ?? []) output.attributes[ImportHelpers.attrKey()] = value;
+                output.description += `<div class="ffg-mod-line">${compendiumEntry.name}${count > 1 ? ` ${count}` : ""}</div>`;
+              }
               if (compendiumEntry?.type === "itemmodifier") {
                 const descriptor = foundry.utils.duplicate(compendiumEntry);
                 descriptor.id = foundry.utils.randomID();
@@ -2878,12 +2995,30 @@ export default class ImportHelpers {
                 }
                 output.description += `<div class="ffg-mod-line">${descriptor.name} - ${descriptor.system.description}${rank ? ` ${rank}` : ""}</div>`;
               }
+            } else if (ImportHelpers.builtInQuality(modifier.Key, 1, itemType)) {
+              // a named quality no compendium holds: the world's quality item, or OggDude's built-in list
+              const descriptor = ImportHelpers.builtInQuality(modifier.Key, modifier?.Count ? parseInt(modifier.Count, 10) : 1, itemType);
+              output.itemmodifier.push(descriptor);
+              // a world quality may change the item's stats (Inferior: -1 damage). The data set's stats are the book's
+              // finished figures, so the importer takes that change back out of the base (ImportHelpers.offsetQualityStats)
+              for (const attr of Object.values(descriptor.system.attributes ?? {})) {
+                if (!attr || !["Weapon Stat", "Armor Stat"].includes(attr.modtype) || !Number(attr.value)) continue;
+                output.statOffsets ??= {};
+                output.statOffsets[attr.mod] = (output.statOffsets[attr.mod] ?? 0) + Number(attr.value) * (Number(descriptor.system.rank) || 1);
+              }
+              const rank = descriptor.system.rank > 1 ? `${game.i18n.localize("SWFFG.Count")} ${descriptor.system.rank}` : "";
+              output.description += `<div class="ffg-mod-line">${descriptor.name} - ${descriptor.system.description}${rank ? ` ${rank}` : ""}</div>`;
             } else if (Object.keys(CONFIG.temporary.skills).includes(modifier.Key)) {
               // this is a skill upgrade
               const skillModifier = ImportHelpers.processSkillMod(modifier);
               if (skillModifier) {
-                output.attributes[skillModifier.type] = skillModifier.value;
+                // an "attr*" key: one named after the skill made no Active Effect, so the rank did nothing
+                output.attributes[ImportHelpers.attrKey()] = skillModifier.value;
               }
+            } else if (extra) {
+              for (const value of extra.attributes) output.attributes[ImportHelpers.attrKey()] = value;
+              if (extra.special) output.special = [output.special, extra.special].filter(Boolean).join(" ");
+              if (extra.text) output.description += `<div class="ffg-mod-line">${extra.text}</div>`;
             } else {
               CONFIG.logger.warn(`${modifier.Key} not found`);
             }
@@ -2892,6 +3027,8 @@ export default class ImportHelpers {
           // this is a die modifier
           const dieModifiers = await ImportHelpers.processDieMod(modifier.DieModifiers);
           output.attributes = foundry.utils.mergeObject(output.attributes, dieModifiers.attributes);
+          // its rule in words, as a text modifier's ("upgrade all Charm, Deception and Leadership checks once")
+          if (modifier.MiscDesc) output.description += `<div class="ffg-mod-line">${modifier.MiscDesc}</div>`;
         } else {
           unique_mods++;
           // this is just a text modifier
@@ -2919,19 +3056,42 @@ export default class ImportHelpers {
     return output;
   }
 
-  static async processMods(obj) {
+  /**
+   * Take the stat changes of the world quality items an import borrowed (processModsData's `statOffsets`) back
+   * out of the item's base stats, so that its finished figures are the data set's. Without that an Inferior
+   * pistol printed at 5 damage came out at 4, and a Superior one a point above its book value.
+   * @param {object} system - the item's system data being built
+   * @param {...object} parts - processMods results (baseMods, qualities...) that may carry `statOffsets`
+   */
+  static offsetQualityStats(system, ...parts) {
+    const paths = { damage: "damage", critical: "crit", encumbrance: "encumbrance", price: "price", rarity: "rarity", hardpoints: "hardpoints", soak: "soak", defence: "defence" };
+    for (const part of parts) {
+      for (const [mod, total] of Object.entries(part?.statOffsets ?? {})) {
+        const stat = system?.[paths[mod]];
+        if (!stat || typeof stat !== "object") continue;
+        stat.value = (Number(stat.value) || 0) - total;
+      }
+    }
+  }
+
+  /**
+   * @param {object} obj  the OggDude entry
+   * @param {?string} itemType  the kind of item being imported ("weapon", "armour", "gear", "shipweapon"):
+   *   picks between same-named qualities when no compendium holds them ({@link builtInQuality})
+   */
+  static async processMods(obj, itemType = null) {
     let output = {};
 
     if (obj?.BaseMods?.Mod) {
-      output.baseMods = await ImportHelpers.processModsData(obj.BaseMods);
+      output.baseMods = await ImportHelpers.processModsData(obj.BaseMods, itemType);
     }
 
     if (obj?.AddedMods?.Mod) {
-      output.addedMods = await ImportHelpers.processModsData(obj.AddedMods);
+      output.addedMods = await ImportHelpers.processModsData(obj.AddedMods, itemType);
     }
 
     if (obj?.Qualities?.Quality) {
-      output.qualities = await ImportHelpers.processModsData(obj.Qualities);
+      output.qualities = await ImportHelpers.processModsData(obj.Qualities, itemType);
     }
 
     return output;

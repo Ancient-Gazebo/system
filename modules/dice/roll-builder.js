@@ -20,6 +20,7 @@ import { actionStrainDue, adjustRollPool, chargeActionStrain } from "../helpers/
 import { applyToTargetActor, forcePowerEffectIds, onceEffectIds } from "../helpers/gm-bridge.js";
 import { skillKeyIn } from "../helpers/skill-keys.js";
 import SpecialAmmo from "../integrations/special-ammo.js";
+import { rollSpeaker } from "../helpers/roll-speaker.js";
 
 /**
  * The per-skill dice fields Active Effects write (ActorFFG.SKILL_DICE_FIELDS, without damage), which
@@ -692,11 +693,11 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       }
       const message = await roll.toMessage({
         user: game.user.id,
-        speaker: {
-          actor: game.actors.get(this.roll.data?.actor?._id),
-          alias: this.roll.data?.token?.name,
-          token: this.roll.data?.token?._id,
-        },
+        // with the roller's token and scene, also from a sheet that has no token of its own
+        speaker: rollSpeaker(
+          this.roll.data?.document instanceof Actor ? this.roll.data.document : game.actors.get(this.roll.data?.actor?._id),
+          this.roll.data?.token
+        ),
         flavor: `${game.i18n.localize("SWFFG.Rolling")} ${game.i18n.localize(this.roll.skillName)}...`,
         // Who the check was made against, recorded while it is still true. Spend Results and the
         // weapon qualities act on "the target" long after the roller has clicked on something else.

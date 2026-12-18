@@ -1712,19 +1712,31 @@ async function rerollMessage(li, { escalate = false } = {}) {
 }
 
 Hooks.on("getChatMessageContextOptions", (application, options) => {
+  // both key sets: V13 reads name / condition / callback, V14 label / visible / onClick (the old
+  // ones warn there until V16), as the Destiny Reroll entry does
+  const reroll = game.i18n.localize("SWFFG.ChatReroll");
+  const canReroll = (li) => !!getMessageRollFFG(li).original;
+  const escalate = game.i18n.localize("SWFFG.ChatEscalate");
+  // Escalating only makes sense when the roll actually contains FFG pool dice.
+  const canEscalate = (li) => !!getMessageRollFFG(li).original?.hasFFG;
   options.push(
     {
-      name: game.i18n.localize("SWFFG.ChatReroll"),
+      name: reroll,
+      label: reroll,
       icon: '<i class="fas fa-redo"></i>',
-      condition: (li) => !!getMessageRollFFG(li).original,
+      condition: canReroll,
+      visible: canReroll,
       callback: (li) => rerollMessage(li),
+      onClick: (_event, li) => rerollMessage(li),
     },
     {
-      name: game.i18n.localize("SWFFG.ChatEscalate"),
+      name: escalate,
+      label: escalate,
       icon: '<i class="fas fa-angle-double-up"></i>',
-      // Escalating only makes sense when the roll actually contains FFG pool dice.
-      condition: (li) => !!getMessageRollFFG(li).original?.hasFFG,
+      condition: canEscalate,
+      visible: canEscalate,
       callback: (li) => rerollMessage(li, { escalate: true }),
+      onClick: (_event, li) => rerollMessage(li, { escalate: true }),
     }
   );
 });
@@ -2066,8 +2078,10 @@ Hooks.once("ready", async () => {
               type: "ability",
               system: {
                 description: abilityData.system.description,
-                fromSpecies: item.id,
-              }
+              },
+              // which species granted it, so removing the species removes it (a flag: the ability
+              // model has no system.fromSpecies, and a value there was pruned on create)
+              flags: { starwarsffg: { fromSpecies: item.id } },
             },
             {
               temporary: true,
@@ -2078,8 +2092,8 @@ Hooks.once("ready", async () => {
         if (toAdd.length > 0) {
           const created = await actor.createEmbeddedDocuments("Item", toAdd);
           created.forEach(created_item => {
-            // mark the items as coming from a species
-            created_item.update({flags: {starwarsffg: {fromSpecies: true}}});
+            // mark the talents as coming from a species (abilities already name it)
+            if (created_item.type !== "ability") created_item.update({flags: {starwarsffg: {fromSpecies: true}}});
           });
         }
       }
@@ -2155,7 +2169,10 @@ Hooks.once("ready", async () => {
           }
         }
         // build the abilities list
-        for (const ability of actor.items.filter(i => i.type === "ability" && i.system?.fromSpecies === item.id)) {
+        // Abilities granted before 5.0.19 carry only fromSpecies: true; match those by name.
+        const abilityNames = new Set(Object.values(item.system.abilities ?? {}).map((a) => a?.name));
+        for (const ability of actor.items.filter((i) => i.type === "ability" && (i.flags?.starwarsffg?.fromSpecies === item.id
+          || (i.flags?.starwarsffg?.fromSpecies === true && abilityNames.has(i.name))))) {
           toDelete.push(ability.id);
         }
         if (toDelete.length > 0) {

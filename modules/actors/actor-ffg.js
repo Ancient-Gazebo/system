@@ -3,12 +3,21 @@ import ModifierHelpers from "../helpers/modifiers.js";
 import { skillKeyIn } from "../helpers/skill-keys.js";
 import ImprovisedWeapons from "../helpers/improvised-weapons.js";
 import TalentAutomation from "../helpers/talent-automation.js";
+import { legacyDeletionsToOperators } from "../helpers/update-operators.js";
 
 /**
  * Extend the base Actor entity.
  * @extends {Actor}
  */
 export class ActorFFG extends Actor {
+  /**
+   * Every Actor update, a token actor's too, enters here: the legacy `-=key` deletions the sheets build
+   * are turned into V14 operators first (helpers/update-operators.js).
+   * @override
+   */
+  static async updateDocuments(updates = [], operation = {}) {
+    return super.updateDocuments(updates.map((update) => legacyDeletionsToOperators(update)), operation);
+  }
 
   // returns true if EditMode is not enabled, false otherwise. sends warning notification if EditMode is enabled and sendWarn is true
   verifyEditModeIsNotEnabled(sendWarn = true){
@@ -217,6 +226,26 @@ export class ActorFFG extends Actor {
       }
     }
     await super._preUpdate(changes, options, user);
+  }
+
+  /** @override
+   * The Modifiers tab of a character / rival / nemesis / minion applies through Active Effects, kept
+   * in step by the client that made the change (see ModifierHelpers.syncActorModifierEffects).
+   * Turning edit mode off also syncs, since nothing is synced while it is on.
+   */
+  _onUpdate(changed, options, userId) {
+    super._onUpdate(changed, options, userId);
+    if (userId !== game.user.id) return;
+    const editModeOff = foundry.utils.getProperty(changed, "flags.starwarsffg.config.enableEditMode") === false;
+    if (!("attributes" in (changed.system ?? {})) && !editModeOff) return;
+    ModifierHelpers.syncActorModifierEffects(this).catch((error) => CONFIG.logger.error("Actor modifier sync failed", error));
+  }
+
+  /** @override A copied or imported actor brings its modifiers along. */
+  _onCreate(data, options, userId) {
+    super._onCreate(data, options, userId);
+    if (userId !== game.user.id || !Object.keys(this._source.system?.attributes ?? {}).some((key) => key.startsWith("attr"))) return;
+    ModifierHelpers.syncActorModifierEffects(this).catch((error) => CONFIG.logger.error("Actor modifier sync failed", error));
   }
 
   /**
@@ -1035,6 +1064,16 @@ export class ActorFFG extends Actor {
               name: "User Action",
               value: sourceValue,
               type: "XP Purchase",
+            });
+          } else if (effect.flags?.starwarsffg?.actorModifier) {
+            // a row of the actor's own Modifiers tab (ModifierHelpers.syncActorModifierEffects)
+            if (effect.disabled) continue;
+            actorData.system.skills[skillName][`${skillMod}source`].push({
+              modtype: modType,
+              key: "purchased",
+              name: game.i18n.localize("SWFFG.Modifier"),
+              value: sourceValue,
+              type: effect.name,
             });
           } else {
             actorData.system.skills[skillName][`${skillMod}source`].push({

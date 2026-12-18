@@ -64,7 +64,7 @@ export default class Armor {
             };
 
             //data.data.description += ImportHelpers.getSources(item?.Sources ?? item?.Source);
-            const mods = await ImportHelpers.processMods(item);
+            const mods = await ImportHelpers.processMods(item, "armour");
             if (mods) {
               if (mods.baseMods) {
                 data.data.attributes = mods.baseMods.attributes;
@@ -72,6 +72,7 @@ export default class Armor {
                 data.data.itemattachment = mods.baseMods.itemattachment;
                 data.data.description += mods.baseMods.description;
               }
+              ImportHelpers.offsetQualityStats(data.data, mods.baseMods);
             }
 
             // populate tags

@@ -96,7 +96,7 @@ export default class Weapons {
               data.data.characteristic = foundry.utils.mergeObject(data.data.characteristic ? data.data.characteristic : {}, { value: ""});
             }
 
-            const mods = await ImportHelpers.processMods(item);
+            const mods = await ImportHelpers.processMods(item, itemType);
             if (mods) {
               if (mods.baseMods) {
                 data.data.attributes = mods.baseMods.attributes;
@@ -106,6 +106,10 @@ export default class Weapons {
               if (mods.qualities) {
                 data.data.itemmodifier = data.data.itemmodifier.concat(mods.qualities.itemmodifier);
               }
+              ImportHelpers.offsetQualityStats(data.data, mods.baseMods, mods.qualities);
+              // rules the system shows rather than models ("Cannot deal Strain damage." for NOSTUN)
+              const special = [mods.baseMods?.special, mods.qualities?.special].filter(Boolean).join(" ");
+              if (special) data.data.special = { value: special };
             }
 
             // DamageAdd is NOT also written as a +damage modifier any more. It used to be, on top of the

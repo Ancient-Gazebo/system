@@ -32,6 +32,10 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`5.0.21`
+* Fixes:
+  * The character sheet's header menu (the three dots) listed a "LoboWerewolf" entry that did nothing when clicked. LoboWerewolf Hub draws its own paw button in the sheet's header, which opens its menu (Backpack, and the Financial System wallet where it is shown); the menu entry was a second, empty copy of it that the system added. Only the paw button is left.
+
 `5.0.20`
 * Foundry 14.371: marked as verified on the new build (on 5.0.19 Foundry showed the system as unverified). Checked against the release's breaking changes and tested in a copy of Zyraitix as a GM and as a player, with nothing else to change:
   * Script macros a Player-role user makes by dragging a weapon or skill to the hotbar now need a GM's approval before anyone else can run them. The player who made one owns it and runs it as before. At Zyraitix's Trusted role no approval is needed.

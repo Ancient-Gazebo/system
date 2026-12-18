@@ -37,8 +37,10 @@ export class FFGDocumentSheet extends HandlebarsApplicationMixin(DocumentSheetV2
   /**
    * Legacy header-button classes belonging to modules that also insert their own row into the
    * rendered header menu. Their legacy button is deliberately not bridged, to avoid a duplicate.
+   * LoboWerewolf Hub belongs here too: it draws its own paw button in the header and gives the
+   * legacy one an empty handler, so a bridged "LoboWerewolf" row would do nothing when clicked.
    */
-  static SELF_RENDERING_HEADER_BUTTONS = new Set(["glitchsmith-actor-sheet-menu"]);
+  static SELF_RENDERING_HEADER_BUTTONS = new Set(["glitchsmith-actor-sheet-menu", "lw-sheet-dock-btn"]);
 
   /**
    * Header-menu labels that name the same feature, folded onto one key before deduplicating.

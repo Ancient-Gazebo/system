@@ -32,6 +32,11 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`5.0.23`
+* Fixes:
+  * Typing in a description could delete nearly all of it (reported on the SmartTranq attachment). It took one letter typed into a paragraph that has a blank line made of two line breaks, as most imported descriptions do, and closing the sheet then saved the loss. The bug is in Foundry's own text editor, so it also hit journal pages and every other description; the system now works around it everywhere.
+  * Ship attachments can be dragged from one vehicle's sheet to another, which copies them as it does ship weapons. Dragging one on its own vehicle's sheet sorts it. Their rows looked draggable but carried nothing.
+
 `5.0.22`
 * Fixes:
   * Weapons, armour and gear dragged from a character sheet can now be dropped anywhere that takes an item. The sheet labelled them in a format of its own, so other windows refused them: the item pickers of LoboWerewolf's modules (Cooking Pot, Christmas Tree) answered "Only items can be dropped here." Dropping one on another sheet still copies it, dropping it on its own sheet still sorts it, and a weapon on the hotbar still makes an attack macro.

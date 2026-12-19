@@ -4017,8 +4017,8 @@ export class ActorSheetFFG extends FFGActorSheet {
     // Those have nothing to transfer or sort, so bail out instead of dereferencing undefined.
     if (!item) return false;
 
-    // limit transfer on personal weapons/armour/gear, plus ship weapons (copied between vehicles)
-    if (["weapon", "armour", "gear", "shipweapon"].includes(item.type)) {
+    // limit transfer on personal weapons/armour/gear, plus ship weapons and attachments (copied between vehicles)
+    if (["weapon", "armour", "gear", "shipweapon", "shipattachment"].includes(item.type)) {
       event.dataTransfer.setData("text/plain", JSON.stringify(this._transferDragData(item)));
 
       // Build a clean drag image: a clone of the row without the (absolutely-positioned,

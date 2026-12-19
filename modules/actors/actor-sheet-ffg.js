@@ -170,7 +170,7 @@ export class ActorSheetFFG extends FFGActorSheet {
     // Vehicle weapons and attachments belong on vehicles. A drop from the Items directory or a
     // compendium used to land them on a character anyway, where the sheet has no list to show them
     // in (so they could not be found to delete) while encumbrance still counted their weight. Only
-    // the cross-actor "Transfer" drag checked this. The Adversary Sheet does list them, so an actor
+    // the cross-actor transfer drag checked this. The Adversary Sheet does list them, so an actor
     // on that sheet keeps them.
     if (["shipweapon", "shipattachment"].includes(item.type) && !ActorSheetFFG.acceptsVehicleItems(actor)) {
       ui.notifications.warn(game.i18n.localize("SWFFG.DragDrop.ShipWeaponVehicleOnly"));
@@ -1937,14 +1937,12 @@ export class ActorSheetFFG extends FFGActorSheet {
 
     html.find(".gear-org-item").on("dragstart", (ev) => {
       ev.stopPropagation();
-      ev.originalEvent.dataTransfer.effectAllowed = "move";
+      // "all", not "move": a drop target that asks for "copy" never gets the drop of a move-only drag.
+      ev.originalEvent.dataTransfer.effectAllowed = "all";
       // Tabs-mode rows live in .gear-org-list, so the sheet's DragDrop handler
-      // (dragSelector ".items-list .item") never fires for them and the drag used
-      // to carry ONLY the internal reorder token — making the row invisible to
-      // every external drop target (other actor sheets, module dropzones such as
-      // swffg-netrunning's cyberdeck/ice-node drops). Mirror the flat list's
-      // "Transfer" envelope alongside the reorder fields so tabs mode drags
-      // behave identically to flat mode. The internal gear-org drop handler keys
+      // (dragSelector ".items-list .item") never fires for them. Carry the same item
+      // drag data as the flat list alongside the reorder fields, so a tabs mode drag
+      // works on every other drop target too. The internal gear-org drop handler keys
       // off ffgGearOrg and ignores the extra fields.
       const item = this.actor.items.get(ev.currentTarget.dataset.itemId);
       const dragData = {
@@ -1952,14 +1950,7 @@ export class ActorSheetFFG extends FFGActorSheet {
         gearKey: ev.currentTarget.dataset.gearKey,
         orgType: ev.currentTarget.dataset.orgType || "gear",
       };
-      if (item) {
-        dragData.type = "Transfer";
-        dragData.actorId = this.actor.id;
-        dragData.data = item;
-        // useful for other modules, e.g., item piles
-        dragData.nativeData = item.toDragData();
-        if (this.actor.isToken) dragData.tokenId = this.actor.token.id;
-      }
+      if (item) Object.assign(dragData, this._transferDragData(item));
       ev.originalEvent.dataTransfer.setData("text/plain", JSON.stringify(dragData));
       $(ev.currentTarget).addClass("dragging");
     });
@@ -3997,6 +3988,20 @@ export class ActorSheetFFG extends FFGActorSheet {
   }
 
   /**
+   * The drag data of an inventory row: core's own ({type: "Item", uuid}), so every drop target that takes
+   * an item takes it (module windows, journals, the sidebar), plus a marker our own sheets read to copy or
+   * sort the item instead. Do not add a `data` field: core's Item.fromDropData would build a loose item
+   * from it and ignore the uuid.
+   * @param {Item} item
+   * @returns {object}
+   */
+  _transferDragData(item) {
+    const dragData = { ...item.toDragData(), ffgTransfer: true, actorId: this.actor.id };
+    if (this.actor.isToken) dragData.tokenId = this.actor.token.id;
+    return dragData;
+  }
+
+  /**
    * Drag Event function for transferring items between owned actors
    * @param  {Object} event
    */
@@ -4014,15 +4019,7 @@ export class ActorSheetFFG extends FFGActorSheet {
 
     // limit transfer on personal weapons/armour/gear, plus ship weapons (copied between vehicles)
     if (["weapon", "armour", "gear", "shipweapon"].includes(item.type)) {
-      const dragData = {
-        type: "Transfer",
-        actorId: this.actor.id,
-        data: item,
-        // useful for other modules, e.g., item piles
-        nativeData: item.toDragData(),
-      };
-      if (this.actor.isToken) dragData.tokenId = this.actor.token.id;
-      event.dataTransfer.setData("text/plain", JSON.stringify(dragData));
+      event.dataTransfer.setData("text/plain", JSON.stringify(this._transferDragData(item)));
 
       // Build a clean drag image: a clone of the row without the (absolutely-positioned,
       // hover-visible) restricted/info tooltips, which otherwise bloat the default drag ghost
@@ -4069,14 +4066,14 @@ export class ActorSheetFFG extends FFGActorSheet {
     let data;
     try {
       data = JSON.parse(event.dataTransfer.getData("text/plain"));
-      if (data.type !== "Transfer") return;
+      if (!data.ffgTransfer) return;
     } catch (err) {
       return false;
     }
 
     // Two DragDrop controllers can see the same drop: the trading one bound to
     // `.sheet-body` in activateListeners, and the sheet-root one whose `_onDrop` routes
-    // "Transfer" payloads back here. Core's DragDrop#_handleDrop only calls
+    // `ffgTransfer` payloads back here. Core's DragDrop#_handleDrop only calls
     // preventDefault(), so the drop still bubbles from `.sheet-body` to the root form and
     // this ran TWICE for any drop inside the body -- creating the item twice on the target.
     // Claim the event for whichever handler sees it first.
@@ -4084,30 +4081,26 @@ export class ActorSheetFFG extends FFGActorSheet {
     event._ffgTransferHandled = true;
     event.stopPropagation();
 
+    const item = await fromUuid(data.uuid);
+    if (!item) return false;
+
     // Ship weapons are copied from one vehicle to another only (or onto an Adversary Sheet, which
     // lists them). enforceActorItemRules would refuse the create too; checking here first skips the
     // copy attempt and its logged error.
-    if (["shipweapon", "shipattachment"].includes(data.data?.type) && !ActorSheetFFG.acceptsVehicleItems(this.actor)) {
+    if (["shipweapon", "shipattachment"].includes(item.type) && !ActorSheetFFG.acceptsVehicleItems(this.actor)) {
       ui.notifications.warn(game.i18n.localize("SWFFG.DragDrop.ShipWeaponVehicleOnly"));
       return false;
     }
 
-    if (data.data) {
-      let sameActor = data.actorId === this.actor.id;
-      if (!sameActor) {
-        try {
-          // Copy only -- the source actor keeps its item. See the note above about trading.
-          await this.actor.createEmbeddedDocuments("Item", [foundry.utils.duplicate(data.data)]);
-        } catch (err) {
-          CONFIG.logger.error(`Error copying item between actors.`, err);
-        }
-      } else {
-        // Dropped back onto the same actor: reorder the inventory item rather than no-op.
-        return this._onSortInventoryItem(event, data.data);
-      }
-    }
+    // Dropped back onto the same actor: reorder the inventory item rather than no-op.
+    if (data.actorId === this.actor.id) return this._onSortInventoryItem(event, item);
 
-    if (data.uuid) await this._suspendActiveEffects(await fromUuid(data.uuid));
+    try {
+      // Copy only -- the source actor keeps its item. See the note above about trading.
+      await this.actor.createEmbeddedDocuments("Item", [item.toObject()]);
+    } catch (err) {
+      CONFIG.logger.error(`Error copying item between actors.`, err);
+    }
   }
 
   /**
@@ -4158,29 +4151,6 @@ export class ActorSheetFFG extends FFGActorSheet {
     const density = CONST.SORT_INTEGER_DENSITY ?? 100000;
     const updates = reordered.map((item, index) => ({ _id: item.id, sort: (index + 1) * density }));
     return this.actor.updateEmbeddedDocuments("Item", updates);
-  }
-
-  /**
-   * ActiveEffects are transferred to actors by default. In some cases, we don't want them transferred.
-   * Suspend anything we don't want (for example, item attachment AEs shouldn't be transferred to an actor because they're holding it)
-   * @param droppedItem - the fromUuid item dropped onto this object
-   * @returns {Promise<void>}
-   * @private
-   */
-  async _suspendActiveEffects(droppedItem) {
-    // Note: this function is currently placeholder. I may implement it - if we get better support for holding attachments
-    return;
-    const droppedType = droppedItem.type;
-    const myType = this.object.type;
-    const toSuspend = [];
-
-    if (["itemattachment", "itemmodifier"].includes(droppedType)) {
-      CONFIG.logger.info(`Suspending AEs for drag-and-drop of ${droppedType} -> ${myType}`);
-      for (const activeEffect of droppedItem.effects) {
-        toSuspend.push(activeEffect);
-      }
-      await this.object.createEmbeddedDocuments("ActiveEffect", toSuspend);
-    }
   }
 
   /**

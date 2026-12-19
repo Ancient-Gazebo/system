@@ -170,6 +170,12 @@ export class FFGActorSheet extends FFGDocumentSheet {
     const allowed = Hooks.call("dropActorSheetData", actor, this, data);
     if (allowed === false) return;
 
+    // An inventory row dragged from one of our sheets (copied between actors, sorted on the same one).
+    // The sheet's own DragDrop on .sheet-body normally handles this first and marks the event as
+    // claimed, so the call below returns immediately; this route is the fallback for drops that land
+    // outside .sheet-body. Sheets without the drop handler take it as a plain Item drop.
+    if (data.ffgTransfer && this._onTransferItemDrop) return this._onTransferItemDrop(event);
+
     switch (data.type) {
       case "ActiveEffect":
         return this._onDropActiveEffect(event, data);
@@ -179,14 +185,6 @@ export class FFGActorSheet extends FFGDocumentSheet {
         return this._onDropItem(event, data);
       case "Folder":
         return this._onDropFolder(event, data);
-      case "Transfer":
-        // The FFG cross-actor drag payload (copying gear between sheets).
-        // The sheet's own DragDrop on .sheet-body normally handles this first and
-        // marks the event as claimed, so the call below returns immediately; this
-        // route is the fallback for drops that land outside .sheet-body. Guarded so
-        // sheet subclasses without the drop handler (e.g. non-inventory sheets)
-        // fall through harmlessly.
-        return this._onTransferItemDrop?.(event);
       default:
         return undefined;
     }

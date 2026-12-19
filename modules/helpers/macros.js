@@ -15,7 +15,7 @@ const createMacroItem = async (macro) => {
  * @returns {boolean}
  */
 export function handlesHotbarDrop(data) {
-  if (["CreateMacro", "Transfer"].includes(data?.type)) return true;
+  if (data?.type === "CreateMacro") return true;
   if (data?.type !== "Item") return false;
   try {
     const item = fromUuidSync(data.uuid);
@@ -36,7 +36,7 @@ export async function createFFGMacro(bar, data, slot) {
     }
     if (entity.type === "weapon") {
       let command;
-      if (!entity?.flags?.starwarsffg?.ffgIsOwned) {
+      if (!entity.isEmbedded) {
         command = `await foundry.applications.ui.Hotbar.toggleDocumentSheet("${data.uuid}");`;
       } else {
         // `item` is not defined in this branch (the attack macro threw instead of being made), and an
@@ -67,24 +67,6 @@ export async function createFFGMacro(bar, data, slot) {
     }
 
 
-  } else if (data.type === "Transfer") {
-    if (data.data.type !== "weapon" && data.data.type !== "skill") {
-      return;
-    }
-    if (data.data.type === "weapon") {
-      if (!("data" in data)) return ui.notifications.warn("You can only create macro buttons for owned weapon items.");
-      const item = data.data;
-      // Create the macro command
-      const command = `
-    game.ffg.DiceHelpers.rollItem(\"${item._id}\", \"${data.actorId}\");
-    `;
-      macro = await createMacroItem({
-        name: `Attack with ${item.name}`,
-        type: "script",
-        img: item.img,
-        command: command,
-      });
-    }
   } else if (data?.data?.type === "skill") {
       const actor = game.actors.get(data.actorId);
       const command = `

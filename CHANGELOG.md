@@ -32,6 +32,12 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`5.0.22`
+* Fixes:
+  * Weapons, armour and gear dragged from a character sheet can now be dropped anywhere that takes an item. The sheet labelled them in a format of its own, so other windows refused them: the item pickers of LoboWerewolf's modules (Cooking Pot, Christmas Tree) answered "Only items can be dropped here." Dropping one on another sheet still copies it, dropping it on its own sheet still sorts it, and a weapon on the hotbar still makes an attack macro.
+  * Because they now count as ordinary items, they also behave like one elsewhere: dropped on the Items sidebar they make a copy there, and dropped on the map, Monk's Active Tile Triggers makes a pickup tile for a GM (its "Drop Item on Canvas" setting).
+  * Only item modifiers can be dropped on the attachment editor. Any other item used to be added to the attachment as a modification.
+
 `5.0.21`
 * Fixes:
   * The character sheet's header menu (the three dots) listed a "LoboWerewolf" entry that did nothing when clicked. LoboWerewolf Hub draws its own paw button in the sheet's header, which opens its menu (Backpack, and the Financial System wallet where it is shown); the menu entry was a second, empty copy of it that the system added. Only the paw button is left.

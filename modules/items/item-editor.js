@@ -453,6 +453,7 @@ export class itemEditor extends FFGFormApplication {
     }
 
     const droppedObject = await fromUuid(data.uuid);
+    if (droppedObject?.type !== "itemmodifier") return;
 
     // if it's an attachment, locate the attachment to update
     let updateData;

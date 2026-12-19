@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `5.0.21`, compatibility minimum 13 /
+(`system.json`: id `starwarsffg`, version `5.0.22`, compatibility minimum 13 /
 verified `"14.371"` — it runs on **both V13 and V14**). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -415,6 +415,9 @@ npx eslint modules
   update, so `ActorFFG` / `ItemBaseFFG` override `updateDocuments` and run `legacyDeletionsToOperators`
   (helpers/update-operators.js) on every update. New code should still use `markDeleted`; the converter only
   covers Actor and Item updates (not flags on other documents, nor a local `mergeObject`).
+- **An inventory row's drag data is core's own** (`{type: "Item", uuid}` from `toDragData()`), with `ffgTransfer` beside
+  it for our own sheets (`ActorSheetFFG#_transferDragData`). Its old private `type: "Transfer"` was refused by every
+  other module's drop target. Never add a `data` field to it: core's `fromDropData` prefers that to the uuid.
 - **Never edit `lib/`.** It's vendored and shipped; fixes belong in `modules/`,
   not in third-party code.
 

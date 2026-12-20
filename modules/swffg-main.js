@@ -218,6 +218,9 @@ Hooks.once("init", async function () {
     ImprovisedDetonation,
     // `game.ffg.ImprovisedWeapons.openAddDialog(actor)` adds an improvised weapon (Table 6-5) to a sheet.
     ImprovisedWeapons,
+    // A quality as embedded on a weapon, with the world's or a compendium's description and icon:
+    // `await game.ffg.qualityEntry("Blast", 4)` (used by the Crafting Wizard for what it builds).
+    qualityEntry: (name, rank) => ImprovisedWeapons._qualityEntry(name, rank),
     // Recovery: `game.ffg.StrainRecovery.open(actor)`, `game.ffg.Medicine.open(healer)`, and
     // `game.ffg.EncounterRecovery.endEncounter()` to end a narrative encounter (GM).
     StrainRecovery,

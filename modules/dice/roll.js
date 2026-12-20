@@ -127,8 +127,13 @@ export class RollFFG extends Roll {
   async evaluate({ minimize = false, maximize = false } = {}) {
     if (this._evaluated) throw new Error("This Roll object has already been rolled.");
 
-    // Step 0 - is this rolling nothing?
+    // Step 0 - is this rolling nothing? A pool of fixed results only (a check rolled at the table and
+    // typed in) still has to cancel success against failure and advantage against threat: returning
+    // the raw counts read 2 success / 3 failure as a success. It is still a check (hasFFG), or the card
+    // showed none of its symbols, no success / failure line and no weapon card.
     if(this.terms.length == 0) {
+      if (this.addedResults.length) this.hasFFG = true;
+      this._cancelResults();
       this._evaluated = true
       this._total = 0
       return this
@@ -174,6 +179,7 @@ export class RollFFG extends Roll {
 
     // Step 3.5 - if non-FFG dice are roll, skip our custom logic
     if (!this?.hasFFG) {
+      this._cancelResults();
       return super.evaluate({ minimize, maximize });
     }
 
@@ -199,26 +205,34 @@ export class RollFFG extends Roll {
       });
 
       // Step 6 - Calculate actual results by cancelling out success with failure, advantage with threat etc.
-      if (this.ffg.success < this.ffg.failure) {
-        this.ffg.failure -= parseInt(this.ffg.success);
-        this.ffg.success = 0;
-      } else {
-        this.ffg.success -= parseInt(this.ffg.failure);
-        this.ffg.failure = 0;
-      }
-      if (this.ffg.advantage < this.ffg.threat) {
-        this.ffg.threat -= parseInt(this.ffg.advantage);
-        this.ffg.advantage = 0;
-      } else {
-        this.ffg.advantage -= parseInt(this.ffg.threat);
-        this.ffg.threat = 0;
-      }
+      this._cancelResults();
     }
 
     // Store final outputs
     this._total = total;
     this._evaluated = true;
     return this;
+  }
+
+  /**
+   * Cancel success against failure and advantage against threat in `this.ffg`. Triumph and despair
+   * already count in success / failure (the constructor adds them) and stay as they are.
+   */
+  _cancelResults() {
+    if (this.ffg.success < this.ffg.failure) {
+      this.ffg.failure -= parseInt(this.ffg.success);
+      this.ffg.success = 0;
+    } else {
+      this.ffg.success -= parseInt(this.ffg.failure);
+      this.ffg.failure = 0;
+    }
+    if (this.ffg.advantage < this.ffg.threat) {
+      this.ffg.threat -= parseInt(this.ffg.advantage);
+      this.ffg.advantage = 0;
+    } else {
+      this.ffg.advantage -= parseInt(this.ffg.threat);
+      this.ffg.threat = 0;
+    }
   }
 
   /* -------------------------------------------- */
@@ -334,7 +348,9 @@ export class RollFFG extends Roll {
           }),
       hasFFG: this.hasFFG,
       hasStandard: this.hasStandard,
-      hasSuccess: this.dice.filter((i) => i.constructor !== ForceDie).length > 0,
+      // a roll of fixed results only (no dice) is a check too, unless all it holds is Force pips
+      hasSuccess: this.dice.filter((i) => i.constructor !== ForceDie).length > 0
+        || (this.dice.length === 0 && this.addedResults.some((r) => r.type !== "Light" && r.type !== "Dark")),
       diceresults: CONFIG.FFG.diceresults,
       data: this.data,
       addedResults: this.addedResults,

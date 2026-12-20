@@ -5,7 +5,7 @@ import ImportHelpers from "../importer/import-helpers.js";
 import RollProfiles from "../helpers/roll-profiles.js";
 import { getGroupSkillRank, isVehicleGroup } from "../helpers/minions.js";
 import { additionalDefenseKind } from "../settings/defense-skills-settings.js";
-import WeaponQualities from "./weapon-qualities.js";
+import WeaponQualities, { bareQualityName } from "./weapon-qualities.js";
 import RangeBands from "./range-bands.js";
 import AttackModifiers from "./attack-modifiers.js";
 import { VEHICLE_STATUS, attackUpgradesAgainst, findStatusEffect } from "./status-effects.js";
@@ -597,19 +597,22 @@ export default class DiceHelpers {
   static async getModifiers(dicePool, item) {
     if (item.type === "weapon" || item.type === "shipweapon") {
       dicePool = await ModifierHelpers.getDicePoolModifiers(dicePool, item, []);
+      // qualities the loaded ammo replaces (a grenade's own Blast, Accurate, ...) are the ammo's to add
+      const replaced = SpecialAmmo.replacedQualityNames(item);
+      const kept = (modifier) => !replaced.size || !replaced.has(bareQualityName(modifier?.name));
 
       if (item?.system?.itemattachment) {
         await ImportHelpers.asyncForEach(item.system.itemattachment, async (attachment) => {
           //get base mods and additional mods totals
           dicePool = await ModifierHelpers.getDicePoolModifiers(dicePool, attachment, []);
-          const activeModifiers = (attachment.system?.itemmodifier ?? []).filter((i) => i.system?.active);
+          const activeModifiers = (attachment.system?.itemmodifier ?? []).filter((i) => i.system?.active && kept(i));
           await ImportHelpers.asyncForEach(activeModifiers, async (modifier) => {
             dicePool = await ModifierHelpers.getDicePoolModifiers(dicePool, modifier, []);
           });
         });
       }
       if (item?.system?.itemmodifier) {
-        await ImportHelpers.asyncForEach(item.system.itemmodifier, async (modifier) => {
+        await ImportHelpers.asyncForEach(item.system.itemmodifier.filter(kept), async (modifier) => {
           dicePool = await ModifierHelpers.getDicePoolModifiers(dicePool, modifier, []);
         });
       }

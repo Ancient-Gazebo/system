@@ -16,6 +16,7 @@ import TalentTree from "../helpers/talent-tree.js";
 import { GuardedDialogV2 as DialogV2 } from "../helpers/dialog-helpers.js";
 import { systemSkillKey } from "../helpers/skill-keys.js";
 import { normalizeOggDudeBreaks } from "../helpers/oggdude-markup.js";
+import ItemTypeSwitch from "../helpers/item-type-switch.js";
 
 /**
  * The system's Item sheet - native ApplicationV2 DocumentSheetV2 (via the
@@ -57,6 +58,17 @@ export class ItemSheetFFG extends FFGDocumentSheet {
   /** Window title is just the item name. @override */
   get title() {
     return this.item.name;
+  }
+
+  /** Use as Gear / Use as Weapon for a weapon in an inventory (helpers/item-type-switch.js). @override */
+  _getHeaderControls() {
+    const controls = super._getHeaderControls();
+    try {
+      controls.push(...ItemTypeSwitch.headerControls(this));
+    } catch (err) {
+      CONFIG.logger?.warn?.("Could not add the Use as Gear / Weapon control", err);
+    }
+    return controls;
   }
 
   /** Alias for the underlying document. */

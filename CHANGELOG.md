@@ -32,6 +32,15 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`5.0.24`
+* Fixes:
+  * A roll made only of fixed results (the check rolled at the table and typed into the roll dialog's results, with no dice left in the pool) now cancels success against failure and advantage against threat. It used to keep the raw counts, so 2 success and 3 failure came out as a success with failures beside it, and the Crafting Wizard (and anything else reading the result) treated it as a success with advantage to spend. Rolls with dice in them were never affected.
+  * The chat card of such a roll now shows the typed-in symbols, the "Check succeeded" / "Check failed" line and the totals; it used to show nothing but the Spend strip.
+  * Special Ammo: a grenade, missile or other weapon loaded as a launcher's ammo is now what the launcher fires. Its damage and Critical rating replace the launcher's (the launcher's own attachments and the roll's Attack Boosts still apply on top), and each of its qualities replaces the launcher's quality of the same name: a Z50 (Blast 6) firing an Adhesive Grenade (Blast 4) hits with damage 4, Critical 5, Blast 4, where it used to use the Z50's damage 8 with Blast 10. The launcher keeps its other qualities (Cumbersome), and the dice a replaced quality added to the launcher's pool are left out too (the grenade's own are added). Attachments on the grenade count: their damage, Critical, qualities and dice, also after Use as Gear. Ammo with no Critical rating ("-") leaves the attack with none: the card shows Critical 0, and Spend Results offers no Critical.
+* New:
+  * Use as Gear / Use as Weapon, in an inventory weapon's sheet menu (the ⋮ button): switches the item between weapon and gear and back. It keeps its id (a launcher that has it loaded still does), its qualities, attachments, quantity and ammo settings; the weapon's damage, Critical, range and skill are kept aside and come back with Use as Weapon, and gear switched from a weapon still fires with them as Special Ammo.
+  * `game.ffg.qualityEntry(name, rank)`: a quality ready to embed on a weapon, with the world's or a compendium's description and icon.
+
 `5.0.23`
 * Fixes:
   * Typing in a description could delete nearly all of it (reported on the SmartTranq attachment). It took one letter typed into a paragraph that has a blank line made of two line breaks, as most imported descriptions do, and closing the sheet then saved the loss. The bug is in Foundry's own text editor, so it also hit journal pages and every other description; the system now works around it everywhere.

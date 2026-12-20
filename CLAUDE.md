@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `5.0.23`, compatibility minimum 13 /
+(`system.json`: id `starwarsffg`, version `5.0.24`, compatibility minimum 13 /
 verified `"14.371"` — it runs on **both V13 and V14**). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -51,7 +51,13 @@ on purpose — they are not build output to be regenerated.
     and its damage / Critical / qualities ride on the roll as `RollFFG#specialAmmo`, laid over the
     weapon copy like Attack Boosts (`AttackBoosts.applyToItemData`'s `mark` / `flag` options). Ammo
     never brings Limited Ammo (`SpecialAmmo.sources`): a dart's own "Limited Ammo 1" was added to the
-    launcher's, and the module counts the rounds anyway. Gear
+    launcher's, and the module counts the rounds anyway. Ammo with a weapon profile (a weapon, or gear
+    switched from one, which keeps it in `flags.starwarsffg.weaponProfile`; `helpers/item-type-switch.js`
+    is the item sheet's Use as Gear / Use as Weapon) REPLACES the launcher's base damage and Critical
+    (`SpecialAmmo.profile`; sent as a difference so the launcher's modifiers and Attack Boosts still
+    apply) and its qualities replace the launcher's same-named ones (a Z50's Blast 6 firing a Blast 4
+    grenade is Blast 4; `getModifiers` skips the replaced ones' dice, `replacedQualityNames`). Ammo with
+    no Critical rating zeroes the attack's (crit 0 = no Critical on the card or in Spend Results). Gear
     flagged as ammo has its effects suppressed (`isSpecialAmmoGearEffect` in active-effect-ffg.js) while
     the module's Special Ammo setting is on, and is ordinary gear while it is off: gear explodes Roll /
     Result / Dice modifiers onto EVERY skill. The setting does not reload, so `SpecialAmmo.register`

@@ -10,8 +10,16 @@
  *    weapon: Roll / Result / Dice Modifiers go into the pool (DiceHelpers.getModifiers), skill-scoped
  *    ones into the pool of the skill rolled (assemblePool / the crew roll), Weapon Stat damage and
  *    critical, and the qualities themselves, onto the attack. Gear ammo brings its own modifiers and
- *    its qualities; weapon ammo brings its qualities only (its own damage is its own, for when it is
- *    used as a weapon itself).
+ *    its qualities.
+ *  - Ammo with a weapon profile of its own - a weapon or vehicle weapon (a grenade, a missile), or gear
+ *    switched from one (`flags.starwarsffg.weaponProfile`, helpers/item-type-switch.js) - is what the
+ *    launcher fires: its damage and Critical rating REPLACE the launcher's base ones (the launcher's own
+ *    modifiers and the attack's boosts still apply on top), and each of its qualities replaces the
+ *    launcher's quality of the same name instead of adding to it (a Z50's Blast 6 firing a Blast 4
+ *    grenade is Blast 4, not 10), in the pool as well (DiceHelpers.getModifiers). The launcher's other
+ *    qualities (Cumbersome) stay. Ammo with no Critical rating ("-") leaves the attack with none.
+ *    Attachments on the ammo count: a weapon's damage and Critical are read as derived, gear's are
+ *    added from its attachments, and both bring their attachments' qualities and dice modifiers.
  *  - The attack's share is worked out when the roll is made and kept on the roll
  *    (`RollFFG#specialAmmo`), laid over the weapon copy the same way Attack Boosts are, so a card read
  *    later, a reroll or a Bond Invocation sees what the ammo was when it was fired.
@@ -26,6 +34,7 @@
  */
 import ModifierHelpers from "../helpers/modifiers.js";
 import AttackBoosts from "../helpers/attack-boosts.js";
+import { bareQualityName } from "../helpers/weapon-qualities.js";
 
 export const MODULE_ID = "ffg-star-wars-enhancements";
 
@@ -41,6 +50,12 @@ const isLimitedAmmo = (quality) => String(quality?.name ?? "").trim().toLowerCas
 const int = (value) => {
   const n = Math.trunc(Number(value));
   return Number.isFinite(n) ? n : 0;
+};
+
+/** A stat as the weapon card shows it: the derived value unless that is 0 (as AttackBoosts reads it). */
+const shown = (stat) => {
+  const adjusted = Number(stat?.adjusted) || 0;
+  return adjusted !== 0 ? adjusted : Number(stat?.value) || 0;
 };
 
 const moduleFlags = (doc) => doc?.flags?.[MODULE_ID];
@@ -140,7 +155,45 @@ export default class SpecialAmmo {
     const qualities = (ammo.system?.itemmodifier ?? []).filter(
       (m) => m?.system && m.system.active !== false && !isLimitedAmmo(m)
     );
-    return ammo.type === "gear" ? [ammo, ...qualities] : qualities;
+    // Attachments act as they do on a weapon that is fired (DiceHelpers.getModifiers): each one, then
+    // its active modifications. A weapon's own Roll / Result / Dice Modifiers are item-scoped (no effect
+    // carries them), so a grenade's join the launcher's attack as they join its own when thrown.
+    const attachments = [];
+    for (const attachment of ammo.system?.itemattachment ?? []) {
+      if (!attachment?.system) continue;
+      attachments.push(attachment);
+      for (const mod of attachment.system.itemmodifier ?? []) {
+        if (mod?.system?.active && !isLimitedAmmo(mod)) attachments.push(mod);
+      }
+    }
+    return [ammo, ...attachments, ...qualities];
+  }
+
+  /**
+   * The qualities ammo brings to the attack: its own and its attachments' active ones, Limited Ammo and
+   * hidden ones left out.
+   * @param {Item} ammo
+   * @returns {object[]}
+   */
+  static qualityList(ammo) {
+    const listed = (m) => m?.system && m.system.showInQualities !== false && !isLimitedAmmo(m);
+    const own = (ammo.system?.itemmodifier ?? []).filter((m) => listed(m) && m.system.active !== false);
+    const attached = (ammo.system?.itemattachment ?? []).flatMap((attachment) =>
+      (attachment?.system?.itemmodifier ?? []).filter((m) => listed(m) && m.system.active)
+    );
+    return [...own, ...attached];
+  }
+
+  /**
+   * The bare names of the qualities that loaded ammo with a weapon profile replaces on the launcher
+   * (see the header), for DiceHelpers.getModifiers to leave the launcher's out of the pool.
+   * @param {Item} weapon
+   * @returns {Set<string>}
+   */
+  static replacedQualityNames(weapon) {
+    const ammo = this.loaded(weapon);
+    if (!ammo || !this.profile(ammo)) return new Set();
+    return new Set(this.qualityList(ammo).map((m) => bareQualityName(m.name)).filter(Boolean));
   }
 
   /**
@@ -191,14 +244,24 @@ export default class SpecialAmmo {
     const ammo = this.loaded(weapon);
     if (!ammo) return null;
     if (sharedWith && sharedWith === ammo.id && this.roundsLeft(ammo) < 2) return null;
+    const profile = this.profile(ammo);
     let damage = 0;
     let crit = 0;
-    for (const source of this.sources(ammo)) {
-      damage += int(ModifierHelpers.getCalculatedValueFromCurrentAndArray(source, [], "damage", "Weapon Stat"));
-      crit += int(ModifierHelpers.getCalculatedValueFromCurrentAndArray(source, [], "critical", "Weapon Stat"));
+    // a weapon's derived damage and Critical already hold its qualities' and attachments' Weapon Stat changes
+    if (!profile?.derived) {
+      for (const source of this.sources(ammo)) {
+        damage += int(ModifierHelpers.getCalculatedValueFromCurrentAndArray(source, [], "damage", "Weapon Stat"));
+        crit += int(ModifierHelpers.getCalculatedValueFromCurrentAndArray(source, [], "critical", "Weapon Stat"));
+      }
     }
-    const qualities = this.sources(ammo)
-      .filter((source) => source !== ammo)
+    // Ammo with a profile replaces the launcher's BASE damage and Critical: the difference rides as a change,
+    // so the launcher's own modifiers and the attack's boosts still apply on top. Ammo with no Critical
+    // rating ("-") takes the attack's away (applyToItemData).
+    if (profile) {
+      damage += profile.damage - int(weapon.system?.damage?.value);
+      if (profile.crit > 0) crit += profile.crit - int(weapon.system?.crit?.value);
+    }
+    const qualities = this.qualityList(ammo)
       .map((quality) => ({
         name: String(quality.name ?? ""),
         rank: Math.max(0, int(quality.system?.rank)),
@@ -206,7 +269,71 @@ export default class SpecialAmmo {
         img: quality.img ?? null,
       }))
       .filter((quality) => quality.name);
-    return { ammoId: ammo.id, name: ammo.name, img: ammo.img, damage, crit, qualities, note: ammo.name };
+    const result = { ammoId: ammo.id, name: ammo.name, img: ammo.img, damage, crit, qualities, note: ammo.name };
+    if (profile) result.profile = { damage: profile.damage, crit: profile.crit };
+    return result;
+  }
+
+  /**
+   * The weapon profile ammo fires with, or null for plain ammo (a magazine adds to the weapon's profile).
+   * A weapon's is its own, as derived (attachments and qualities included); gear switched from a weapon
+   * keeps the weapon's in `flags.starwarsffg.weaponProfile`, and its own modifiers are added by forRoll.
+   * @param {Item} ammo
+   * @returns {?{damage: number, crit: number, derived: boolean}}
+   */
+  static profile(ammo) {
+    if (WEAPON_TYPES.includes(ammo?.type)) {
+      return { damage: shown(ammo.system?.damage), crit: shown(ammo.system?.crit), derived: true };
+    }
+    const stored = ammo?.type === "gear" ? ammo.flags?.starwarsffg?.weaponProfile : null;
+    if (stored && typeof stored === "object") {
+      return { damage: int(stored.damage?.value), crit: int(stored.crit?.value), derived: false };
+    }
+    return null;
+  }
+
+  /**
+   * Take the launcher's own qualities that the ammo has as well off a weapon copy, so the ammo's replace
+   * them. Ranks added by the attack's boosts (flagged `attackBoost`) are kept. Works on a plain copy.
+   * @param {object} data
+   * @param {object[]} qualities the ammo's, as forRoll lists them
+   * @returns {object}
+   */
+  static _dropReplacedQualities(data, qualities) {
+    const names = new Set((qualities ?? []).map((quality) => bareQualityName(quality?.name)).filter(Boolean));
+    const system = data?.system;
+    if (!names.size || !system) return data;
+    const replaced = (mod) => names.has(bareQualityName(mod?.name));
+    const boosted = (mod) => Boolean(mod?.flags?.starwarsffg?.attackBoost);
+    if (Array.isArray(system.itemmodifier)) {
+      system.itemmodifier = system.itemmodifier.filter((mod) => boosted(mod) || !replaced(mod));
+    }
+    if (Array.isArray(system.itemattachment)) {
+      system.itemattachment = foundry.utils.deepClone(system.itemattachment);
+      for (const attachment of system.itemattachment) {
+        for (const mod of attachment?.system?.itemmodifier ?? []) {
+          if (mod?.system?.active && replaced(mod)) mod.system.active = false;
+        }
+      }
+    }
+    // the summarized list the card and Apply Damage / Crit read: only the boosts' ranks are left
+    const summarized = system.doNotSubmit?.qualities;
+    if (Array.isArray(summarized)) {
+      const boostRanks = {};
+      for (const mod of system.itemmodifier ?? []) {
+        if (!boosted(mod) || !replaced(mod)) continue;
+        const bare = bareQualityName(mod.name);
+        boostRanks[bare] = (boostRanks[bare] ?? 0) + int(mod.system?.rank);
+      }
+      system.doNotSubmit.qualities = summarized.filter((entry) => {
+        const bare = bareQualityName(entry?.name);
+        if (!names.has(bare)) return true;
+        if (!(bare in boostRanks)) return false;
+        entry.totalRanks = boostRanks[bare] || null;
+        return true;
+      });
+    }
+    return data;
   }
 
   /**
@@ -217,6 +344,26 @@ export default class SpecialAmmo {
    */
   static applyToItemData(data, ammo) {
     if (!ammo) return data;
-    return AttackBoosts.applyToItemData(data, ammo, { mark: MARK, flag: "specialAmmo" });
+    // ammo with a weapon profile: its qualities replace the launcher's of the same name (see the header)
+    const fresh = Boolean(ammo.profile && data && AttackBoosts.appliesTo(data) && !data.flags?.starwarsffg?.[MARK]);
+    if (fresh) {
+      if (data instanceof foundry.abstract.DataModel) data = data.toObject(false);
+      data = this._dropReplacedQualities(data, ammo.qualities);
+    }
+    data = AttackBoosts.applyToItemData(data, ammo, { mark: MARK, flag: "specialAmmo" });
+    if (fresh && data?.system) {
+      // Attack Boosts leave a weapon's Critical rating there or not as it was: ammo with no rating ("-")
+      // takes the attack's away, and a launcher with none takes the ammo's.
+      if (!(ammo.profile.crit > 0)) {
+        data.system.crit = { ...(data.system.crit ?? {}), value: 0, adjusted: 0 };
+      } else if (shown(data.system.crit) === 0) {
+        data.system.crit = { ...(data.system.crit ?? {}), value: ammo.profile.crit, adjusted: ammo.profile.crit };
+      }
+      // AttackBoosts marks only a copy it changed; mark this one too, so nothing above runs twice
+      data.flags ??= {};
+      data.flags.starwarsffg ??= {};
+      data.flags.starwarsffg[MARK] = true;
+    }
+    return data;
   }
 }

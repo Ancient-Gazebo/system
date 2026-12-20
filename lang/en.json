@@ -3645,5 +3645,9 @@
   "SWFFG.NpcGen.Created": "{name} created.",
   "SWFFG.NpcGen.Missing": "Not added (no longer found): {names}",
   "SWFFG.NpcGen.Errors.Failed": "The NPC could not be created. The console has the details.",
-  "SWFFG.NpcGen.Errors.NoPermission": "You are not allowed to create actors."
+  "SWFFG.NpcGen.Errors.NoPermission": "You are not allowed to create actors.",
+  "SWFFG.ItemTypeSwitch.ToGear": "Use as Gear",
+  "SWFFG.ItemTypeSwitch.ToWeapon": "Use as Weapon",
+  "SWFFG.ItemTypeSwitch.ToGearDone": "{name} is now gear. Use as Weapon in its sheet's menu turns it back.",
+  "SWFFG.ItemTypeSwitch.ToWeaponDone": "{name} is a weapon again."
 }

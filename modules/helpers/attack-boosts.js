@@ -194,19 +194,42 @@ export default class AttackBoosts {
   /* -------------------------------------------- */
 
   /**
-   * An Item Modifier of this name, for its description and image: the Items directory first, then
-   * the compendiums. Best effort; a quality that matches nothing simply has neither.
-   * @returns {Promise<?{description: string, img: ?string}>}
+   * An Item Modifier of this name, for its description, image and modifiers: the Items directory first,
+   * then the compendiums. Best effort; a quality that matches nothing simply has none of them.
+   * @param {string} name the quality, plain ("Superior") or with its kind ("Superior (Weapons)")
+   * @param {?string} [kind] "weapon" (the default) or "armour": the version of a quality that has both; taken
+   *   from the name when it says
+   * @returns {Promise<?{description: string, img: ?string, attributes: object}>}
    */
-  static async lookupQuality(name) {
-    const bare = bareQualityName(name);
+  static async lookupQuality(name, kind = null) {
+    // "Superior (Weapons)", "Inferior (Armor, Soak)" are the same quality as "Superior" / "Inferior"
+    const kindSuffix = /\s*\(\s*(weapons?|armou?r)\b[^)]*\)\s*$/i;
+    const asked = String(name ?? "").match(kindSuffix);
+    if (asked && !kind) kind = /^arm/i.test(asked[1]) ? "armour" : "weapon";
+    kind ??= "weapon";
+    const bare = bareQualityName(String(name ?? "").replace(kindSuffix, ""));
     if (!bare) return null;
-    const pick = (item) => ({ description: String(item?.system?.description ?? ""), img: item?.img ?? null });
-    const world = (game.items ?? []).find((item) => item.type === "itemmodifier" && bareQualityName(item.name) === bare);
+    // "Superior (Weapons)" / "Superior (Armor)": with a kind, the version for that kind of item wins, and
+    // the other kind's version lends only its text (its modifiers are not for this item)
+    const fit = (itemName) => {
+      const lower = String(itemName ?? "").toLowerCase();
+      const armour = /\(\s*armou?r/.test(lower), weapon = /\(\s*weapons?\b/.test(lower);
+      if (kind === "armour") return armour ? 2 : weapon ? 0 : 1;
+      return weapon ? 2 : armour ? 0 : 1;
+    };
+    const best = (list) => list.reduce((a, b) => (fit(b.name) > fit(a?.name) || !a ? b : a), null);
+    const same = (itemName) => bareQualityName(String(itemName ?? "").replace(kindSuffix, "")) === bare;
+    const pick = (item) => ({
+      description: String(item?.system?.description ?? ""),
+      img: item?.img ?? null,
+      // the quality's own modifiers (Accurate's boost die, Superior's damage...), for code that builds an entry
+      attributes: fit(item?.name) ? foundry.utils.deepClone(item?.system?.attributes ?? {}) : {},
+    });
+    const world = best((game.items ?? []).filter((item) => item.type === "itemmodifier" && same(item.name)));
     if (world) return pick(world);
     for (const pack of game.packs ?? []) {
       if (pack.documentName !== "Item") continue;
-      const entry = (pack.index ?? []).find?.((e) => e.type === "itemmodifier" && bareQualityName(e.name) === bare);
+      const entry = best((pack.index ?? []).filter?.((e) => e.type === "itemmodifier" && same(e.name)) ?? []);
       if (!entry) continue;
       try {
         const doc = await pack.getDocument(entry._id);

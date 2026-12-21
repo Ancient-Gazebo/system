@@ -235,14 +235,25 @@ export default class ImprovisedWeapons {
     };
   }
 
-  /** A quality as embedded on the weapon, with the world's or a compendium's description and icon. */
-  static async _qualityEntry(name, rank) {
+  /**
+   * A quality as embedded on an item, with the world's or a compendium's description, icon and modifiers
+   * (Accurate's boost die, Inferior's threat...: the system counts each modifier once per rank). `kind`
+   * ("weapon" / "armour") picks "Superior (Weapons)" over "Superior (Armor)".
+   */
+  static async _qualityEntry(name, rank, kind = "weapon") {
     let found = null;
     try {
       const { default: AttackBoosts } = await import("./attack-boosts.js");
-      found = await AttackBoosts.lookupQuality(name);
+      found = await AttackBoosts.lookupQuality(name, kind);
     } catch (err) {
       CONFIG.logger?.debug?.("Improvised weapons: no quality item found", err);
+    }
+    // every modifier needs a key of its own ("attr" + a number), as the importer gives them
+    const attributes = {};
+    for (const attr of Object.values(found?.attributes ?? {})) {
+      if (!attr?.modtype) continue;
+      ImprovisedWeapons._lastAttrKey = Math.max(Date.now(), (ImprovisedWeapons._lastAttrKey ?? 0) + 1);
+      attributes[`attr${ImprovisedWeapons._lastAttrKey}`] = { ...attr };
     }
     return {
       _id: foundry.utils.randomID(),
@@ -251,7 +262,7 @@ export default class ImprovisedWeapons {
       img: found?.img ?? QUALITY_IMG,
       system: {
         description: found?.description ?? "",
-        attributes: {},
+        attributes,
         type: "all",
         rank,
         showInQualities: true,

@@ -42,6 +42,7 @@ import { registerChatTimestampGuard } from "./helpers/chat-timestamp-guard.js";
 import { AbilityDie, BoostDie, ChallengeDie, DifficultyDie, ForceDie, ProficiencyDie, SetbackDie } from "./dice-pool-ffg.js";
 import { createFFGMacro, handlesHotbarDrop, updateMacro } from "./helpers/macros.js";
 import EmbeddedItemHelpers from "./helpers/embeddeditem-helpers.js";
+import ItemHelpers from "./helpers/item-helpers.js";
 import DataImporter from "./importer/data-importer.js";
 import PauseFFG from "./apps/pause-ffg.js";
 import FlagMigrationHelpers from "./helpers/flag-migration-helpers.js";
@@ -218,9 +219,13 @@ Hooks.once("init", async function () {
     ImprovisedDetonation,
     // `game.ffg.ImprovisedWeapons.openAddDialog(actor)` adds an improvised weapon (Table 6-5) to a sheet.
     ImprovisedWeapons,
-    // A quality as embedded on a weapon, with the world's or a compendium's description and icon:
-    // `await game.ffg.qualityEntry("Blast", 4)` (used by the Crafting Wizard for what it builds).
-    qualityEntry: (name, rank) => ImprovisedWeapons._qualityEntry(name, rank),
+    // A quality as embedded on an item, with the world's or a compendium's description, icon and modifiers:
+    // `await game.ffg.qualityEntry("Accurate", 2, "weapon")` (used by the Crafting Wizard for what it builds;
+    // the kind, "weapon" or "armour", picks between "Superior (Weapons)" and "Superior (Armor)").
+    qualityEntry: (name, rank, kind) => ImprovisedWeapons._qualityEntry(name, rank, kind),
+    // The Active Effects an item built in code is missing for its qualities' and attachments' actor modifiers
+    // (a shield's Defensive / Deflection): `await game.ffg.modifierEffects(item)`, as an attachment drop does.
+    modifierEffects: (item) => ItemHelpers.createMissingModifierEffects(item),
     // Recovery: `game.ffg.StrainRecovery.open(actor)`, `game.ffg.Medicine.open(healer)`, and
     // `game.ffg.EncounterRecovery.endEncounter()` to end a narrative encounter (GM).
     StrainRecovery,

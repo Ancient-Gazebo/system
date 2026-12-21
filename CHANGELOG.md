@@ -32,6 +32,14 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`5.0.25`
+* Fixes:
+  * Qualities built in code (`game.ffg.qualityEntry`, which the Crafting Wizard uses for every quality it puts on a crafted item) now carry the quality's own modifiers from the world's quality item, so they work like imported ones and stack by rank with the weapon's own: an attachment's Accurate 2 on a weapon with Accurate 1 rolls three boost dice, Inaccurate adds its setback die, Superior adds its damage and advantage. They used to carry none, so such a quality showed on the sheet but changed no roll.
+  * The quality lookup now finds "Superior (Weapons)", "Inferior (Armor, Soak)" and the like under their plain name, and takes the version for the kind of item ("weapon" unless told "armour", or the kind the asked-for name gives). It used to miss them and fall back on a compendium copy without modifiers.
+* New:
+  * `game.ffg.qualityEntry(name, rank, kind)`: the optional kind picks the weapon or armour version of a quality.
+  * `game.ffg.modifierEffects(item)`: creates the Active Effects an item built in code is missing for the actor modifiers of its qualities and attachments (a shield's Defensive / Deflection), as an attachment drop does. The Crafting Wizard calls it, so a crafted shield gives its defence when equipped.
+
 `5.0.24`
 * Fixes:
   * A roll made only of fixed results (the check rolled at the table and typed into the roll dialog's results, with no dice left in the pool) now cancels success against failure and advantage against threat. It used to keep the raw counts, so 2 success and 3 failure came out as a success with failures beside it, and the Crafting Wizard (and anything else reading the result) treated it as a success with advantage to spend. Rolls with dice in them were never affected.

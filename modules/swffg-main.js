@@ -52,7 +52,7 @@ import LanguageSettings from "./settings/language-settings.js";
 import {register_dice_enricher, register_oggdude_tag_enricher, register_roll_tag_enricher} from "./helpers/journal.js";
 import {drawAdversaryCount, drawMinionCount, registerTokenControls} from "./helpers/token.js";
 import {promptDispositionChange, registerDispositionControls, setTokenDisposition} from "./helpers/token-disposition.js";
-import {handleUpdate, migrateSpeciesInherentEffects, cleanupSpeciesTalentEffects, repairEncumbranceThresholds, repairInherentStatEffects, repairUninstalledModEffects} from "./swffg-migration.js";
+import {handleUpdate, migrateSpeciesInherentEffects, cleanupSpeciesTalentEffects, repairEncumbranceThresholds, repairInherentStatEffects, repairModifierEffectTargets, repairUninstalledModEffects} from "./swffg-migration.js";
 import SWAImporter from "./importer/swa-importer.js";
 import ActorHelpers, {xpLogUndo} from "./helpers/actor-helpers.js";
 import StackHelpers from "./helpers/stack-helpers.js";
@@ -105,15 +105,25 @@ import Hazards from "./helpers/hazards.js";
 import TalentUses from "./helpers/talent-uses.js";
 import ItemRules from "./helpers/item-rules.js";
 import ItemDamage from "./helpers/item-damage.js";
+import Sunder from "./helpers/sunder.js";
+import LastStand from "./helpers/last-stand.js";
+import Ingenuity from "./helpers/ingenuity.js";
+import SharedMemories from "./helpers/shared-memories.js";
+import VoiceInMyHead from "./helpers/voice-in-my-head.js";
+import { hasAbility } from "./helpers/unique-abilities.js";
 import TalentAutomation from "./helpers/talent-automation.js";
 import TalentCombat, { payDestiny } from "./helpers/talent-combat.js";
 import TalentActions from "./helpers/talent-actions.js";
 import TalentReactions from "./helpers/talent-reactions.js";
+import CharacteristicAbilities from "./helpers/characteristic-abilities.js";
+import PcAbilities from "./helpers/pc-abilities.js";
+import PcForms from "./helpers/pc-forms.js";
 import TalentRerolls from "./helpers/talent-rerolls.js";
 import Caretaker from "./helpers/caretaker.js";
 import TalentAttacks from "./helpers/talent-attacks.js";
 import ForceDuel from "./apps/force-duel.js";
 import NpcGenerator from "./apps/npc-generator.js";
+import GmDestiny from "./apps/gm-destiny.js";
 import ImportReview from "./apps/import-review.js";
 import { registerCopySync } from "./helpers/copy-sync.js";
 import StrainRecovery from "./helpers/strain-recovery.js";
@@ -195,6 +205,7 @@ Hooks.once("init", async function () {
     cleanupSpeciesTalentEffects,
     repairEncumbranceThresholds,
     repairInherentStatEffects,
+    repairModifierEffectTargets,
     repairUninstalledModEffects,
     setupCriticalTables,
     migrateLegacyScope,
@@ -211,6 +222,10 @@ Hooks.once("init", async function () {
     BondInvocation,
     DestinyReroll,
     DestinySession,
+    // `game.ffg.GmDestiny.open(actor)` opens the GM's Destiny Point spends on an NPC.
+    GmDestiny,
+    // `game.ffg.LastStand.offer(actor)` posts the Surrender / Sacrifice card for a character by hand.
+    LastStand,
     // `game.ffg.FlynsEcho.rollSession()` rolls the session's Flyn's Echo (GM).
     FlynsEcho,
     CareerPowers,
@@ -248,6 +263,13 @@ Hooks.once("init", async function () {
     // item damage and repair, and the rules crafted items carry (helpers/item-damage.js, helpers/item-rules.js)
     ItemDamage,
     ItemRules,
+    // unique abilities automated by name: `game.ffg.hasUniqueAbility(actor, "Knick Knacks")`,
+    // `game.ffg.Ingenuity.prompt(actor, item)` (Add Hard Point)
+    hasUniqueAbility: hasAbility,
+    CharacteristicAbilities,
+    PcAbilities,
+    PcForms,
+    Ingenuity,
     // `await game.ffg.applyToTargetActor(actor, op)`: a write to an actor the user may not own, through the active GM
     applyToTargetActor,
     // `await game.ffg.payDestiny(actor)`: one Destiny Point for that actor (players ask the active GM)
@@ -464,6 +486,7 @@ Hooks.once("init", async function () {
   DestinyReroll.registerSettings();
   DestinyReroll.registerContextMenu();
   TalentRerolls.registerContextMenu();
+  VoiceInMyHead.registerContextMenu();
   BondInvocation.registerContextMenu();
   registerCombatCarouselSettings();
   registerChatFollowSettings();
@@ -1631,12 +1654,16 @@ Hooks.on("renderChatMessageHTML", async (app, html, messageData) => {
     ForcePoints.bindChatMessage(app, html);
     bindCritAutomationCard(app, html);
     EncounterRecovery.bindCard(app, html);
+    Sunder.bindChatMessage(app, html);
+    LastStand.bindChatMessage(app, html);
     TalentCombat.decorateCritCard(app, html);
     if (TalentAutomation.enabled) TalentAttacks.decorateCritCard(app, html);
     TalentActions.bindChatMessage(app, html);
     TalentRerolls.bindChatMessage(app, html);
     Caretaker.bindChatMessage(app, html);
     TalentReactions.bindChatMessage(app, html);
+    VoiceInMyHead.bindChatMessage(app, html);
+    GmDestiny.bindChatMessage(app, html);
   } catch (err) {
     CONFIG.logger.warn("Failed to decorate a chat message with the table tools", err);
   }
@@ -2237,6 +2264,14 @@ Hooks.once("ready", async () => {
       minimumRole: CONST.USER_ROLES.PLAYER,
     },
   ];
+  if (GmDestiny.enabled) {
+    defaultDestinyMenu.push({
+      name: game.i18n.localize("SWFFG.GmDestiny.Title"),
+      icon: '<i class="fa-solid fa-dharmachakra"></i>',
+      callback: () => GmDestiny.open(),
+      minimumRole: CONST.USER_ROLES.GAMEMASTER,
+    });
+  }
   if (sessionTools) {
     // For tables that start a session without rolling for destiny.
     defaultDestinyMenu.push({
@@ -2287,12 +2322,19 @@ Hooks.once("ready", async () => {
   TalentUses.register();
   ItemRules.register();
   ItemDamage.register();
+  Sunder.register();
+  LastStand.register();
+  SharedMemories.register();
+  Ingenuity.register();
   TalentAutomation.register();
   TalentCombat.register();
   TalentAttacks.register(TalentAutomation.enabled);
   TalentActions.register();
   TalentReactions.register();
+  CharacteristicAbilities.register();
+  PcForms.register();
   ForceDuel.register();
+  GmDestiny.register();
   SpecialAmmo.register();
 
   if (game.settings.get("starwarsffg", "useGenericSlots")) {

@@ -20,6 +20,8 @@ import Ramming from "./ramming.js";
 import TalentCombat from "./talent-combat.js";
 import TalentAttacks from "./talent-attacks.js";
 import ItemRules from "./item-rules.js";
+import { talentRanks } from "./talent-automation.js";
+import { CRIT_ACTIVATION_MAX } from "./weapon-qualities.js";
 
 export class ApplyCrit {
   /**
@@ -177,9 +179,9 @@ export class ApplyCrit {
       }
     }
 
-    // Each time the Critical rating was triggered beyond the first adds +10 (the spend option says so).
+    // Each time the Critical rating was triggered beyond the first adds +10 (the spend option says so), +50 at most.
     // (not for a ram's Critical in place of its damage, which no triumph bought)
-    const extraActivations = ramCrit?.mode === "forgo" ? 0 : Math.max(0, SpendResults.critActivations(message, weapon) - 1);
+    const extraActivations = ramCrit?.mode === "forgo" ? 0 : Math.clamp(SpendResults.critActivations(message, weapon) - 1, 0, CRIT_ACTIVATION_MAX - 1);
 
     // Lethal Blows: the attacker's ranks, +10 each to a Critical Injury (not a vehicle's Critical Hit).
     const lethalRanks = type === "vehicle" ? 0 : Medicine.talentRanks(SpendResults.rollerActor(message), "Lethal Blows");
@@ -205,6 +207,32 @@ export class ApplyCrit {
     // Numbing Feedback on the weapon (helpers/item-rules.js)
     ItemRules.numbingFeedback(message).catch(() => null);
     await ApplyCrit.openRoller(realActor, { viciousRanks, lethalRanks, extraActivations, sourceMessageId: message.id, isLinked, bonus: ionBonus + (ramCrit?.bonus ?? 0) + fightBonus + talents.bonus + itemCrit + incomingCrit });
+  }
+
+  /** Durable ranks (−10 each). Lookup differs for linked (talentList) vs unlinked (items). */
+  static durableRanks(actor, linked = !actor?.isToken) {
+    const isDurable = (entry) => (entry.name || "").toLowerCase() === "durable";
+    if (linked) return Number(actor?.talentList?.find(isDurable)?.rank) || 0;
+    return Number(actor?.items?.find(isDurable)?.system?.ranks?.current) || 0;
+  }
+
+  /**
+   * What the target itself changes about any Critical Injury roll, besides the Durable the roller fills in: Tenacious
+   * and its items, up or down. For an injury no attack caused (going down, helpers/last-stand.js).
+   * @returns {number}
+   */
+  static ownModifier(actor) {
+    return ItemRules.incomingCritRoll(actor) - 10 * (TalentCombat.enabled ? talentRanks(actor, "Tenacious") : 0);
+  }
+
+  /**
+   * How much the target's own talents, abilities and items take off a Critical Injury: Durable, Tenacious and the
+   * lowering items (helpers/item-rules.js). Precision Strike takes it off the injury it chose.
+   * @returns {number} a positive amount
+   */
+  static critReduction(actor) {
+    const tenacious = TalentCombat.enabled ? talentRanks(actor, "Tenacious") : 0;
+    return 10 * (ApplyCrit.durableRanks(actor) + tenacious) + ItemRules.incomingCritReduction(actor);
   }
 
   /**
@@ -235,19 +263,7 @@ export class ApplyCrit {
       (i) => i.type === "criticalinjury" || i.type === "criticaldamage"
     ).length;
 
-    // Durable ranks (−10 each). Lookup differs for linked (talentList) vs unlinked (items).
-    let durableRanks = 0;
-    if (linked) {
-      const durable = realActor.talentList?.find(
-        (t) => (t.name || "").toLowerCase() === "durable"
-      );
-      durableRanks = Number(durable?.rank) || 0;
-    } else {
-      const durableItem = realActor.items.find(
-        (i) => (i.name || "").toLowerCase() === "durable"
-      );
-      durableRanks = Number(durableItem?.system?.ranks?.current) || 0;
-    }
+    const durableRanks = ApplyCrit.durableRanks(realActor, linked);
 
     // Make sure a Critical RollTable exists; offer the GM the one-click setup.
     let hasTable = game.tables.some((t) => (t.name || "").includes("Critical"));

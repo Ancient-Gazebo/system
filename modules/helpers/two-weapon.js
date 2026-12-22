@@ -40,7 +40,7 @@
 import RollProfiles from "./roll-profiles.js";
 import RangeBands, { RANGE_BANDS } from "./range-bands.js";
 import AttackModifiers from "./attack-modifiers.js";
-import WeaponQualities, { hasFixedDamage } from "./weapon-qualities.js";
+import WeaponQualities, { CRIT_ACTIVATION_MAX, hasFixedDamage } from "./weapon-qualities.js";
 import TalentUses from "./talent-uses.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { strainTrack } from "./status-effects.js";
@@ -51,6 +51,7 @@ import { attackerActor } from "./attack-target.js";
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
 import SpecialAmmo from "../integrations/special-ammo.js";
 import WeaponAmmo from "./weapon-ammo.js";
+import { workingAttachments } from "./working-attachments.js";
 
 const SETTING = "enableTwoWeaponCombat";
 /** The Spend Results options this adds. */
@@ -106,7 +107,7 @@ export default class TwoWeapon {
 
   /** @returns {boolean} whether a weapon carries the Paired Weapons attachment */
   static hasPairedWeapons(item) {
-    return (item?.system?.itemattachment ?? []).some((attachment) => normalize(attachment?.name) === "pairedweapons");
+    return workingAttachments(item).some((attachment) => normalize(attachment?.name) === "pairedweapons");
   }
 
   /** @returns {boolean} whether a weapon's own skill is Ranged (Light), however it is spelled */
@@ -544,6 +545,7 @@ export default class TwoWeapon {
             vicious: second.qualities.vicious ? game.i18n.format("SWFFG.Spend.Options.criticalInjury.Vicious", { bonus: second.qualities.vicious.rank * 10 }) : "",
           }).trim(),
           costs: { advantage: second.crit, triumph: 1 },
+          max: CRIT_ACTIVATION_MAX,
         });
       }
     }

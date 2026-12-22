@@ -1284,6 +1284,21 @@
   text-align: center;
 }
 
+/* The GM's Destiny Point spends: the Pilot's layout, with each section's cost beside its title. */
+.ffg-gm-destiny .ffg-gmd-pool {
+  font-weight: 700;
+}
+.ffg-gm-destiny .ffg-gmd-cost {
+  float: right;
+  font-size: 0.9em;
+  font-weight: 400;
+  opacity: 0.8;
+}
+.ffg-gm-destiny .ffg-pilot-grid button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 /* -------------------------------------------- */
 /*  Combat Carousel                             */
 /* -------------------------------------------- */
@@ -1349,6 +1364,11 @@ body > .ffg-combat-carousel {
 }
 .ffg-combat-carousel button:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.2);
+}
+.ffg-combat-carousel .ffg-cc-destiny.ready {
+  border-color: #e2b93b;
+  color: #ffd75e;
+  box-shadow: 0 0 6px #e2b93b;
 }
 .ffg-combat-carousel .ffg-cc-track {
   display: flex;
@@ -2388,6 +2408,133 @@ body > .ffg-combat-carousel {
   border-color: var(--npcgen-accent);
 }
 
+/* the Randomize panel, and the dice and lock beside each part it rolls */
+.ffg-npc-generator .ffg-npcgen-random {
+  margin-bottom: 8px;
+  padding: 4px 8px;
+  border: 1px solid var(--npcgen-line);
+  border-radius: 6px;
+  background: var(--npcgen-tint);
+}
+.ffg-npc-generator .ffg-npcgen-random-head {
+  justify-content: flex-start;
+  width: 100%;
+  height: 22px;
+  padding: 0;
+  border: none;
+  background: none;
+  box-shadow: none;
+  font-weight: 700;
+  text-align: left;
+}
+.ffg-npc-generator .ffg-npcgen-random-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 5px;
+}
+.ffg-npc-generator .ffg-npcgen-random-row label {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ffg-npc-generator .ffg-npcgen-random-row select {
+  flex: 1;
+  min-width: 0;
+}
+.ffg-npc-generator .ffg-npcgen-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+.ffg-npc-generator .ffg-npcgen-chip {
+  flex: 0 0 auto;
+  width: auto;
+  height: 22px;
+  min-height: 0;
+  padding: 0 8px;
+  border-radius: 11px;
+  font-size: 0.8em;
+}
+.ffg-npc-generator .ffg-npcgen-chip.active,
+.ffg-npc-generator .ffg-npcgen-randomize {
+  border-color: var(--npcgen-accent);
+  background: color-mix(in srgb, var(--npcgen-accent) 28%, transparent);
+  font-weight: 700;
+}
+.ffg-npc-generator .ffg-npcgen-randomize {
+  flex: 1;
+  height: 28px;
+}
+.ffg-npc-generator .ffg-npcgen-random-row .ffg-npcgen-small {
+  height: 28px;
+}
+.ffg-npc-generator .ffg-npcgen-roll {
+  flex: 0 0 auto;
+  display: inline-flex;
+  gap: 2px;
+}
+.ffg-npc-generator .ffg-npcgen-roll .ffg-npcgen-icon {
+  width: 22px;
+  height: 22px;
+  min-height: 0;
+  font-size: 0.8em;
+}
+.ffg-npc-generator .ffg-npcgen-roll [data-npc="lock"] {
+  opacity: 0.55;
+}
+.ffg-npc-generator .ffg-npcgen-roll.locked [data-npc="lock"] {
+  opacity: 1;
+  border-color: var(--npcgen-accent);
+  color: var(--npcgen-accent);
+}
+/* the theme draws a disabled button like any other */
+.ffg-npc-generator .ffg-npcgen-build button:disabled,
+.ffg-npc-generator .ffg-npcgen-roll button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.ffg-npc-generator .ffg-npcgen-roll-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ffg-npc-generator .ffg-npcgen-roll-head h3 {
+  flex: 1;
+  margin: 0;
+  font-size: 1em;
+}
+.ffg-npc-generator .ffg-npcgen-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ffg-npc-generator .ffg-npcgen-name-row input {
+  flex: 1;
+  min-width: 0;
+}
+.ffg-npc-generator .ffg-npcgen-toolbar .ffg-npcgen-rarity {
+  flex: 0 0 82px;
+  width: 82px;
+  height: 26px;
+}
+.ffg-npcgen-names {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 10px;
+}
+.ffg-npcgen-names label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.ffg-npcgen-names textarea {
+  resize: vertical;
+}
+
 /* left column: the NPC */
 .ffg-npc-generator .ffg-npcgen-build {
   min-height: 0;
@@ -2810,11 +2957,24 @@ body > .ffg-combat-carousel {
   border: 1px solid var(--npcgen-line);
   border-radius: 6px;
 }
-.ffg-npc-generator .ffg-npcgen-loadout-head h3 {
-  margin: 0;
-  padding: 4px 8px;
+.ffg-npc-generator .ffg-npcgen-loadout-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 3px 8px;
   border-bottom: 1px solid var(--npcgen-line);
+}
+.ffg-npc-generator .ffg-npcgen-loadout-head h3 {
+  flex: 1;
+  margin: 0;
   font-size: 0.95em;
+}
+.ffg-npc-generator .ffg-npcgen-roll-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.8em;
+  white-space: nowrap;
 }
 .ffg-npc-generator .ffg-npcgen-loadout-list {
   flex: 1;
@@ -3138,17 +3298,26 @@ body > .ffg-combat-carousel {
 
 /* the card buttons, sized like Apply Damage / Apply Crit beside them (unlayered theme rules: !important) */
 .ffg-chat-actions .ffg-apply-ion,
+.ffg-sunder-card .ffg-chat-actions .ffg-sunder-action,
+.ffg-last-stand-card .ffg-chat-actions .ffg-last-stand-action,
 .ffg-ion-card .ffg-chat-actions .ffg-ion-action {
   flex: 1 1 0 !important;
   font-size: 0.85em !important;
   padding: 2px 8px !important;
   cursor: pointer;
 }
+.ffg-sunder-card .ffg-chat-actions,
+.ffg-last-stand-card .ffg-chat-actions,
 .ffg-ion-card .ffg-chat-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
   margin-top: 2px;
+}
+/* four of them (helpers/last-stand.js): two to a row, or the labels break inside a word */
+.ffg-last-stand-card .ffg-chat-actions .ffg-last-stand-action {
+  flex: 1 1 40% !important;
+  white-space: nowrap;
 }
 .ffg-ion-dialog .ffg-ion-note {
   margin: 0 0 6px;
@@ -3383,4 +3552,15 @@ li.item.ffg-improvised-broken .ffg-improvised-badge {
 }
 .ffg-career-power-list button {
   width: auto;
+}
+
+/* Clerisseau Ingenuity (helpers/ingenuity.js): hard points added to an item, and attachments idle for this holder */
+.ffg-ingenuity-badge {
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ffg-idle-attachment { opacity: 0.55; }
+.ffg-idle-mark {
+  margin-left: 6px;
+  color: #c0392b !important;
 }

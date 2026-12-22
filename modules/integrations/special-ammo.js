@@ -36,6 +36,7 @@ import ModifierHelpers from "../helpers/modifiers.js";
 import AttackBoosts from "../helpers/attack-boosts.js";
 import { bareQualityName } from "../helpers/weapon-qualities.js";
 import ItemRules from "../helpers/item-rules.js";
+import { workingAttachments } from "../helpers/working-attachments.js";
 
 export const MODULE_ID = "ffg-star-wars-enhancements";
 
@@ -160,7 +161,7 @@ export default class SpecialAmmo {
     // its active modifications. A weapon's own Roll / Result / Dice Modifiers are item-scoped (no effect
     // carries them), so a grenade's join the launcher's attack as they join its own when thrown.
     const attachments = [];
-    for (const attachment of ammo.system?.itemattachment ?? []) {
+    for (const attachment of workingAttachments(ammo)) {
       if (!attachment?.system) continue;
       attachments.push(attachment);
       for (const mod of attachment.system.itemmodifier ?? []) {
@@ -179,7 +180,7 @@ export default class SpecialAmmo {
   static qualityList(ammo) {
     const listed = (m) => m?.system && m.system.showInQualities !== false && !isLimitedAmmo(m);
     const own = (ammo.system?.itemmodifier ?? []).filter((m) => listed(m) && m.system.active !== false);
-    const attached = (ammo.system?.itemattachment ?? []).flatMap((attachment) =>
+    const attached = workingAttachments(ammo).flatMap((attachment) =>
       (attachment?.system?.itemmodifier ?? []).filter((m) => listed(m) && m.system.active)
     );
     return [...own, ...attached];

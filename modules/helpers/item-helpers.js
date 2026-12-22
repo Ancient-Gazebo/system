@@ -258,10 +258,30 @@ export default class ItemHelpers {
    * installed. Safe to call repeatedly - an existing effect is never touched.
    * @param {Item} host
    * @param {object[]} [sources] installed attachments/qualities to cover; defaults to all of them
+   *
+   * One call at a time per item: an item landing on an actor runs this by itself, and a module that
+   * creates one and calls it as well (game.ffg.modifierEffects) would find the same effects missing.
    * @returns {Promise<number>} the number of effects created
    */
   static async createMissingModifierEffects(host, sources) {
     if (!["weapon", "armour", "shipweapon"].includes(host?.type)) return 0;
+    const running = ItemHelpers._creatingEffects.get(host.uuid);
+    const work = (async () => {
+      await running?.catch(() => {});
+      return ItemHelpers._createMissingModifierEffects(host, sources);
+    })();
+    ItemHelpers._creatingEffects.set(host.uuid, work);
+    try {
+      return await work;
+    } finally {
+      if (ItemHelpers._creatingEffects.get(host.uuid) === work) ItemHelpers._creatingEffects.delete(host.uuid);
+    }
+  }
+
+  /** @type {Map<string, Promise<number>>} the running call of createMissingModifierEffects, by item uuid */
+  static _creatingEffects = new Map();
+
+  static async _createMissingModifierEffects(host, sources) {
     sources ??= [...(host.system?.itemattachment ?? []), ...(host.system?.itemmodifier ?? [])];
     // Items without an equip slot (ship weapons) are always in use.
     const equipped = host.system?.equippable ? ItemHelpers.isEffectivelyEquipped(host) : true;
@@ -349,6 +369,50 @@ export default class ItemHelpers {
   }
 
   /**
+   * The actor paths an item's modifiers write to, by modifier key: its own, its qualities', its
+   * attachments' and their modifications'. A key two modifiers share holds the paths of both.
+   * @param {Item} item
+   * @returns {Map<string, Set<string>>}
+   */
+  static modifierTargets(item) {
+    const targets = new Map();
+    const collect = (attributes) => {
+      for (const [key, attr] of Object.entries(attributes ?? {})) {
+        if (!attr || typeof attr !== "object" || typeof attr.mod !== "string") continue;
+        if (!targets.has(key)) targets.set(key, new Set());
+        for (const path of ItemHelpers._modifierPaths(attr, item.type)) targets.get(key).add(path);
+      }
+    };
+    collect(item.system?.attributes);
+    for (const quality of item.system?.itemmodifier ?? []) collect(quality?.system?.attributes);
+    for (const attachment of item.system?.itemattachment ?? []) {
+      collect(attachment?.system?.attributes);
+      for (const modification of attachment?.system?.itemmodifier ?? []) collect(modification?.system?.attributes);
+    }
+    return targets;
+  }
+
+  static _modifierPaths(attr, carrierType) {
+    return (ModifierHelpers.explodeMod(attr.modtype, attr.mod, carrierType) ?? [])
+      .map((mod) => ModifierHelpers.getModKeyPath(mod.modType, mod.mod))
+      .filter(Boolean);
+  }
+
+  /**
+   * Whether an effect writes to a stat its modifier no longer names. An effect is found by its modifier's
+   * key, so one whose modifier was corrected under the same key kept the old stat: Deflection, once
+   * entered as melee defence, went on giving that after it was changed to ranged.
+   * @param {ActiveEffect} effect
+   * @param {Map<string, Set<string>>} targets   from modifierTargets
+   * @returns {boolean}
+   */
+  static hasStaleTarget(effect, targets) {
+    const paths = targets.get(effect.name);
+    if (!paths?.size) return false;
+    return (effect._source.changes ?? []).some((change) => change.key && !paths.has(change.key));
+  }
+
+  /**
    * Sync the status of an active effect to the parent object when an item is updated
    * For example, enable an active effect on a talent as a part of a specialization when that talent is purchased
    * @param item
@@ -433,6 +497,7 @@ export default class ItemHelpers {
         ...(item.system.itemmodifier ?? []),
         ...(item.system.itemattachment ?? []).flatMap((attachment) => attachment?.system?.itemmodifier ?? []),
       ];
+      const targets = ItemHelpers.modifierTargets(item);
       for (const modifier of modifiers) {
         for (const attr of Object.keys(modifier?.system?.attributes ?? {})) {
           const matchingEffect = existingEffects.find(effect => effect.name === attr);
@@ -447,7 +512,8 @@ export default class ItemHelpers {
             const newValue = ranks * modifier.system.attributes[attr].value;
             if (!Number.isFinite(newValue)) continue;
             CONFIG.logger.debug(`Located ${attr}, updating with new value of ${newValue}`);
-            // Only the value changes. Deep-clone the effect's stored `_source`
+            // Only the value changes, unless the effect still writes to a stat the modifier no longer
+            // names (hasStaleTarget). Deep-clone the effect's stored `_source`
             // changes and edit that in place, rather than rebuilding the change
             // from its fields: V14 replaced the numeric `mode` with the string
             // `type` and kept `mode` as a deprecated getter (removed in V16), and
@@ -457,8 +523,10 @@ export default class ItemHelpers {
             // shape the effect actually has (plus key, priority, and any siblings).
             // Every change, not just the first: a mod such as Defence explodes into several
             // (melee and ranged), all built from the same attribute value.
-            const changes = foundry.utils.deepClone(matchingEffect._source.changes ?? []);
-            if (changes.some((change) => String(change.value) !== String(newValue))) {
+            let changes = foundry.utils.deepClone(matchingEffect._source.changes ?? []);
+            const paths = ItemHelpers.hasStaleTarget(matchingEffect, targets) ? ItemHelpers._modifierPaths(modifier.system.attributes[attr], item.type) : [];
+            if (paths.length) changes = paths.map((key) => ({ ...changes[0], key }));
+            if (paths.length || changes.some((change) => String(change.value) !== String(newValue))) {
               for (const change of changes) change.value = newValue;
               await matchingEffect.update({ changes });
             }

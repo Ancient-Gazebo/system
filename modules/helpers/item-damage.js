@@ -289,12 +289,16 @@ export default class ItemDamage {
     return id ? actor.items.get(id) ?? null : null;
   }
 
+  /** Sunder: "one item the target is wielding", a weapon (shields are weapons), or one of a vehicle's weapons. */
+  static pickSunder(actor) {
+    return this.pickItem(actor, { types: actor?.type === "vehicle" ? ["shipweapon", "weapon"] : ["weapon"], title: game.i18n.localize("SWFFG.ItemDamage.Sunder") });
+  }
+
   /** Spend Results: the attack's own weapon damaged (Weapon Damaged), or an item the target wields (Sunder). */
   static async fromSpend(message, which, target, weapon) {
     let item = null;
     if (which === "own") item = weapon ?? null;
-    // Sunder: "one item the target is wielding", a weapon (shields are weapons)
-    else if (target?.actor) item = await this.pickItem(target.actor, { types: ["weapon"], title: game.i18n.localize("SWFFG.ItemDamage.Sunder") });
+    else if (target?.actor) item = await this.pickSunder(target.actor);
     if (!item) return { summary: game.i18n.localize("SWFFG.ItemDamage.NoItem") };
     const result = await this.damage(item, 1);
     return { summary: result ? game.i18n.format("SWFFG.ItemDamage.Damaged", { item: item.name, step: this.label(result.to) }) : null };
@@ -409,7 +413,8 @@ export default class ItemDamage {
       {
         onRolled: async (message, roll) => {
           const ffg = roll?.ffg ?? {};
-          const success = n(ffg.success) + n(ffg.triumph) - n(ffg.failure) - n(ffg.despair) > 0;
+          // net already: a Triumph's success and a Despair's failure are counted in it
+          const success = n(ffg.success) > 0;
           const owner = item.parent instanceof Actor ? item.parent : null;
           const lines = [];
           if (success) {

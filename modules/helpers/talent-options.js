@@ -34,6 +34,7 @@
  */
 import TalentAutomation, { talentRanks } from "./talent-automation.js";
 import TalentUses from "./talent-uses.js";
+import { workingAttachments } from "./working-attachments.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { strainTrack } from "./status-effects.js";
 import { skillKeyIn } from "./skill-keys.js";
@@ -42,9 +43,11 @@ import TalentChecks from "./talent-checks.js";
 import TalentAttacks from "./talent-attacks.js";
 import TalentTactics from "./talent-tactics.js";
 import DestinySession from "./destiny-session.js";
+import CharacteristicAbilities from "./characteristic-abilities.js";
+import PcAbilities from "./pc-abilities.js";
 import { payDestiny } from "./talent-combat.js";
 
-const FIELDS = ["proficiency", "ability", "challenge", "difficulty", "boost", "setback", "success", "advantage"];
+const FIELDS = ["proficiency", "ability", "challenge", "difficulty", "boost", "setback", "success", "advantage", "threat"];
 const SOCIAL = ["charm", "coercion", "deception", "leadership", "negotiation"];
 const ITEM_STEPS = ["None", "Minor", "Moderate", "Major"];
 
@@ -88,7 +91,7 @@ function skillRank(actor, name) {
 function hasQuality(item, ...names) {
   const wanted = names.map(normalize);
   const mods = [...(item?.system?.itemmodifier ?? [])];
-  for (const attachment of item?.system?.itemattachment ?? []) {
+  for (const attachment of workingAttachments(item)) {
     for (const mod of attachment?.system?.itemmodifier ?? []) if (mod?.system?.active) mods.push(mod);
   }
   return mods.some((mod) => wanted.includes(normalize(String(mod?.name ?? "").replace(/\s*\d+\s*$/, ""))));
@@ -127,7 +130,7 @@ export default class TalentOptions {
     const kind = normalize(skill);
     const ranks = (name) => talentRanks(actor, name);
     const options = [];
-    const add = (option) => options.push({ strain: 0, kind: "check", period: null, ...option, actorUuid: actor.uuid });
+    const add = (option) => options.push({ strain: 0, kind: "check", period: null, actorUuid: actor.uuid, ...option });
 
     if (weapon && kind === "brawl" && ranks("Martial Grace") > 0) {
       const damage = skillRank(actor, "Coordination");
@@ -136,7 +139,7 @@ export default class TalentOptions {
     if (weapon && app.profile?.rebuild && ranks("Martial Prowess") > 0) {
       const to = kind === "melee" ? "Athletics" : ["rangedlight", "rangedheavy"].includes(kind) ? "Coordination" : null;
       const target = to ? skillKeyIn(actor.system?.skills ?? {}, to) : null;
-      if (target) add({ key: "martialProwess", talent: "Martial Prowess", label: t("MartialProwess", { skill: this._skillLabel(actor, target) }), strain: 2, period: "round", swap: { skill: target, characteristic: null } });
+      if (target) add({ key: "martialProwess", talent: "Martial Prowess", label: t(PcAbilities.inArsenal(actor, weapon) ? "MartialProwessFree" : "MartialProwess", { skill: this._skillLabel(actor, target) }), strain: PcAbilities.inArsenal(actor, weapon) ? 0 : 2, period: "round", swap: { skill: target, characteristic: null } });
     }
     if (weapon && app.profile?.rebuild && ["brawl", "melee", "lightsaber", "rangedlight", "rangedheavy"].includes(kind) && ranks("Hidden Fangs") > 0) {
       const target = skillKeyIn(actor.system?.skills ?? {}, "Skulduggery");
@@ -202,6 +205,10 @@ export default class TalentOptions {
     TalentAttacks.options({ app, actor, item, skill, add: (option) => add({ ...option, prefix: true }) });
     // tier C: Valuable Facts' triumph, while an ally's marker lasts (helpers/talent-tactics.js)
     TalentTactics.options({ actor, skill, add: (option) => add({ ...option, prefix: true }) });
+    // the player characters' unique abilities and Brawn's special ability (helpers/pc-abilities.js,
+    // characteristic-abilities.js); some show only while the check uses a certain characteristic (`visible`)
+    PcAbilities.options({ app, actor, item, skill, add: (option) => add({ ...option, prefix: true }) });
+    CharacteristicAbilities.options({ app, actor, skill, add: (option) => add({ ...option, prefix: true }) });
     return options;
   }
 
@@ -213,6 +220,8 @@ export default class TalentOptions {
   /** Whether a limited option was already used this period (Talent Use Tracking). */
   static _used(actor, option) {
     if (!option.period || !TalentUses.enabled) return false;
+    // an option may be somebody else's (Menacing Stare against the roller)
+    if (option.actorUuid && option.actorUuid !== actor?.uuid) actor = fromUuidSync(option.actorUuid, { strict: false }) ?? actor;
     return TalentUses.used(actor, slug(option.talent), option.period);
   }
 
@@ -260,7 +269,7 @@ export default class TalentOptions {
     }
 
     app._talentOptionList ??= this.optionsFor(app);
-    const options = app._talentOptionList;
+    const options = app._talentOptionList.filter((option) => !option.visible || option.visible(app));
     if (!options.length) return;
     const actor = rollerOf(app);
     const panel = document.createElement("div");
@@ -388,10 +397,18 @@ export default class TalentOptions {
 
   /** After the dialog rebuilt its pool (a skill swap): put the ticked options' dice back. */
   static reapply(app) {
+    // an option the new characteristic no longer allows is taken back, and the panel shows what now applies
+    const dynamic = (app?._talentOptionList ?? []).filter((option) => option.visible);
+    for (const option of dynamic) if (app._talentChoices?.[option.key] && !option.visible(app)) delete app._talentChoices[option.key];
     for (const choice of Object.values(app?._talentChoices ?? {})) {
       const option = app._talentOptionList?.find((entry) => entry.key === choice.key);
       // a swap's own dice too (Natural Remedy's extra difficulty), on the pool the swap rebuilt
       if (option) choice.diff = this._apply(app.dicePool, option, choice);
+    }
+    if (dynamic.length && app.element) {
+      const html = $(app.element);
+      html.find(".ffg-talent-options").remove();
+      this.decorateRollBuilder(app, html);
     }
   }
 
@@ -418,6 +435,11 @@ export default class TalentOptions {
           consumeMarker: option.consumeMarker ?? null,
           improved: Boolean(option.improved),
           critBonus: Number(option.critBonus) || 0,
+          // Power Allocation is paid in wounds; Brawn's special ability uses up one of its uses
+          wounds: option.woundsPer ? choice.count * option.woundsPer : 0,
+          characteristicUse: option.characteristicUse ?? null,
+          // a secret's option says nothing in the chat (Double Agent)
+          quiet: Boolean(option.quiet),
         };
       })
       .filter(Boolean);
@@ -493,6 +515,7 @@ export default class TalentOptions {
       if (choice.destiny) {
         try {
           const paid = await payDestiny(actor);
+          if (choice.characteristicUse) await CharacteristicAbilities.spend(actor, choice.characteristicUse);
           lines.push(t("PaidDestiny", { name: actor.name, talent: choice.talent }), DestinySession.spentText(paid.side, paid.pool));
         } catch (err) {
           lines.push(t("DestinyFailed", { name: actor.name, talent: choice.talent, error: err?.message ?? "" }));
@@ -502,7 +525,10 @@ export default class TalentOptions {
         const track = strainTrack(actor, true);
         if (track) await applyToTargetActor(actor, { type: "damage", path: `system.stats.${track}.value`, delta: choice.strain });
         lines.push(t(track === "wounds" ? "PaidWounds" : "Paid", { name: actor.name, talent: choice.talent, count: choice.strain }));
-      } else if (!choice.destiny) lines.push(t("UsedTalent", { name: actor.name, talent: choice.talent }));
+      } else if (choice.wounds > 0) {
+        await applyToTargetActor(actor, { type: "damage", path: "system.stats.wounds.value", delta: choice.wounds });
+        lines.push(t("ChoseWounds", { name: actor.name, talent: choice.talent, count: choice.wounds }));
+      } else if (!choice.destiny && !choice.quiet) lines.push(t("UsedTalent", { name: actor.name, talent: choice.talent }));
       if (choice.period && TalentUses.enabled && actor.isOwner) {
         const period = TalentUses.period(choice.period);
         if (period) await actor.update({ [`flags.starwarsffg.talentUses.${slug(choice.talent)}`]: period });

@@ -1,6 +1,7 @@
 import { getAdversaryLevel } from "../helpers/token.js";
 import { DicePoolFFG } from "./pool.js";
 import RollProfiles from "../helpers/roll-profiles.js";
+import SharedMemories from "../helpers/shared-memories.js";
 import WeaponQualities from "../helpers/weapon-qualities.js";
 import RangeBands from "../helpers/range-bands.js";
 import AttackModifiers from "../helpers/attack-modifiers.js";
@@ -13,6 +14,7 @@ import TwoWeapon from "../helpers/two-weapon.js";
 import IonRules from "../helpers/ion.js";
 import FirstStrike from "../helpers/first-strike.js";
 import FlynsEcho from "../helpers/flyns-echo.js";
+import PcAbilities from "../helpers/pc-abilities.js";
 import PassedDice from "../helpers/passed-dice.js";
 import ItemRules from "../helpers/item-rules.js";
 import ImprovisedWeapons from "../helpers/improvised-weapons.js";
@@ -712,6 +714,8 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
             ...TalentOptions.messageFlags(this),
             // Finish the Fight (Improved)'s Critical bonus, for Apply Crit
             ...TalentCombat.messageFlags(this),
+            // the weapons rolled with Mechanics through Shared Memories, for Spend Results' Despair
+            ...SharedMemories.messageFlags(this),
             // Caretaker: the roller may reroll two positive dice of this check
             ...caretakerFlags,
             attack: {
@@ -1031,6 +1035,8 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
     }
     // the rules crafted items and droids carry: first checks, no skill ranks, a weapon's situations (helpers/item-rules.js)
     if (echo) pool = ItemRules.layer(this, pool);
+    // Gadencian Training's light pip, and the boosts against a Blank (helpers/pc-abilities.js)
+    if (echo) pool = PcAbilities.forceLayer(this, pool);
     // Flyn's Echo: a check with Force dice gets the roller's waiting pips, on a copy (helpers/flyns-echo.js)
     if (echo) pool = FlynsEcho.layer(this, pool);
     // dice passed on to the next character to roll, out of combat (helpers/passed-dice.js)

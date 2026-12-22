@@ -17,6 +17,7 @@
  * be used twice. Strain and Conflict go through the GM bridge when the player does not own the actor,
  * and the record through the active GM when the player does not own the message.
  */
+import PcAbilities from "./pc-abilities.js";
 import PopoutEditor from "../popout-editor.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { strainTrack } from "./status-effects.js";
@@ -99,7 +100,9 @@ export default class ForcePoints {
    * What using pips costs.
    * @returns {{strain: number, conflict: number}}
    */
-  static cost(actor, light, dark, darkSide = this.isDarkSide(actor)) {
+  static cost(actor, light, dark, darkSide = this.isDarkSide(actor), free = false) {
+    // Gadencian Training: one dark pip per encounter costs neither (helpers/pc-abilities.js)
+    if (free) dark = Math.max(0, n(dark) - 1);
     return darkSide ? { strain: n(light), conflict: n(dark) } : { strain: n(dark), conflict: n(dark) };
   }
 
@@ -167,6 +170,7 @@ export default class ForcePoints {
     if (!remaining.light && !remaining.dark) return;
     const darkSide = this.isDarkSide(actor);
     const icon = (code) => PopoutEditor.replaceDiceSymbols(code);
+    const mayFree = remaining.dark > 0 && PcAbilities.freeDark(actor);
 
     const content = `
       <div class="ffg-force-dialog">
@@ -176,6 +180,7 @@ export default class ForcePoints {
         <div class="form-group"><label>${icon("[DA]")} ${loc("SWFFG.ForcePoints.Dark")}</label>
           <input type="number" name="dark" min="0" max="${remaining.dark}" step="1" value="${darkSide ? remaining.dark : 0}" ${remaining.dark ? "" : "disabled"} /></div>
         <div class="form-group"><label><input type="checkbox" name="darkSide" ${darkSide ? "checked" : ""} /> ${loc("SWFFG.ForcePoints.Dialog.DarkSide")}</label></div>
+        ${mayFree ? `<div class="form-group"><label><input type="checkbox" name="free" /> ${loc("SWFFG.UniqueAbilities.FreeDark")}</label></div>` : ""}
         <p class="ffg-force-cost notes"></p>
       </div>`;
 
@@ -183,11 +188,11 @@ export default class ForcePoints {
       const light = Math.min(n(element.querySelector("[name=light]")?.value), remaining.light);
       const dark = Math.min(n(element.querySelector("[name=dark]")?.value), remaining.dark);
       const dark_side = !!element.querySelector("[name=darkSide]")?.checked;
-      return { light, dark, darkSide: dark_side };
+      return { light, dark, darkSide: dark_side, free: dark > 0 && !!element.querySelector("[name=free]")?.checked };
     };
     const paint = (element) => {
       const choice = read(element);
-      const cost = this.cost(actor, choice.light, choice.dark, choice.darkSide);
+      const cost = this.cost(actor, choice.light, choice.dark, choice.darkSide, choice.free);
       const out = element.querySelector(".ffg-force-cost");
       if (out) out.textContent = game.i18n.format("SWFFG.ForcePoints.Dialog.Cost", { points: choice.light + choice.dark, strain: cost.strain, conflict: cost.conflict });
     };
@@ -244,7 +249,8 @@ export default class ForcePoints {
       const dark = Math.min(n(request.dark), remaining.dark);
       if (!light && !dark) return this._feedback(user.id, game.i18n.localize("SWFFG.ForcePoints.Errors.NothingLeft"));
       const darkSide = !!request.darkSide;
-      const cost = this.cost(actor, light, dark, darkSide);
+      const free = !!request.free && dark > 0 && PcAbilities.freeDark(actor);
+      const cost = this.cost(actor, light, dark, darkSide, free);
 
       const deltas = [];
       const track = cost.strain ? strainTrack(actor, true) : null;
@@ -259,6 +265,8 @@ export default class ForcePoints {
       }
       if (sideChanged && actor.isOwner) await actor.setFlag("starwarsffg", SIDE_FLAG, darkSide ? "dark" : "light");
 
+      if (free) await PcAbilities.spendFreeDark(actor);
+
       const state = this.state(message);
       state.used.light += light;
       state.used.dark += dark;
@@ -266,6 +274,7 @@ export default class ForcePoints {
       await message.update({ [`flags.starwarsffg.${FLAG}`]: state });
 
       const parts = [];
+      if (free) parts.push(game.i18n.localize("SWFFG.UniqueAbilities.Done.FreeDark"));
       if (cost.strain) parts.push(game.i18n.format(track === "wounds" ? "SWFFG.ForcePoints.Card.Wounds" : "SWFFG.ForcePoints.Card.Strain", { count: cost.strain }));
       if (cost.conflict) parts.push(game.i18n.format(hasConflict ? "SWFFG.ForcePoints.Card.Conflict" : "SWFFG.ForcePoints.Card.NoConflict", { count: cost.conflict }));
       const icons = `${light ? `${PopoutEditor.replaceDiceSymbols("[LI]")}<b>${light}</b> ` : ""}${dark ? `${PopoutEditor.replaceDiceSymbols("[DA]")}<b>${dark}</b>` : ""}`;

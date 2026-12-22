@@ -47,6 +47,7 @@ import { QUICK_STRIKE, SHOOT_FIRST, SHOOT_FIRST_OPTION, SORRY_ABOUT_THE_MESS, al
 import TalentAutomation from "./talent-automation.js";
 import TalentReactions from "./talent-reactions.js";
 import CreatureSize from "./creature-size.js";
+import { workingAttachments } from "./working-attachments.js";
 
 /** Concealment's status; each stack is one setback die, at most three. */
 export const CONCEALED = "starwarsffg-concealed";
@@ -260,7 +261,7 @@ export default class AttackModifiers {
       reasons.push(reason("SheetOption"));
     }
     if (skill === "rangedheavy") {
-      const grip = (item?.system?.itemattachment ?? []).find((attachment) => GRIP_ATTACHMENTS.includes(normalize(attachment?.name)));
+      const grip = workingAttachments(item).find((attachment) => GRIP_ATTACHMENTS.includes(normalize(attachment?.name)));
       if (grip) {
         value -= 1;
         reasons.push(grip.name);

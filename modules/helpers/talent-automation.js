@@ -29,6 +29,7 @@
  *
  * Talents are matched by name, from every specialization tree and talent item (actor.talentList).
  */
+import { ANTIQUE } from "./ion.js";
 import { STATUS, MARKER, findStatusEffect, findMarkerEffect } from "./status-effects.js";
 import { skillKeyIn } from "./skill-keys.js";
 import ModifierHelpers from "./modifiers.js";
@@ -133,10 +134,10 @@ export default class TalentAutomation {
     for (const item of actor?.items ?? []) {
       const name = String(item.name ?? "");
       if (item.type === "species") {
-        if (/\bdroid\b/i.test(name) || /antique/i.test(name)) return true;
-        if (Object.values(item.system?.abilities ?? {}).some((ability) => /^\s*inorganic\s*$/i.test(ability?.name ?? "") || /antique/i.test(ability?.name ?? ""))) return true;
+        if (/\bdroid\b/i.test(name) || ANTIQUE.test(name)) return true;
+        if (Object.values(item.system?.abilities ?? {}).some((ability) => /^\s*inorganic\s*$/i.test(ability?.name ?? "") || ANTIQUE.test(ability?.name ?? ""))) return true;
       }
-      if (item.type === "ability" && (/antique/i.test(name) || /^\s*(inorganic|droid)\s*$/i.test(name))) return true;
+      if (item.type === "ability" && (ANTIQUE.test(name) || /^\s*(inorganic|droid)\s*$/i.test(name))) return true;
     }
     return false;
   }

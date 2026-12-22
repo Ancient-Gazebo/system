@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `5.0.27`, compatibility minimum 14 /
+(`system.json`: id `starwarsffg`, version `5.0.28`, compatibility minimum 14 /
 verified `"14.371"` — **V14 only**; V13 support was dropped in 5.0.27). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -93,6 +93,19 @@ on purpose — they are not build output to be regenerated.
   - `helpers/creature-size.js` - `CreatureSize`: a creature's silhouette (sheet flag, else an ability named "Silhouette N", else the
     species' text; `recorded` is null when nothing states one, and callers fall back on the token's footprint) and a mount's speed /
     handling (`flags.starwarsffg.mount`, sheet option `enableMount`).
+  - `helpers/sunder.js` (house rules, `enableSunderRules`): a vehicle is Sundered only by an attack that damages it (`blocked`: worked out
+    from the card, or `flags.starwarsffg.vehicleDamaged` from Apply Damage); for a PC or nemesis, Sunder posts a card (`flags.starwarsffg.sunder`)
+    and damages nothing until it is answered. The active GM carries answers out (query `starwarsffg.sunderAnswer`); the rising price is
+    `flags.starwarsffg.sunderResist` `{period, count}`. Other small house rules: `CRIT_ACTIVATION_MAX` (weapon-qualities.js), `helpers/flashback.js`
+    (Character Pilot button), Precision Strike's `precisionStrikes` record and `ApplyCrit.critReduction`, `rhetoricPeriod` (talent-tactics.js), and
+    Anti-Vehicle weapons (`isAntiVehicle` / `scaleHit` in apply-damage.js: go through `scaleHit`, never multiply by the scale yourself).
+  - `helpers/last-stand.js` (house rule, `enableLastStand`): a PC going past the wound threshold gets a card (Go Down / Surrender /
+    Sacrifice). The crossing is told by the `ffgWoundsBefore` update option its preUpdateActor hook adds; an update that undoes a
+    hit passes `ffgNotDown`, one that adds a bonus to the going-down Critical `ffgDownBonus`. Anything that offers its own Critical
+    for crossing must ask `LastStand.asks(actor)` first (Hazards does). Dead / The End is Nigh on a PC are counted on the Death
+    Tracker there (`helpers/death-tracker.js`, shared with the sheet); crit-automation leaves both to it (`deathIsTracked`).
+    A talent that replaces or cancels a Critical passes `undone: true` with gm-bridge's "heal-crit", which takes the dot back.
+    Actor flags: `lastStand` (surrendered / sacrificed; read it through `LastStand.record`), `resurrected`.
   - **Characteristic dice modifiers** ("Characteristic Boost" ... : `characteristicDiceFields` in config/ffg-modifiers.js) write Active
     Effects on `system.characteristics.<C>.dice.<field>`, which no model declares; `ActorFFG#_applyCharacteristicDice` lays them over the
     skills after `_prepareSources`. Vehicles have no skills: a ship weapon's come in through `DiceHelpers.applySkillModifiers`.
@@ -110,6 +123,11 @@ on purpose — they are not build output to be regenerated.
     rewrites the stored roll, so everything reading `roll.ffg` follows),
     `helpers/destiny-reroll.js` (house rule: a paid, per-session reroll; a
     separate menu entry - the plain Reroll stays free for talents),
+    `apps/gm-destiny.js` (house rule: the GM's own Destiny Point spends on NPCs, at the end of a PC's turn - attack,
+    maneuver, Force power, contesting an effect - or any time, cleansing four Critical Injuries. "The end of a PC's turn"
+    is read off the slot claims by `GmDestiny.moment`, never stored; rolls are paid for in the dialog's `onRolled`.
+    Maneuvers go through `CharacterPilot.performManeuver(actor, action, {pay, ready})`, shared with the Pilot. Burn's and
+    Ensnare's effects carry `flags.starwarsffg.quality`, so Ensnare can be told from any other Immobilized),
     `helpers/flyns-echo.js` (house rule: a new session - Request Destiny Roll or the destiny tracker's
     Start New Session - rolls 1d10 against each Force-using PC's Force Presence and applies the Flyn's
     Echo statuses (ids `starwarsffg-pull-force-light/-dark`). They have NO changes and last until the next
@@ -239,12 +257,37 @@ on purpose — they are not build output to be regenerated.
     `price()` is what both purchase paths charge, never stacked with Mentor. Deleting or refunding the choice reopens the
     pick. Force Rating 0 + a Force specialization = an effect on that specialization (`careerPowerRating`), suppressed
     beside a Force career),
+    `helpers/unique-abilities.js` (`hasAbility(actor, ...names)`: the PCs' unique abilities are ability ITEMS, which
+    `talentRanks` does not see; names compare without accents. Under the Talent Automation toggle:)
+    `helpers/shared-memories.js` (Shared Memories: a weapon's ordinary `rollOverride` plus `flags.starwarsffg.sharedMemories`,
+    `{encounter, override, previous}`; offered from the `updateItem` equip hook in combat and, awaited, before the roll dialog
+    in `rollSkill` / `rollItem`; the card flag of the same name lists the weapons for Spend Results' Despair and is in
+    `CARRIED_FLAGS`; swept by the active GM like Ion), `helpers/voice-in-my-head.js` (GM chat-menu entry writing a `postRoll`
+    Despair into the stored roll), `helpers/ingenuity.js` (Add Hard Point; `flags.starwarsffg.ingenuity` `{count, maker, name}`)
+    and `helpers/working-attachments.js`: attachments that need the added hard points do nothing for another holder.
+    **Code that reads what an item's attachments DO must use `workingAttachments(item)`, not `system.itemattachment`**;
+    code that edits or counts the list reads the list itself. `game.ffg.hasUniqueAbility` / `game.ffg.Ingenuity` serve the
+    Crafting Wizard (Knick Knacks lives there),
+    `helpers/characteristic-abilities.js` (house rule: "Agility Special Ability" ... ; ONE pool of uses per characteristic per
+    session, rating - 2, in `flags.starwarsffg.characteristicUses`; options marked `once` keep a cap of their own),
+    `helpers/pc-forms.js` (unique abilities that stay on, plus turn- and session-start ones) and `helpers/pc-abilities.js` (the
+    rest: dialog options, `situation`, `mayAttack`, `spendOptions` "ua-..." automations, Apply Damage rows). Keys are "ua-..." /
+    "ca-..." in the Pilot, markers "talent-ua-..." / "talent-ca-...". The table's own modifier abilities (`COMPANION`, the
+    faces) are switched through `system.active`, NEVER doubled with a marker. Their rows on the damage reaction card go through
+    talent-reactions' `postReactions`; rewriting a stored roll through its `rewriteRoll`. A changed `destinySession.session` makes
+    `PcForms._onSession` post a card of OPTIONAL buttons (Nature's Bounty, the missed blood drug) for every character in the
+    world, also when a test puts the old id back: never apply a session penalty by itself, the player may have been away,
     `apps/npc-generator.js` (builds a minion group / rival / nemesis in one window over an item
     browser read from compendium indexes, `getIndex({fields})`, never whole documents; World Items
     shadow compendium entries of the same type and name (`shadowKey`) or copied from them; its NPCs keep
     armour OUT of stored soak and defence, unlike imported stat blocks, so it writes the armour's
     real values into the copy's "(inherent)" effect before the create - after it, `ItemFFG#_onCreate`
-    rewrites the change list from a stale snapshot),
+    rewrites the change list from a stale snapshot. Its Randomize panel: `helpers/npc-randomizer.js` rolls each
+    part (species, characteristics, skills, talents, gear, thresholds, name) from `config/ffg-npc-roles.js`, whose
+    skills are OggDude names resolved on the active list and whose item tags are the OggDude importer's; a roll replaces
+    only entries flagged `rolled`, never the GM's picks. A species is copied with its "(inherent)" effect disabled and its
+    "attr*" modifiers dropped, since the window's numbers are final; a minion gets only its abilities, talents and
+    silhouette. Name lists the GM changed are in the world setting `npcGeneratorNames`),
     `helpers/crit-automation.js` (applies a Critical Injury / Hit's effects when
     the crit item lands on an actor, matched by name; until-healed modifiers live
     as Active Effects on the crit item, everything else it puts on actors carries
@@ -406,6 +449,14 @@ npx eslint modules
   Only "attr*" keys are rows: the SWA adversary importer stored `Soak` and skill-rank entries in the same
   `system.attributes` as a record of figures already in the stat block (about 40 Zyraitix minions carry
   one). Applying them would count them twice.
+- **A modifier's Active Effect is found by its "attr*" key alone.** Changing what a modifier does under the same key
+  leaves the effect on the old stat (Deflection gave melee defence until 5.0.28): `ItemHelpers.syncAEStatus` now corrects
+  the path (`hasStaleTarget`) as well as the value. OggDude imports write a weapon's qualities WITHOUT effects;
+  `ItemFFG#_onCreate` adds them as the copy lands (`createMissingModifierEffects`, serialized per item).
+- **Someone holding a timed marker may not be in the tracker.** `combatActors()` in status-effects.js therefore adds the
+  world's actors and unlinked tokens holding an `expiry` of that combat; sweep turn lifetimes through it.
+- **"Antique" in a name does not mean an antique droid.** Use `ANTIQUE` (helpers/ion.js), which leaves out Antique
+  Overdrive Emitter and Antique Pilot.
 - **Only sweep statuses, never `actor.effects`.** XP purchases, species and
   talent modifiers are actor-level Active Effects too. Anything that "clears
   effects" must go through `temporaryStatusEffects()` (helpers/status-effects.js).
@@ -437,6 +488,9 @@ npx eslint modules
   (`resyncImportedEffects`), passing `ffgImport` so `ItemFFG#_onUpdate` stays out
   of it. Check a change here by importing in place and then clean, and comparing
   the two (data, effects) item by item.
+- **The importers share one cache, `CONFIG.temporary`, keyed by compendium id.** Skills are journal entries in it
+  under the same OggDude keys a modifier uses ("VIGIL"), so `findCompendiumEntityByImportId` must only look in
+  compendiums of the document type asked for; until 5.0.28 a run with Skills ticked read them as granted items.
 - **A weapon's `skill.value` may be a NAME, not a key.** OggDude imports (before 5.0.1) and the weapon
   model's default store "Ranged: Light"; the GOCK list keys it "Ranged-Light". Look a weapon's skill up
   through `skillKeyIn(actor.system.skills, name)` (helpers/skill-keys.js), as `RollProfiles.resolve` and

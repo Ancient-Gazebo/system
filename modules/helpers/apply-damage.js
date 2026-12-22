@@ -18,6 +18,8 @@ import TalentAutomation from "./talent-automation.js";
 import TalentAttacks from "./talent-attacks.js";
 import TalentReactions from "./talent-reactions.js";
 import { escapeHTML } from "./html.js";
+import PcAbilities from "./pc-abilities.js";
+import Sunder from "./sunder.js";
 
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
 
@@ -38,12 +40,33 @@ const BLOCK_TIERS = [
  * unarmed Block is 2, and 1 is left available for further talent reductions. */
 const STRAIN_PER_USE_OPTIONS = [3, 2, 1];
 
+const ANTI_VEHICLE_DIVISOR = 10;
+
+/** A weapon that counts as Anti-Vehicle without its Sheet Option being touched: a Missile Tube (a jetpack's too), or a name that says so. */
+export function antiVehicleByName(name) {
+  return /\bmissile tube\b|\banti-vehicle\b/i.test(String(name ?? ""));
+}
+
+/**
+ * House rule: an Anti-Vehicle personal weapon (Sheet Options, else its name) deals a vehicle its damage divided by 10,
+ * rounded up, as vehicle-scale damage.
+ */
+export function isAntiVehicle(itemData) {
+  if (itemData?.type !== "weapon") return false;
+  return itemData.flags?.starwarsffg?.config?.antiVehicle ?? antiVehicleByName(itemData.name);
+}
+
+/** A hit's damage in the target's scale, before soak or Armour. */
+export function scaleHit(damage, profile) {
+  return profile.antiVehicle ? Math.ceil(damage / ANTI_VEHICLE_DIVISOR) : damage * profile.scaleDamageMultiplier;
+}
+
 /**
  * How a weapon's damage meets a target's soak: Pierce / Breach ranks and the scale rules between
  * personal and vehicle weapons and targets. Used by Apply Damage and by Blast (helpers/blast.js).
  * @param {object} itemData           the weapon copy the attack card embeds
  * @param {boolean} isVehicleTarget
- * @returns {{isVehicleTarget: boolean, armourMultiplier: number, scaleDamageMultiplier: number,
+ * @returns {{isVehicleTarget: boolean, antiVehicle: boolean, armourMultiplier: number, scaleDamageMultiplier: number,
  *   scaleDownDivisor: number, pierceRanks: number, breachRanks: number, autoPierce: number}}
  */
 export function scaleProfile(itemData, isVehicleTarget) {
@@ -78,7 +101,10 @@ export function scaleProfile(itemData, isVehicleTarget) {
   // a starship cannon, so it must not pick up the x5 multiplier against people below.
   const countsAsVehicleWeapon =
     itemData.type === "weapon" && !!itemData.flags?.starwarsffg?.config?.countsAsVehicleWeapon;
-  const vehicleScaleVsVehicle = isShipScaleWeapon || countsAsVehicleWeapon;
+  // House rule: Anti-Vehicle divides the damage by 10, rounded up, and Armour comes off that 1:1. It wins over the
+  // flag above, whose damage is already in vehicle scale.
+  const antiVehicle = isVehicleTarget && isAntiVehicle(itemData);
+  const vehicleScaleVsVehicle = isShipScaleWeapon || countsAsVehicleWeapon || antiVehicle;
   const armourMultiplier = isVehicleTarget ? (vehicleScaleVsVehicle ? 1 : 10) : 1;
   // Crossing scales in either direction:
   //   ship weapon -> personal target: damage x5.
@@ -90,7 +116,7 @@ export function scaleProfile(itemData, isVehicleTarget) {
   const scaleDamageMultiplier = !isVehicleTarget && isShipScaleWeapon ? 5 : 1;
   const scaleDownDivisor = isVehicleTarget && !vehicleScaleVsVehicle ? 10 : 1;
   const autoPierce = isVehicleTarget ? breachRanks : pierceRanks + 10 * breachRanks;
-  return { isVehicleTarget, armourMultiplier, scaleDamageMultiplier, scaleDownDivisor, pierceRanks, breachRanks, autoPierce };
+  return { isVehicleTarget, antiVehicle, armourMultiplier, scaleDamageMultiplier, scaleDownDivisor, pierceRanks, breachRanks, autoPierce };
 }
 
 /**
@@ -98,7 +124,7 @@ export function scaleProfile(itemData, isVehicleTarget) {
  * @returns {{unsoaked: number, applied: number, effectiveSoak: number, scaledDamage: number}}
  */
 export function resolveHitDamage(damage, soak, pierce, profile, mitigation = 0) {
-  const scaledDamage = damage * profile.scaleDamageMultiplier;
+  const scaledDamage = scaleHit(damage, profile);
   const effectiveSoak = Math.max(0, soak - pierce) * profile.armourMultiplier;
   const unsoaked = Math.max(0, Math.max(0, scaledDamage - mitigation) - effectiveSoak);
   const applied = profile.scaleDownDivisor > 1 ? Math.floor(unsoaked / profile.scaleDownDivisor) : unsoaked;
@@ -305,7 +331,9 @@ export class ApplyDamage {
     if (itemRules.madeToKill) canChoosePool = false;
 
     // Pierce / Breach and the scale rules (shared with Blast, see scaleProfile below)
-    const { isVehicleTarget, armourMultiplier, scaleDamageMultiplier, scaleDownDivisor, autoPierce } = scaleProfile(itemData, type === "vehicle");
+    const profile = scaleProfile(itemData, type === "vehicle");
+    const { isVehicleTarget, armourMultiplier, scaleDamageMultiplier, scaleDownDivisor, autoPierce } = profile;
+    if (profile.antiVehicle) twoWeaponNotes.push({ text: game.i18n.localize("SWFFG.ApplyDamage.AntiVehicleHint") });
 
     const damageLabel = game.i18n.localize("SWFFG.ApplyDamage.DamagePerHit");
     const hitsLabel = game.i18n.localize("SWFFG.ApplyDamage.Hits");
@@ -354,6 +382,13 @@ export class ApplyDamage {
     // the defender's side: Heroic Resilience, Stronger Than Flesh (Supreme), Hold Together (helpers/talent-reactions.js)
     const defenceTalents = TalentAutomation.enabled ? TalentReactions.damageTalents(a) : [];
 
+    // Get Away From da Boss!: the one guarding the target may Block or Deflect for it (helpers/pc-abilities.js)
+    const guard = PcAbilities.blocker(a);
+    const guardRow = guard
+      ? `<label>${escapeHTML(game.i18n.localize("SWFFG.UniqueAbilities.Damage.BlockedBy"))}:</label>
+        <select name="blockBy" style="width:100%;"><option value="">${escapeHTML(a.name)}</option><option value="guard">${escapeHTML(guard.name)}</option></select>`
+      : "";
+
     const notes = twoWeaponNotes
       .map((note) => `<p style="margin:0 0 6px;${note.warning ? " color:#b5651d;" : ""}"><i class="fa-solid ${note.warning ? "fa-triangle-exclamation" : "fa-circle-info"}"></i> ${escapeHTML(note.text)}</p>`)
       .join("");
@@ -372,6 +407,7 @@ export class ApplyDamage {
         <input type="number" name="blockUses" value="1" min="0" style="width:100%;"/>
         <label>${strainPerUseLabel}:</label>
         <select name="strainPerUse" style="width:100%;">${strainOptions}</select>
+        ${guardRow}
         <label>${reductionLabel}:</label>
         <input type="number" name="reduction" value="0" min="0" style="width:100%;"/>
       </div>
@@ -413,6 +449,7 @@ export class ApplyDamage {
             const blockUses = blockValue > 0 ? Math.min(num("blockUses", 0, 0), hits) : 0;
             const strainPerUse = num("strainPerUse", 1, 3);
             const blockStrain = blockUses * strainPerUse;
+            const blockedBy = guard && blockStrain && root.querySelector('[name="blockBy"]')?.value === "guard" ? guard : null;
             const blockName = game.i18n.localize(BLOCK_TIERS.find((t) => t.value === blockValue)?.name ?? "SWFFG.ApplyDamage.BlockNone");
 
             // the defender's talents first: a Destiny Point each, for soak or (Hold Together) system strain
@@ -437,7 +474,7 @@ export class ApplyDamage {
             // Crossing scales upward: a ship-scale weapon striking a personal-scale target hits far
             // harder than its printed damage. Scale first, so Block / Deflect and Damage Reduction
             // then come off the real incoming figure rather than the unscaled one.
-            const scaledDamage = damage * scaleDamageMultiplier;
+            const scaledDamage = scaleHit(damage, profile);
             // For a vehicle, `pierce` here holds Breach ranks and `soakValue` holds Armour points:
             // subtract Breach from Armour first, then convert to soak-equivalent via the scale
             // multiplier (x10 vs a personal weapon, x1 vs a ship weapon). For every other target
@@ -474,7 +511,7 @@ export class ApplyDamage {
                 return;
               }
               const mitigation = plainHits > 0 ? 0 : blockValue;
-              talentHit = resolveHit(mitigation, scaledDamage + talentDamage.total * scaleDamageMultiplier);
+              talentHit = resolveHit(mitigation, scaleHit(damage + talentDamage.total, profile));
               applied += talentHit.applied - (plainHits > 0 ? plainHit.applied : blockedHit.applied);
             }
 
@@ -486,9 +523,9 @@ export class ApplyDamage {
             // instead of being dropped. Where the cost and the damage share a path the bridge
             // merges them into a single update.
             const costPath = strainPath ?? woundPath;
-            const costLabel = strainPath ? strainLabel : woundLabel;
+            const costLabel = strainPath || blockedBy ? strainLabel : woundLabel;
             const deltas = [{ path, delta: applied }];
-            if (blockStrain) deltas.push({ path: costPath, delta: blockStrain });
+            if (blockStrain && !blockedBy) deltas.push({ path: costPath, delta: blockStrain });
             const ruleLines = [];
             if (itemRules.staticCharged && pool === "wounds" && applied > 0 && strainPath) {
               deltas.push({ path: strainPath, delta: 1 });
@@ -544,8 +581,8 @@ export class ApplyDamage {
             );
             if (blockUses > 0) {
               lines.push(
-                `<p>${game.i18n.format(strainPath ? "SWFFG.ApplyDamage.BreakdownStrain" : "SWFFG.ApplyDamage.BreakdownStrainAsWounds", {
-                  actorName: a.name,
+                `<p>${game.i18n.format(strainPath || blockedBy ? "SWFFG.ApplyDamage.BreakdownStrain" : "SWFFG.ApplyDamage.BreakdownStrainAsWounds", {
+                  actorName: blockedBy?.name ?? a.name,
                   blockName,
                   uses: blockUses,
                   perUse: strainPerUse,
@@ -565,6 +602,8 @@ export class ApplyDamage {
                   multiplier: scaleDamageMultiplier,
                 })}</p>`
               );
+            } else if (profile.antiVehicle) {
+              lines.push(`<p>${game.i18n.format("SWFFG.ApplyDamage.AntiVehicleNote", { raw: damage, scaled: scaledDamage })}</p>`);
             } else if (scaleDownDivisor > 1) {
               lines.push(
                 `<p>${game.i18n.format("SWFFG.ApplyDamage.ScaleDownNote", {
@@ -583,6 +622,7 @@ export class ApplyDamage {
               // the target, this forwards to the active GM (see gm-bridge.js).
               const result = await applyToTargetActor(a, { type: "damage", path, delta: applied, deltas });
               if (!result) return;
+              if (blockedBy) await applyToTargetActor(blockedBy, { type: "damage", path: `system.stats.${strainTrack(blockedBy, true)}.value`, delta: blockStrain });
             } catch (err) {
               CONFIG.logger?.warn?.("ApplyDamage: actor.update failed", err);
               ui.notifications.warn(game.i18n.localize("SWFFG.ApplyDamage.TargetGone"));
@@ -603,12 +643,15 @@ export class ApplyDamage {
               const mark = await ItemRules.trainersMark(message, itemData).catch(() => null);
               if (mark) ruleLines.push(mark);
             }
+            // Swing 'Em Right Round: the body swung is hurt as well
+            const swung = await PcAbilities.swungDamage(itemData, damage, hits).catch(() => null);
+            if (swung) ruleLines.push(swung);
             if (ruleLines.length) publicContent += ruleLines.map((line) => `<p><i class="fa-solid fa-gear"></i> ${escapeHTML(line)}</p>`).join("");
             if (talentLines.length) publicContent += talentLines.map((line) => `<p><i class="fa-solid fa-star"></i> ${escapeHTML(line)}</p>`).join("");
             if (defence.lines.length) publicContent += defence.lines.map((line) => `<p><i class="fa-solid fa-shield-heart"></i> ${escapeHTML(line)}</p>`).join("");
             if (blockStrain) {
               publicContent += `<p>${game.i18n.format("SWFFG.ApplyDamage.PublicStrain", {
-                actorName: a.name,
+                actorName: blockedBy?.name ?? a.name,
                 cost: blockStrain,
                 costLabel,
                 blockName,
@@ -624,7 +667,11 @@ export class ApplyDamage {
             // the ram's damage is taken, so its Critical in place of it no longer is
             if (ram) await Ramming.mark(message, "damage");
             // damage through to a vehicle lets a personal Ion weapon hit a component (helpers/ion.js)
-            if (applied > 0 && a.type === "vehicle") await IonRules.recordVehicleDamage(message, a);
+            if (applied > 0 && a.type === "vehicle") {
+              await IonRules.recordVehicleDamage(message, a);
+              // and lets the attack Sunder the vehicle (helpers/sunder.js)
+              await Sunder.recordVehicleDamage(message, a);
+            }
             // Overkill: past the wound threshold, the last hit's damage through soak may go on to another foe
             if (attacker && applied > 0 && pool !== "strain") {
               // the talent: the incapacitating hit's damage minus this target's soak, as a hit the other foe soaks

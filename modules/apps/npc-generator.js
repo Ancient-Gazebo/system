@@ -13,6 +13,14 @@
  *     type's stats in its own columns (a weapon's skill, damage, crit, range, qualities, and the pool
  *     this NPC would roll it with) and the description a click away, without opening the item.
  *
+ * The Randomize panel (helpers/npc-randomizer.js, config/ffg-npc-roles.js) fills the same window from a role,
+ * add-ons and a power level, one part at a time (`ROLLED`); a locked part is left alone. Of the picked items
+ * it only ever replaces the ones a roll put there (`entry.rolled`), never the GM's own.
+ *
+ * A species is kept for its name, abilities, talents and silhouette. Its characteristics and thresholds are
+ * not added: the numbers in the window are the NPC's, so the copy's own modifiers are taken off. A minion
+ * cannot hold a species item and gets only what it grants.
+ *
  * Nothing is written until Create. The actor is then created with its stats and skills, and the picked
  * items are copied on the way a drop on the sheet copies them (ActorSheetFFG#_onDropItem): adjusted
  * values, non-inherent effects of weapons and armour switched off, malformed core durations removed.
@@ -34,6 +42,22 @@ import { systemSkillKey } from "../helpers/skill-keys.js";
 import ModifierHelpers from "../helpers/modifiers.js";
 import { AE_MODES } from "../config/ffg-active-effect-modes.js";
 import { normalizeOggDudeBreaks } from "../helpers/oggdude-markup.js";
+import CreatureSize from "../helpers/creature-size.js";
+import { ADDONS, POWER_LEVELS, ROLES } from "../config/ffg-npc-roles.js";
+import {
+  NAMES_SETTING,
+  nameLists,
+  nameWords,
+  recipeFor,
+  rollCharacteristics,
+  rollGear,
+  rollName,
+  rollSkills,
+  rollSpecies,
+  rollTalents,
+  rollThresholds,
+  saveNameWords,
+} from "../helpers/npc-randomizer.js";
 
 const { ApplicationV2, DialogV2 } = foundry.applications.api;
 
@@ -58,6 +82,9 @@ const TAB_ICONS = {
 };
 /** Items that carry a quantity and an equipped switch. */
 const EQUIPPABLE = new Set(["weapon", "armour", "gear"]);
+/** The parts of an NPC the Randomize panel rolls and locks, in the order they build on each other. */
+const ROLLED = ["species", "characteristics", "skills", "talents", "gear", "thresholds", "name"];
+const UNDO_MAX = 20;
 const SKILL_TYPE_ORDER = ["General", "Combat", "Social", "Knowledge"];
 const DEFAULT_IMG = {
   minion: "systems/starwarsffg/images/defaults/actors/minion.png",
@@ -88,6 +115,11 @@ const INDEX_FIELDS = [
   "system.isForceTalent",
   "system.required_force_rating",
   "system.base_cost",
+  "system.attributes",
+  "system.metadata.tags",
+  "system.metadata.sources",
+  "system.abilities",
+  "system.talents",
 ];
 
 /**
@@ -200,6 +232,28 @@ function qualityLabels(system) {
 }
 
 /**
+ * What an item's own modifiers, and its qualities' (Defensive, Deflection), add to the stats this window
+ * shows. A talent's are per rank. Brawn brings its wounds and soak along, Willpower its strain, as on the sheet.
+ */
+function statMods(system) {
+  const characteristics = { Brawn: ["wounds", "soak"], Willpower: ["strain"] };
+  const stats = { Wounds: ["wounds"], Strain: ["strain"], Soak: ["soak"], ForcePool: ["force"], Defence: ["melee", "ranged"], "Defence-Melee": ["melee"], "Defence-Ranged": ["ranged"] };
+  const out = {};
+  const add = (attributes, rank = 1) => {
+    for (const attribute of Object.values(attributes ?? {})) {
+      const from = attribute?.modtype === "Stat" ? stats : attribute?.modtype === "Characteristic" ? characteristics : {};
+      for (const stat of from[attribute?.mod] ?? []) out[stat] = (out[stat] ?? 0) + int(attribute.value) * rank;
+    }
+  };
+  add(system?.attributes);
+  for (const quality of Array.isArray(system?.itemmodifier) ? system.itemmodifier : []) add(quality?.system?.attributes, int(quality?.system?.rank, 1) || 1);
+  return Object.keys(out).length ? out : null;
+}
+
+/** An ability of a species that only means something to a player character. */
+const PLAYER_ONLY = /career skill/i;
+
+/**
  * The browser's flat view of an item, from a compendium index entry or a world item's source.
  * @param {{uuid: string, name: string, img: string, type: string, system: object}} entry
  * @param {{key: string, label: string}} source
@@ -221,7 +275,10 @@ function makeRow(entry, source) {
     type: entry.type,
     sourceKey: source.key,
     sourceLabel: source.label,
+    tags: new Set((s.metadata?.tags ?? []).map((tag) => String(tag).trim().toLowerCase())),
   };
+  // every import writes the item's type as a tag; more than that comes from the data set
+  row.tagged = row.tags.size > 1;
   const words = [row.name];
   switch (row.type) {
     case "weapon":
@@ -242,11 +299,18 @@ function makeRow(entry, source) {
       row.ranked = Boolean(s.ranks?.ranked);
       row.tier = int(s.tier, 1);
       row.force = Boolean(s.isForceTalent);
+      row.mods = statMods(s);
       words.push(activationLabel(row.activation));
       break;
     case "forcepower":
       row.minForce = int(s.required_force_rating);
       row.cost = int(s.base_cost);
+      break;
+    case "species":
+      row.characteristics = Object.fromEntries(CHARACTERISTICS.map((key) => [key, int(s.attributes?.[key]?.value, 2)]));
+      row.abilities = Object.values(s.abilities ?? {}).map((ability) => String(ability?.name ?? ""));
+      row.talents = Object.values(s.talents ?? {}).map((talent) => String(talent?.name ?? "")).filter(Boolean);
+      row.sourced = Boolean(s.metadata?.sources?.length);
       break;
   }
   if (["weapon", "armour", "gear"].includes(row.type)) {
@@ -255,6 +319,7 @@ function makeRow(entry, source) {
     row.price = int(s.price?.value);
     row.rarity = int(s.rarity?.value);
     row.restricted = Boolean(s.rarity?.isrestricted);
+    row.mods = statMods(s);
   }
   row.search = words.join(" ").toLocaleLowerCase();
   return row;
@@ -276,6 +341,8 @@ export default class NpcGenerator extends ApplicationV2 {
     this._rows = null;
     this._loading = false;
     this._busy = false;
+    /** the NPC as it was before each roll */
+    this._undo = [];
     /** uuid -> enriched description */
     this._descriptions = new Map();
   }
@@ -313,6 +380,13 @@ export default class NpcGenerator extends ApplicationV2 {
       search: "",
       source: "all",
       filter: { weapon: "", talent: "" },
+      maxRarity: null,
+      noRestricted: false,
+      /** the species' uuid */
+      species: "",
+      /** wounds and strain set by a roll, not typed: they go back to Auto with the NPC type */
+      rolledStats: new Set(),
+      random: { open: true, role: "soldier", power: 3, addons: [], locks: new Set() },
       sort: {},
       limit: ROW_PAGE,
       expanded: new Set(),
@@ -373,7 +447,7 @@ export default class NpcGenerator extends ApplicationV2 {
   }
 
   static async _buildIndex() {
-    const types = new Set(ITEM_TABS);
+    const types = new Set([...ITEM_TABS, "species"]);
     const rows = [];
     const world = { key: "world", label: game.i18n.localize("SWFFG.NpcGen.World") };
     // The Items directory is the source of truth: a compendium entry is left out when a World Item
@@ -418,7 +492,9 @@ export default class NpcGenerator extends ApplicationV2 {
     this._loading = false;
     // a source that is gone after a reload falls back to every source
     if (this._state.source !== "all" && !this._rows.some((row) => row.sourceKey === this._state.source)) this._state.source = "all";
-    this._paint("sources", "tabs", "filter", "results");
+    if (this._state.species && !this._speciesRow()) this._state.species = "";
+    this._paint("sources", "tabs", "filter", "results", "random", "species", "derived", "footer");
+    this._paintRollControls();
   }
 
   /* -------------------------------------------- */
@@ -464,6 +540,43 @@ export default class NpcGenerator extends ApplicationV2 {
     return bonus;
   }
 
+  /** The rows of the chosen species' talents that the NPC does not have already. */
+  _speciesTalents() {
+    const names = new Set((this._speciesRow()?.talents ?? []).map((name) => shadowKey("talent", name)));
+    if (!names.size) return [];
+    for (const entry of this._state.items) names.delete(shadowKey(entry.row.type, entry.row.name));
+    const rows = [];
+    for (const row of this._rows ?? []) if (names.delete(shadowKey(row.type, row.name))) rows.push(row);
+    return rows;
+  }
+
+  _speciesRow() {
+    const uuid = this._state.species;
+    return uuid ? this._rows?.find((row) => row.uuid === uuid) ?? null : null;
+  }
+
+  /** What the picked talents, the species' and the equipped items' modifiers add to the stats. */
+  _talentBonus() {
+    const bonus = { wounds: 0, strain: 0, soak: 0, melee: 0, ranged: 0, force: 0 };
+    const add = (row, rank) => {
+      for (const [stat, value] of Object.entries(row.mods ?? {})) bonus[stat] += value * (row.ranked ? rank : 1);
+    };
+    for (const entry of this._state.items) {
+      if (entry.row.type === "talent") add(entry.row, entry.rank);
+      else if (entry.equipped) add(entry.row, 1);
+    }
+    for (const row of this._speciesTalents()) add(row, 1);
+    // a minion group's wounds are its wounds per minion times its size, whatever it carries
+    if (this._state.type === "minion") bonus.wounds = 0;
+    return bonus;
+  }
+
+  /** A stat as the sheet will show it, with armour and talents. */
+  _total(stat, armour = this._armourBonus(), talents = this._talentBonus()) {
+    const worn = stat === "soak" ? armour.soak : stat === "melee" || stat === "ranged" ? armour.defence : 0;
+    return Math.max(0, this._stat(stat) + worn + (talents[stat] ?? 0));
+  }
+
   /** The skills on the current skill list, with type and characteristic. */
   _skills() {
     return Object.entries(CONFIG.FFG.skills ?? {}).map(([key, skill]) => ({
@@ -490,16 +603,18 @@ export default class NpcGenerator extends ApplicationV2 {
     root.className = "ffg-npcgen-body";
     root.innerHTML = `
       <section class="ffg-npcgen-build">
+        <div data-section="random"></div>
         <div data-section="identity"></div>
-        <h3 class="ffg-npcgen-heading">${loc("SWFFG.NpcGen.Section.Characteristics")}</h3>
+        <div class="ffg-npcgen-heading ffg-npcgen-roll-head"><h3>${loc("SWFFG.NpcGen.Section.Characteristics")}</h3>${this._rollControls("characteristics")}</div>
         <div data-section="characteristics"></div>
-        <h3 class="ffg-npcgen-heading">${loc("SWFFG.NpcGen.Section.Derived")}</h3>
+        <div class="ffg-npcgen-heading ffg-npcgen-roll-head"><h3>${loc("SWFFG.NpcGen.Section.Derived")}</h3>${this._rollControls("thresholds")}</div>
         <div data-section="derived"></div>
         <div class="ffg-npcgen-heading ffg-npcgen-skill-head">
           <h3>${loc("SWFFG.NpcGen.Section.Skills")}</h3>
           <input type="search" name="skillFilter" placeholder="${loc("SWFFG.NpcGen.SkillFilter")}" value="${escapeHTML(this._state.skillFilter)}" />
           <label class="ffg-npcgen-check"><input type="checkbox" name="chosenOnly" ${this._state.chosenOnly ? "checked" : ""} /> ${loc("SWFFG.NpcGen.ChosenOnly")}</label>
           <button type="button" class="ffg-npcgen-small" data-npc="clear-skills">${loc("SWFFG.NpcGen.ClearSkills")}</button>
+          ${this._rollControls("skills")}
         </div>
         <p class="ffg-npcgen-hint" data-section="skill-hint"></p>
         <div data-section="skills"></div>
@@ -510,6 +625,8 @@ export default class NpcGenerator extends ApplicationV2 {
           <input type="search" name="search" placeholder="${loc("SWFFG.NpcGen.Search")}" value="${escapeHTML(this._state.search)}" />
           <select name="source" data-section="sources"></select>
           <span class="ffg-npcgen-filter" data-section="filter"></span>
+          <input type="number" class="ffg-npcgen-rarity" name="maxRarity" min="0" max="10" step="1" value="${this._state.maxRarity ?? ""}" placeholder="${loc("SWFFG.NpcGen.MaxRarity")}" data-tooltip="${loc("SWFFG.NpcGen.MaxRarityTip")}" />
+          <label class="ffg-npcgen-check" data-tooltip="${loc("SWFFG.NpcGen.NoRestrictedTip")}"><input type="checkbox" name="noRestricted" ${this._state.noRestricted ? "checked" : ""} /> ${loc("SWFFG.NpcGen.NoRestricted")}</label>
           <button type="button" class="ffg-npcgen-icon" data-npc="refresh" data-tooltip="${loc("SWFFG.NpcGen.Refresh")}"><i class="fa-solid fa-rotate"></i></button>
         </div>
         <div class="ffg-npcgen-results" data-section="results"></div>
@@ -520,7 +637,7 @@ export default class NpcGenerator extends ApplicationV2 {
       </section>
       <footer class="ffg-npcgen-footer" data-section="footer"></footer>`;
     this._root = root;
-    this._paint("identity", "characteristics", "derived", "skill-hint", "skills", "tabs", "sources", "filter", "results", "loadout", "footer");
+    this._paint("random", "identity", "characteristics", "derived", "skill-hint", "skills", "tabs", "sources", "filter", "results", "loadout", "footer");
     return root;
   }
 
@@ -537,8 +654,14 @@ export default class NpcGenerator extends ApplicationV2 {
       const element = root.querySelector(`[data-section="${section}"]`);
       if (!element) continue;
       switch (section) {
+        case "random":
+          element.innerHTML = this._randomHTML();
+          break;
         case "identity":
           element.innerHTML = this._identityHTML();
+          break;
+        case "species":
+          element.innerHTML = this._speciesHTML();
           break;
         case "characteristics":
           element.innerHTML = this._characteristicsHTML();
@@ -582,6 +705,73 @@ export default class NpcGenerator extends ApplicationV2 {
     if (this._state.tab === "weapon") this._paint("results");
   }
 
+  /** The dice and the lock of one part of the NPC. */
+  _rollControls(part) {
+    const locked = this._state.random.locks.has(part);
+    const name = loc(`SWFFG.NpcGen.Random.Part.${part}`);
+    return `<span class="ffg-npcgen-roll${locked ? " locked" : ""}" data-roll="${part}">
+      <button type="button" class="ffg-npcgen-icon" data-npc="roll" data-part="${part}" ${locked || !this._rows ? "disabled" : ""} data-tooltip="${loc("SWFFG.NpcGen.Random.RollPart", { part: name })}"><i class="fa-solid fa-dice"></i></button>
+      <button type="button" class="ffg-npcgen-icon" data-npc="lock" data-part="${part}" aria-pressed="${locked}" data-tooltip="${loc(locked ? "SWFFG.NpcGen.Random.Unlock" : "SWFFG.NpcGen.Random.Lock", { part: name })}"><i class="fa-solid ${locked ? "fa-lock" : "fa-lock-open"}"></i></button>
+    </span>`;
+  }
+
+  /** Lock or unlock a part because the GM set it by hand. */
+  _keepOwn(part, own) {
+    const { locks } = this._state.random;
+    if (own === locks.has(part)) return;
+    if (own) locks.add(part);
+    else locks.delete(part);
+    this._paintRollControls();
+  }
+
+  /** Redraw every dice and lock where it stands. */
+  _paintRollControls() {
+    for (const element of this._root?.querySelectorAll("[data-roll]") ?? []) element.outerHTML = this._rollControls(element.dataset.roll);
+  }
+
+  _randomHTML() {
+    const { open, role, power, addons } = this._state.random;
+    const head = `<button type="button" class="ffg-npcgen-random-head" data-npc="random-toggle" aria-expanded="${open}">
+        <i class="fa-solid fa-caret-${open ? "down" : "right"}"></i> ${loc("SWFFG.NpcGen.Random.Title")}
+      </button>`;
+    if (!open) return `<div class="ffg-npcgen-random">${head}</div>`;
+    const roles = Object.keys(ROLES)
+      .map((key) => ({ key, label: game.i18n.localize(`SWFFG.NpcGen.Random.Role.${key}`) }))
+      .sort((a, b) => compareText(a.label, b.label))
+      .map(({ key, label }) => `<option value="${key}" ${key === role ? "selected" : ""}>${escapeHTML(label)}</option>`)
+      .join("");
+    const powers = Array.from({ length: POWER_LEVELS }, (_unused, index) => index + 1)
+      .map((value) => `<option value="${value}" ${value === power ? "selected" : ""}>${loc(`SWFFG.NpcGen.Random.Power.${value}`)}</option>`)
+      .join("");
+    const chips = Object.keys(ADDONS)
+      .map((key) => `<button type="button" class="ffg-npcgen-chip${addons.includes(key) ? " active" : ""}" data-npc="addon" data-addon="${key}" aria-pressed="${addons.includes(key)}" data-tooltip="${loc(`SWFFG.NpcGen.Random.AddonTip.${key}`)}">${loc(`SWFFG.NpcGen.Random.Addon.${key}`)}</button>`)
+      .join("");
+    const names = game.user.isGM
+      ? `<button type="button" class="ffg-npcgen-small" data-npc="names" data-tooltip="${loc("SWFFG.NpcGen.Random.NamesTip")}"><i class="fa-solid fa-signature"></i> ${loc("SWFFG.NpcGen.Random.Names")}</button>`
+      : "";
+    return `<div class="ffg-npcgen-random open">${head}
+        <div class="ffg-npcgen-random-row">
+          <label><span>${loc("SWFFG.NpcGen.Random.RoleLabel")}</span><select name="random-role">${roles}</select></label>
+          <label><span>${loc("SWFFG.NpcGen.Random.PowerLabel")}</span><select name="random-power">${powers}</select></label>
+        </div>
+        <div class="ffg-npcgen-chips">${chips}</div>
+        <div class="ffg-npcgen-random-row">
+          <button type="button" class="ffg-npcgen-randomize" data-npc="roll-all" ${this._rows ? "" : "disabled"}><i class="fa-solid fa-dice"></i> ${loc("SWFFG.NpcGen.Random.Roll")}</button>
+          <button type="button" class="ffg-npcgen-small" data-npc="undo" ${this._undo.length ? "" : "disabled"} data-tooltip="${loc("SWFFG.NpcGen.Random.UndoTip")}"><i class="fa-solid fa-rotate-left"></i> ${loc("SWFFG.NpcGen.Random.Undo")}</button>
+          ${names}
+        </div>
+        <p class="ffg-npcgen-hint">${loc("SWFFG.NpcGen.Random.Hint")}</p>
+      </div>`;
+  }
+
+  _speciesHTML() {
+    const chosen = this._state.species;
+    const rows = (this._rows ?? []).filter((row) => row.type === "species").sort((a, b) => compareText(a.name, b.name));
+    const options = rows.map((row) => `<option value="${escapeHTML(row.uuid)}" ${row.uuid === chosen ? "selected" : ""}>${escapeHTML(row.name)}</option>`).join("");
+    const hint = chosen ? loc(this._state.type === "minion" ? "SWFFG.NpcGen.SpeciesHintMinion" : "SWFFG.NpcGen.SpeciesHint") : loc("SWFFG.NpcGen.SpeciesNoneHint");
+    return `<label class="ffg-npcgen-folder" data-tooltip="${hint}"><span>${loc("SWFFG.NpcGen.Species")}</span><select name="species"><option value="">${loc("SWFFG.NpcGen.NoSpecies")}</option>${options}</select></label>${this._rollControls("species")}`;
+  }
+
   _identityHTML() {
     const state = this._state;
     const img = state.img || DEFAULT_IMG[state.type];
@@ -611,12 +801,16 @@ export default class NpcGenerator extends ApplicationV2 {
       <div class="ffg-npcgen-identity">
         <img class="ffg-npcgen-portrait" src="${escapeHTML(img)}" alt="" data-npc="image" data-tooltip="${loc("SWFFG.NpcGen.Portrait")}" />
         <div class="ffg-npcgen-identity-fields">
-          <input type="text" name="name" value="${escapeHTML(state.name)}" placeholder="${loc(`SWFFG.NpcGen.DefaultName.${state.type}`)}" />
+          <div class="ffg-npcgen-name-row">
+            <input type="text" name="name" value="${escapeHTML(state.name)}" placeholder="${loc(`SWFFG.NpcGen.DefaultName.${state.type}`)}" />
+            ${this._rollControls("name")}
+          </div>
           <div class="ffg-npcgen-types">${types}</div>
           <div class="ffg-npcgen-identity-row">
             <label class="ffg-npcgen-folder"><span>${loc("SWFFG.NpcGen.Folder")}</span><select name="folder">${folderOptions}</select></label>
             ${group}
           </div>
+          <div class="ffg-npcgen-identity-row ffg-npcgen-species" data-section="species">${this._speciesHTML()}</div>
           <p class="ffg-npcgen-hint">${loc(`SWFFG.NpcGen.TypeHint.${state.type}`)}</p>
         </div>
       </div>`;
@@ -649,6 +843,7 @@ export default class NpcGenerator extends ApplicationV2 {
   _derivedHTML() {
     const state = this._state;
     const armour = this._armourBonus();
+    const talents = this._talentBonus();
     const cell = (stat, label) => {
       const auto = this._auto(stat);
       const manual = state.stats[stat] !== null && state.stats[stat] !== undefined;
@@ -661,7 +856,7 @@ export default class NpcGenerator extends ApplicationV2 {
             <input type="number" min="0" step="1" name="stat-${stat}" value="${value}" />
             ${canAuto ? `<button type="button" class="ffg-npcgen-icon ffg-npcgen-reset" data-npc="stat-reset" data-stat="${stat}" data-tooltip="${loc("SWFFG.NpcGen.ResetAuto")}"><i class="fa-solid fa-wand-magic-sparkles"></i></button>` : ""}
           </span>
-          <small class="ffg-npcgen-stat-note">${this._statNote(stat, armour)}</small>
+          <small class="ffg-npcgen-stat-note">${this._statNote(stat, armour, talents)}</small>
         </div>`;
     };
     const cells = [cell("wounds", game.i18n.localize(state.type === "minion" ? "SWFFG.NpcGen.Stat.WoundsMinion" : "SWFFG.NpcGen.Stat.Wounds"))];
@@ -676,27 +871,31 @@ export default class NpcGenerator extends ApplicationV2 {
   }
 
   /** The line under a derived stat: its Auto rule, the group's total, what armour adds. */
-  _statNote(stat, armour = this._armourBonus()) {
+  _statNote(stat, armour = this._armourBonus(), talents = this._talentBonus()) {
     const state = this._state;
     const parts = [];
     const rule = AUTO[stat]?.[state.type];
     const manual = state.stats[stat] !== null && state.stats[stat] !== undefined;
     if (rule && !manual) parts.push(rule[1] ? `${charLabel(rule[0])} + ${rule[1]}` : charLabel(rule[0]));
     if (stat === "wounds" && state.type === "minion") parts.push(game.i18n.format("SWFFG.NpcGen.GroupWounds", { total: this._stat("wounds") * state.groupSize }));
-    if (stat === "soak" && armour.soak) parts.push(game.i18n.format("SWFFG.NpcGen.WithArmour", { total: this._stat("soak") + armour.soak }));
-    if ((stat === "melee" || stat === "ranged") && armour.defence) parts.push(game.i18n.format("SWFFG.NpcGen.WithArmour", { total: this._stat(stat) + armour.defence }));
+    const worn = stat === "soak" ? armour.soak : stat === "melee" || stat === "ranged" ? armour.defence : 0;
+    if (worn || talents[stat]) {
+      const key = worn && talents[stat] ? "WithBoth" : worn ? "WithArmour" : "WithTalents";
+      parts.push(game.i18n.format(`SWFFG.NpcGen.${key}`, { total: this._total(stat, armour, talents) }));
+    }
     return escapeHTML(parts.join(" · ")) || "&nbsp;";
   }
 
   /** Refresh the derived stats' notes and Auto marks without redrawing their inputs (one may have focus). */
   _refreshDerivedNotes() {
     const armour = this._armourBonus();
+    const talents = this._talentBonus();
     for (const cell of this._root?.querySelectorAll(".ffg-npcgen-stat") ?? []) {
       const stat = cell.dataset.stat;
       const manual = this._state.stats[stat] !== null && this._state.stats[stat] !== undefined;
       cell.classList.toggle("auto", this._auto(stat) !== null && !manual);
       const note = cell.querySelector(".ffg-npcgen-stat-note");
-      if (note) note.innerHTML = this._statNote(stat, armour);
+      if (note) note.innerHTML = this._statNote(stat, armour, talents);
     }
   }
 
@@ -761,7 +960,15 @@ export default class NpcGenerator extends ApplicationV2 {
     if (!this._rows) return [];
     const state = this._state;
     const terms = state.search.toLocaleLowerCase().split(/\s+/).filter(Boolean);
-    return this._rows.filter((row) => (state.source === "all" || row.sourceKey === state.source) && terms.every((term) => row.search.includes(term)));
+    return this._rows.filter(
+      (row) =>
+        row.type !== "species" &&
+        (state.source === "all" || row.sourceKey === state.source) &&
+        // talents, powers and abilities have no rarity to limit
+        !(state.maxRarity !== null && row.rarity > state.maxRarity) &&
+        !(state.noRestricted && row.restricted) &&
+        terms.every((term) => row.search.includes(term)),
+    );
   }
 
   _tabsHTML() {
@@ -775,7 +982,7 @@ export default class NpcGenerator extends ApplicationV2 {
 
   _sourcesHTML() {
     const sources = new Map();
-    for (const row of this._rows ?? []) if (!sources.has(row.sourceKey)) sources.set(row.sourceKey, row.sourceLabel);
+    for (const row of this._rows ?? []) if (row.type !== "species" && !sources.has(row.sourceKey)) sources.set(row.sourceKey, row.sourceLabel);
     const entries = [...sources.entries()].sort(([keyA, a], [keyB, b]) => (keyA === "world" ? -1 : keyB === "world" ? 1 : compareText(a, b)));
     return [`<option value="all">${loc("SWFFG.NpcGen.AllSources")}</option>`]
       .concat(entries.map(([key, label]) => `<option value="${escapeHTML(key)}" ${key === this._state.source ? "selected" : ""}>${escapeHTML(label)}</option>`))
@@ -960,7 +1167,9 @@ export default class NpcGenerator extends ApplicationV2 {
 
   _loadoutHeadHTML() {
     const count = this._state.items.length;
-    return `<h3>${loc("SWFFG.NpcGen.Loadout")} <span class="ffg-npcgen-count">${count}</span></h3>`;
+    const roll = (part) => `<span class="ffg-npcgen-roll-label">${loc(`SWFFG.NpcGen.Random.Part.${part}`)} ${this._rollControls(part)}</span>`;
+    // a minion group has no talents of its own to roll
+    return `<h3>${loc("SWFFG.NpcGen.Loadout")} <span class="ffg-npcgen-count">${count}</span></h3>${this._state.type === "minion" ? "" : roll("talents")}${roll("gear")}`;
   }
 
   /** A picked item's stats in one line. */
@@ -1029,19 +1238,23 @@ export default class NpcGenerator extends ApplicationV2 {
   _footerHTML() {
     const state = this._state;
     const armour = this._armourBonus();
+    const talents = this._talentBonus();
+    const total = (stat) => this._total(stat, armour, talents);
     const chars = CHARACTERISTICS.map((key) => `${escapeHTML(charAbbrev(key))} <b>${int(state.characteristics[key])}</b>`).join(" ");
-    const wounds = state.type === "minion" ? `${this._stat("wounds")}×${state.groupSize}` : this._stat("wounds");
+    const wounds = state.type === "minion" ? `${this._stat("wounds")}×${state.groupSize}` : total("wounds");
     const bits = [
       `<span class="ffg-npcgen-summary-type">${loc(`TYPES.Actor.${state.type}`)}</span>`,
       `<span>${chars}</span>`,
       `<span>${loc("SWFFG.NpcGen.Short.Wounds")} <b>${wounds}</b></span>`,
     ];
-    if (state.type === "nemesis") bits.push(`<span>${loc("SWFFG.NpcGen.Short.Strain")} <b>${this._stat("strain")}</b></span>`);
+    if (state.type === "nemesis") bits.push(`<span>${loc("SWFFG.NpcGen.Short.Strain")} <b>${total("strain")}</b></span>`);
     bits.push(
-      `<span>${loc("SWFFG.NpcGen.Short.Soak")} <b>${this._stat("soak") + armour.soak}</b></span>`,
-      `<span>${loc("SWFFG.NpcGen.Short.Defence")} <b>${this._stat("melee") + armour.defence}|${this._stat("ranged") + armour.defence}</b></span>`,
+      `<span>${loc("SWFFG.NpcGen.Short.Soak")} <b>${total("soak")}</b></span>`,
+      `<span>${loc("SWFFG.NpcGen.Short.Defence")} <b>${total("melee")}|${total("ranged")}</b></span>`,
     );
-    if (this._stat("force")) bits.push(`<span>${loc("SWFFG.NpcGen.Short.Force")} <b>${this._stat("force")}</b></span>`);
+    if (total("force")) bits.push(`<span>${loc("SWFFG.NpcGen.Short.Force")} <b>${total("force")}</b></span>`);
+    const species = this._speciesRow();
+    if (species) bits.splice(1, 0, `<span>${escapeHTML(species.name)}</span>`);
     bits.push(`<span>${loc("SWFFG.NpcGen.Short.Counts", { skills: this._chosenSkills().length, items: state.items.length })}</span>`);
     return `
       <div class="ffg-npcgen-summary">${bits.join("")}</div>
@@ -1080,7 +1293,36 @@ export default class NpcGenerator extends ApplicationV2 {
       case "type":
         if (state.type === target.dataset.type) return;
         state.type = target.dataset.type;
+        // a rolled threshold was rolled for the old type: a rival's 12 wounds would be 12 for each minion
+        for (const stat of state.rolledStats) state.stats[stat] = null;
+        state.rolledStats.clear();
         this._paintBuild();
+        return;
+      case "random-toggle":
+        state.random.open = !state.random.open;
+        this._paint("random");
+        return;
+      case "addon":
+        this._toggleAddon(target.dataset.addon);
+        return;
+      case "roll-all":
+        this._roll(ROLLED);
+        return;
+      case "roll":
+        this._roll([target.dataset.part]);
+        return;
+      case "lock": {
+        const { locks } = state.random;
+        const part = target.dataset.part;
+        if (!locks.delete(part)) locks.add(part);
+        this._paintRollControls();
+        return;
+      }
+      case "undo":
+        this._undoRoll();
+        return;
+      case "names":
+        this._editNames();
         return;
       case "image":
         return this._pickImage();
@@ -1109,6 +1351,7 @@ export default class NpcGenerator extends ApplicationV2 {
       case "stat-reset": {
         const stat = target.dataset.stat;
         state.stats[stat] = null;
+        state.rolledStats.delete(stat);
         const input = this._root.querySelector(`[name="stat-${stat}"]`);
         if (input) input.value = this._stat(stat);
         this._refreshDerivedNotes();
@@ -1173,7 +1416,8 @@ export default class NpcGenerator extends ApplicationV2 {
         if (!entry) return;
         if (target.dataset.npc === "qty-step") entry.qty = clamp(entry.qty + step, 1, QTY_MAX);
         else entry.rank = clamp(entry.rank + step, 1, RANK_MAX);
-        this._paint("loadout");
+        this._paint("loadout", "footer");
+        this._refreshDerivedNotes();
         return;
       }
       case "equip": {
@@ -1224,6 +1468,8 @@ export default class NpcGenerator extends ApplicationV2 {
     switch (input.name) {
       case "name":
         state.name = input.value;
+        // a name typed in is the GM's own: Randomize leaves it until it is unlocked, or emptied
+        this._keepOwn("name", Boolean(input.value.trim()));
         return;
       case "skillFilter":
         state.skillFilter = input.value;
@@ -1235,10 +1481,16 @@ export default class NpcGenerator extends ApplicationV2 {
         clearTimeout(this._searchTimer);
         this._searchTimer = setTimeout(() => this._paint("tabs", "results"), 150);
         return;
+      case "maxRarity":
+        state.maxRarity = input.value.trim() === "" ? null : Math.max(0, int(input.value));
+        state.limit = ROW_PAGE;
+        this._paint("tabs", "results");
+        return;
     }
     if (input.name?.startsWith("stat-")) {
       const stat = input.name.slice(5);
       const raw = input.value.trim();
+      state.rolledStats.delete(stat);
       // an emptied box goes back to Auto where there is one
       if (raw === "") state.stats[stat] = this._auto(stat) === null ? 0 : null;
       else state.stats[stat] = Math.max(0, int(raw));
@@ -1254,6 +1506,24 @@ export default class NpcGenerator extends ApplicationV2 {
       case "folder":
         state.folder = input.value;
         NpcGenerator._lastFolder = input.value;
+        return;
+      case "species":
+        state.species = input.value;
+        // so is a species chosen by hand, "(No Species)" included
+        this._keepOwn("species", true);
+        this._paint("species", "footer");
+        this._refreshDerivedNotes();
+        return;
+      case "random-role":
+        state.random.role = input.value;
+        return;
+      case "random-power":
+        state.random.power = int(input.value, 3);
+        return;
+      case "noRestricted":
+        state.noRestricted = input.checked;
+        state.limit = ROW_PAGE;
+        this._paint("tabs", "results");
         return;
       case "chosenOnly":
         state.chosenOnly = input.checked;
@@ -1346,6 +1616,8 @@ export default class NpcGenerator extends ApplicationV2 {
     const items = this._state.items;
     const existing = items.find((entry) => entry.uuid === row.uuid);
     if (existing) {
+      // added by hand on top of a roll: the GM's own from here on
+      existing.rolled = false;
       if (EQUIPPABLE.has(row.type)) existing.qty = clamp(existing.qty + 1, 1, QTY_MAX);
       else if (row.type === "talent" && row.ranked) existing.rank = clamp(existing.rank + 1, 1, RANK_MAX);
       else {
@@ -1361,6 +1633,138 @@ export default class NpcGenerator extends ApplicationV2 {
     const pick = [...(list?.querySelectorAll(".ffg-npcgen-pick") ?? [])].find((element) => element.dataset.uuid === row.uuid);
     pick?.scrollIntoView({ block: "nearest" });
     pick?.classList.add("flash");
+  }
+
+  /* -------------------------------------------- */
+  /*  Randomize                                   */
+  /* -------------------------------------------- */
+
+  _toggleAddon(key) {
+    const random = this._state.random;
+    if (random.addons.includes(key)) random.addons = random.addons.filter((addon) => addon !== key);
+    else random.addons = [...random.addons.filter((addon) => addon !== ADDONS[key]?.excludes), key];
+    this._paint("random");
+  }
+
+  /** The fields a roll can change, copied. */
+  _snapshot() {
+    const state = this._state;
+    return {
+      name: state.name,
+      species: state.species,
+      characteristics: { ...state.characteristics },
+      stats: { ...state.stats },
+      rolledStats: new Set(state.rolledStats),
+      ranks: { ...state.ranks },
+      groupSkills: new Set(state.groupSkills),
+      items: state.items.map((entry) => ({ ...entry })),
+      type: state.type,
+    };
+  }
+
+  _undoRoll() {
+    const before = this._undo.pop();
+    if (!before) return;
+    Object.assign(this._state, before);
+    this._afterRoll();
+  }
+
+  _afterRoll() {
+    this._paint("random");
+    this._paintBuild();
+    this._markAdded();
+  }
+
+  /** Roll some parts of the NPC, leaving the locked ones and the items the GM picked. */
+  _roll(parts) {
+    const state = this._state;
+    const rows = this._rows;
+    if (!rows) return;
+    const { locks, role, power, addons } = state.random;
+    const todo = new Set(parts.filter((part) => !locks.has(part)));
+    if (!todo.size) return void ui.notifications.info(game.i18n.localize("SWFFG.NpcGen.Random.AllLocked"));
+    const recipe = recipeFor({ role, power, addons });
+    this._undo.push(this._snapshot());
+    if (this._undo.length > UNDO_MAX) this._undo.shift();
+
+    if (todo.has("species")) state.species = rollSpecies(recipe, rows)?.uuid ?? "";
+    if (todo.has("characteristics")) state.characteristics = rollCharacteristics(recipe, state.type, this._speciesRow());
+    if (todo.has("skills")) {
+      const ranks = rollSkills(recipe, state.type);
+      if (state.type === "minion") state.groupSkills = new Set(Object.keys(ranks));
+      else state.ranks = ranks;
+    }
+    if (todo.has("talents")) {
+      state.items = state.items.filter((entry) => !(entry.rolled && entry.row.type === "talent"));
+      const taken = [...state.items.filter((entry) => entry.row.type === "talent").map((entry) => entry.row.name), ...(this._speciesRow()?.talents ?? [])];
+      for (const { row, rank } of rollTalents(recipe, state.type, rows, taken)) state.items.push({ uuid: row.uuid, row, qty: 1, rank, equipped: false, rolled: true });
+    }
+    if (todo.has("gear")) {
+      state.items = state.items.filter((entry) => !(entry.rolled && EQUIPPABLE.has(entry.row.type)));
+      const ranks = state.type === "minion" ? Object.fromEntries([...state.groupSkills].map((key) => [key, 1])) : state.ranks;
+      const picks = rollGear(recipe, rows, {
+        ranks,
+        maxRarity: state.maxRarity,
+        noRestricted: state.noRestricted,
+        taken: new Set(state.items.map((entry) => entry.uuid)),
+      });
+      // one suit at a time: the GM's own armour is kept, and a rolled one is not worn over it
+      const dressed = state.items.some((entry) => entry.row.type === "armour" && entry.equipped);
+      for (const { row, qty } of picks) {
+        if (row.type === "armour" && dressed) continue;
+        state.items.push({ uuid: row.uuid, row, qty, rank: 1, equipped: row.type !== "gear", rolled: true });
+      }
+    }
+    if (todo.has("thresholds")) {
+      const { force, ...thresholds } = rollThresholds(recipe, state.type, this._talentBonus());
+      for (const [stat, value] of Object.entries(thresholds)) {
+        state.stats[stat] = value;
+        state.rolledStats.add(stat);
+      }
+      state.stats.soak = null;
+      state.stats.force = force;
+    }
+    if (todo.has("name")) state.name = rollName(recipe, state.type, this._speciesRow()?.name) || state.name;
+    this._afterRoll();
+  }
+
+  /** The GM's own words for the name lists this role, its add-ons and the species draw on, one per line. */
+  async _editNames() {
+    const { role, power, addons } = this._state.random;
+    const recipe = recipeFor({ role, power, addons });
+    const roleName = game.i18n.localize(`SWFFG.NpcGen.Random.Role.${role}`);
+    const lists = nameLists(recipe, this._speciesRow()?.name);
+    const label = ({ key, part, species, addon }) => {
+      const base = game.i18n.localize(`SWFFG.NpcGen.Random.NameList.${part}`);
+      const whose = species ?? (addon ? game.i18n.localize(`SWFFG.NpcGen.Random.Addon.${addon}`) : key.startsWith(`${role}.`) ? roleName : "");
+      return whose ? `${base} (${whose})` : base;
+    };
+    const content = document.createElement("div");
+    content.innerHTML = `<p>${loc("SWFFG.NpcGen.Random.NamesBody")}</p><div class="ffg-npcgen-names">${lists
+      .map(
+        (list, index) => `<label><span>${escapeHTML(label(list))}</span><textarea name="list-${index}" rows="7" placeholder="${list.species ? loc("SWFFG.NpcGen.Random.NamesSpeciesHint") : ""}">${escapeHTML(nameWords(list.key).join("\n"))}</textarea></label>`,
+      )
+      .join("")}</div>`;
+    const values = await DialogV2.prompt({
+      classes: ["ffg-npcgen-names-dialog"],
+      window: { title: game.i18n.localize("SWFFG.NpcGen.Random.NamesTitle"), icon: "fa-solid fa-signature", resizable: true },
+      position: { width: 720 },
+      content,
+      ok: {
+        label: game.i18n.localize("SWFFG.NpcGen.Random.NamesSave"),
+        callback: (_event, button) =>
+          Object.fromEntries(
+            lists.map((list, index) => [
+              list.key,
+              button.form.elements[`list-${index}`].value.split("\n").map((word) => word.trim()).filter(Boolean),
+            ]),
+          ),
+      },
+      rejectClose: false,
+    });
+    if (!values) return;
+    await saveNameWords(values);
+    ui.notifications.info(game.i18n.localize("SWFFG.NpcGen.Random.NamesSaved"));
   }
 
   _pickImage() {
@@ -1386,9 +1790,13 @@ export default class NpcGenerator extends ApplicationV2 {
     const old = this._state;
     const fresh = NpcGenerator.defaultState();
     // the browser keeps its place
-    for (const key of ["tab", "search", "source", "filter", "sort", "expanded", "skillFilter", "chosenOnly"]) fresh[key] = old[key];
+    for (const key of ["tab", "search", "source", "filter", "sort", "expanded", "skillFilter", "chosenOnly", "maxRarity", "noRestricted", "random"]) fresh[key] = old[key];
     fresh.type = old.type;
+    fresh.random.locks.clear();
     this._state = fresh;
+    this._undo = [];
+    this._paint("random");
+    this._paintRollControls();
     this._paintBuild();
     this._markAdded();
   }
@@ -1454,6 +1862,44 @@ export default class NpcGenerator extends ApplicationV2 {
   }
 
   /**
+   * The create data of the chosen species and of what it grants, and the silhouette of a minion's.
+   * @returns {Promise<{items: object[], silhouette: ?number}>}
+   */
+  async _speciesData() {
+    const row = this._speciesRow();
+    const doc = row ? await fromUuid(row.uuid) : null;
+    if (!doc) return { items: [], silhouette: null };
+    const items = [];
+    const minion = this._state.type === "minion";
+    if (!minion) {
+      const data = doc.toObject();
+      for (const key of ["_id", "folder", "sort", "ownership"]) delete data[key];
+      if (doc.pack) foundry.utils.setProperty(data, "_stats.compendiumSource", doc.uuid);
+      // the window's numbers already are the NPC's: the species' own stats stay switched off, and its
+      // other modifiers (skill ranks, for a few) are left out
+      for (const key of Object.keys(data.system?.attributes ?? {})) if (key.startsWith("attr")) delete data.system.attributes[key];
+      data.effects = (data.effects ?? []).filter((effect) => effect.name === "(inherent)");
+      for (const effect of data.effects) {
+        effect.disabled = true;
+        if (effect.duration && !Number.isInteger(effect.duration.value)) delete effect.duration;
+      }
+      items.push(data);
+    }
+    for (const ability of Object.values(doc.system?.abilities ?? {})) {
+      if (!ability?.name || PLAYER_ONLY.test(ability.name)) continue;
+      items.push({ name: ability.name, type: "ability", img: ability.img, system: { description: ability.system?.description ?? "" } });
+    }
+    for (const talent of this._speciesTalents()) {
+      const source = await fromUuid(talent.uuid);
+      if (!source) continue;
+      const data = source.toObject();
+      for (const key of ["_id", "folder", "sort", "ownership"]) delete data[key];
+      items.push(data);
+    }
+    return { items, silhouette: minion ? CreatureSize.ofSpecies(doc) : null };
+  }
+
+  /**
    * The picked items' create data, copied the way a drop on the sheet copies them.
    * @returns {Promise<{items: object[], missing: string[]}>}
    */
@@ -1508,6 +1954,9 @@ export default class NpcGenerator extends ApplicationV2 {
     try {
       const data = this._actorData();
       const { items, missing } = await this._itemData();
+      const species = await this._speciesData();
+      items.unshift(...species.items);
+      if (species.silhouette !== null) foundry.utils.setProperty(data, "flags.starwarsffg.silhouette", species.silhouette);
       const actor = await Actor.implementation.create(data);
       if (!actor) throw new Error("Actor.create returned nothing");
       if (items.length) await actor.createEmbeddedDocuments("Item", items);
@@ -1532,6 +1981,8 @@ export default class NpcGenerator extends ApplicationV2 {
    * before `ready`. Whether the tool is on is checked when the directory renders.
    */
   static register() {
+    // the GM's own words for the name lists, by list key ("given", "soldier.title", "species.Rodian")
+    game.settings.register("starwarsffg", NAMES_SETTING, { scope: "world", config: false, type: Object, default: {} });
     Hooks.on("renderActorDirectory", (_app, html) => {
       try {
         if (!this.enabled || !this.allowed) return;
@@ -1553,7 +2004,7 @@ export default class NpcGenerator extends ApplicationV2 {
     });
     // an item outside an actor changed: read the index again the next time it is wanted
     const stale = (item) => {
-      if (!item?.parent && ITEM_TABS.includes(item?.type)) this._indexDirty = true;
+      if (!item?.parent && (ITEM_TABS.includes(item?.type) || item?.type === "species")) this._indexDirty = true;
     };
     Hooks.on("createItem", stale);
     Hooks.on("updateItem", stale);

@@ -10,6 +10,7 @@ import { preparedSystemCopy } from "../datamodels/sheet-data.js";
 import { careerSkillChanges } from "../helpers/skill-keys.js";
 import { normalizeOggDudeBreaks } from "../helpers/oggdude-markup.js";
 import WeaponAmmo from "../helpers/weapon-ammo.js";
+import { workingAttachments } from "../helpers/working-attachments.js";
 
 /**
  * Extend the basic Item with some very simple modifications.
@@ -95,6 +96,12 @@ export class ItemFFG extends ItemBaseFFG {
     // talent applies once" check), so let it have the last word on a tree that just landed.
     if (this.isEmbedded && this.actor && ["specialization", "forcepower", "signatureability"].includes(this.type)) {
       await ItemHelpers.syncAEStatus(this, this.getEmbeddedCollection("ActiveEffect"));
+    }
+
+    // An imported weapon or armour carries its qualities but not the effects that apply them, so a shield
+    // dragged out of a compendium gave no Defensive or Deflection. Add the missing ones as it lands.
+    if (!this.pack && ["armour", "weapon", "shipweapon"].includes(this.type)) {
+      await ItemHelpers.createMissingModifierEffects(this);
     }
 
     // On drop/create onto an actor, equippable items default to unequipped, but their Active Effects
@@ -506,7 +513,8 @@ export class ItemFFG extends ItemBaseFFG {
         }
 
         if (data?.itemattachment) {
-          data.itemattachment.forEach((attachment) => {
+          // without those on another's extra hard points (helpers/working-attachments.js)
+          workingAttachments(this).forEach((attachment) => {
             const activeModifiers = attachment.system?.itemmodifier?.filter((i) => i?.system?.active) || [];
             apply(data.damage, attachment.name, ModifierHelpers.getCalculatedValueFromCurrentAndArray(attachment, activeModifiers, "damage", "Weapon Stat"));
             apply(data.crit, attachment.name, ModifierHelpers.getCalculatedValueFromCurrentAndArray(attachment, activeModifiers, "critical", "Weapon Stat"));
@@ -617,7 +625,8 @@ export class ItemFFG extends ItemBaseFFG {
         }
 
         if (data?.itemattachment) {
-          data.itemattachment.forEach((attachment) => {
+          // without those on another's extra hard points (helpers/working-attachments.js)
+          workingAttachments(this).forEach((attachment) => {
             const activeModifiers = attachment.system?.itemmodifier?.filter((i) => i?.system?.active) || [];
             apply(data.soak, attachment.name, ModifierHelpers.getCalculatedValueFromCurrentAndArray(attachment, activeModifiers, "soak", "Armor Stat"));
             apply(data.soak, attachment.name, ModifierHelpers.getCalculatedValueFromCurrentAndArray(attachment, activeModifiers, "Soak", "Stat"));
@@ -883,6 +892,8 @@ export class ItemFFG extends ItemBaseFFG {
       if (data.itemmodifier) lists.itemmodifier = data.itemmodifier;
       if (data.itemattachment) lists.itemattachment = data.itemattachment;
       data.doNotSubmit = this.sheet._getSummarizedQualities({ data: lists }).data.doNotSubmit;
+      // the copy a roll keeps has no owner to ask, so attachments that do nothing for this one are left out of it
+      if (data.itemattachment) data.itemattachment = workingAttachments(this, data.itemattachment);
     }
 
     if (["talent"].includes(this.type) && data.longDesc) {

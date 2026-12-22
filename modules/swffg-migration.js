@@ -102,6 +102,11 @@ async function handleMigration(oldVersion, newVersion) {
   if (!oldVersion || foundry.utils.isNewerVersion("5.0.15", oldVersion)) {
     await repairUninstalledModEffects();
   }
+  // 5.0.28: a modifier corrected under the same key left its effect on the old stat, so nine shields'
+  // Deflection gave melee defence instead of ranged.
+  if (!oldVersion || foundry.utils.isNewerVersion("5.0.28", oldVersion)) {
+    await repairModifierEffectTargets();
+  }
   await warnTheme();
 }
 
@@ -951,6 +956,54 @@ export async function repairUninstalledModEffects() {
     console.info(`starwarsffg | modification-effect repair updated:\n${items.join("\n")}`);
   }
   CONFIG.logger.debug(`repairUninstalledModEffects: scanned ${scanned}, repaired ${items.length}`);
+  return { scanned, repaired: items.length, items };
+}
+
+/**
+ * Point the Active Effects of qualities and attachments at the stat their modifier names.
+ *
+ * Before 5.0.28 correcting a modifier under the same key left its effect on the old stat: shields whose
+ * Deflection was once entered as melee defence kept giving that instead of ranged defence. Only items with
+ * such an effect, or one whose value was saved as NaN, are touched, in the Items directory and on every actor.
+ *
+ * Also adds the effects imported qualities never had, in the Items directory and on characters. Not on NPCs:
+ * an imported stat block's defence already counts its weapons.
+ *
+ * Run as a GM via:
+ *   game.ffg.repairModifierEffectTargets()
+ * @returns {Promise<{scanned: number, repaired: number, items: string[]}>}
+ */
+export async function repairModifierEffectTargets() {
+  if (!game.user?.isGM) {
+    ui.notifications.warn("The modifier-effect repair must be run by a GM.");
+    return { scanned: 0, repaired: 0, items: [] };
+  }
+  let scanned = 0;
+  const items = [];
+  for (const collection of [game.items, ...game.actors.map((actor) => actor.items)]) {
+    for (const item of collection) {
+      if (!["armour", "weapon", "shipweapon"].includes(item.type)) continue;
+      scanned += 1;
+      try {
+        const targets = ItemHelpers.modifierTargets(item);
+        const broken = (effect) =>
+          ItemHelpers.hasStaleTarget(effect, targets) ||
+          (targets.has(effect.name) && (effect._source.changes ?? []).some((change) => change.key && String(change.value) === "NaN"));
+        const stale = item.effects.some(broken);
+        const created = !item.actor || item.actor.type === "character" ? await ItemHelpers.createMissingModifierEffects(item) : 0;
+        if (stale) await ItemHelpers.syncAEStatus(item, item.effects);
+        if (!stale && !created) continue;
+        items.push(`${item.actor ? `${item.actor.name} :: ` : ""}${item.name} [${item.type}]`);
+      } catch (e) {
+        CONFIG.logger.error(`Failed to repair modifier effects on "${item?.name}"`, e);
+      }
+    }
+  }
+  if (items.length) {
+    ui.notifications.info(`Modifier-effect repair: ${items.length} weapon/armour item(s) had a quality or modifier that did not apply correctly; fixed (listed in the console).`);
+    console.info(`starwarsffg | modifier-effect repair updated:\n${items.join("\n")}`);
+  }
+  CONFIG.logger.debug(`repairModifierEffectTargets: scanned ${scanned}, repaired ${items.length}`);
   return { scanned, repaired: items.length, items };
 }
 

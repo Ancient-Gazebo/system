@@ -26,6 +26,7 @@
  * result is applied as soon as it is rolled. The patient is often someone else's character, so the
  * write goes through the GM bridge, as Spend Results' writes do.
  */
+import { ANTIQUE } from "./ion.js";
 import ItemRules from "./item-rules.js";
 import DiceHelpers from "./dice-helpers.js";
 import EncounterRecovery from "./encounter-recovery.js";
@@ -60,7 +61,6 @@ const DROID_SPECIES = /\bdroid\b/i;
 const INORGANIC = /^\s*inorganic\s*$/i;
 const DROID_ABILITY = /^\s*droid\s*$/i;
 /** The PNCA antique droids: anything named Antique (the species, its abilities, an ability item). */
-const ANTIQUE = /antique/i;
 const METHODS = ["medicine", "mechanics"];
 
 const n = (value) => Number(value) || 0;

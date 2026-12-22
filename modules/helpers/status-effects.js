@@ -454,7 +454,7 @@ async function deleteEffects(actor, effects) {
   if (ids.length) await actor.deleteEmbeddedDocuments("ActiveEffect", ids);
 }
 
-/** The combat's actors, and the crew of any vehicle in it (who may hold effects timed by it). */
+/** The combat's actors, the crew of any vehicle in it, and bystanders holding effects timed by it. */
 function combatActors(combat) {
   const actors = new Map();
   for (const combatant of combat.combatants) {
@@ -463,7 +463,22 @@ function combatActors(combat) {
     actors.set(actor.uuid, actor);
     for (const member of crewActors(actor)) actors.set(member.uuid, member);
   }
+  for (const actor of timedBystanders(combat)) actors.set(actor.uuid, actor);
   return [...actors.values()];
+}
+
+/** Actors outside the tracker holding an effect this combat times (an ally guarded with Body Guard who rolled no initiative). */
+function timedBystanders(combat) {
+  const timed = (actor) => actor?.effects?.some?.((effect) => effect.flags?.starwarsffg?.expiry?.combatId === combat.id);
+  const found = game.actors.filter(timed);
+  const scenes = new Set([combat.scene?.id, ...combat.combatants.map((combatant) => combatant.sceneId)]);
+  for (const id of scenes) {
+    for (const token of game.scenes.get(id)?.tokens ?? []) {
+      if (token.actorLink || !token.delta?._source?.effects?.length) continue;
+      if (timed(token.actor)) found.push(token.actor);
+    }
+  }
+  return found;
 }
 
 /** The actors whose turn lifetimes an actor's turn can move: its own, its crew's, and every combatant's (for `turnOf`). */

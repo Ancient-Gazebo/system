@@ -48,6 +48,9 @@ import TalentUses from "../helpers/talent-uses.js";
 import TalentActions from "../helpers/talent-actions.js";
 import TalentTactics from "../helpers/talent-tactics.js";
 import TalentAttacks from "../helpers/talent-attacks.js";
+import CharacteristicAbilities from "../helpers/characteristic-abilities.js";
+import PcForms from "../helpers/pc-forms.js";
+import Flashback from "../helpers/flashback.js";
 import VehiclePilot from "./vehicle-pilot.js";
 import { applyToTargetActor } from "../helpers/gm-bridge.js";
 import {
@@ -182,7 +185,8 @@ export default class CharacterPilot extends ApplicationV2 {
 
   static maxManeuvers(actor) {
     const stored = Math.trunc(Number(actor.getFlag("starwarsffg", FLAG)?.maxManeuvers));
-    return Number.isFinite(stored) && stored >= DEFAULT_MAX_MANEUVERS ? stored : DEFAULT_MAX_MANEUVERS;
+    // Agility's special ability: three maneuvers this round
+    return Math.max(Number.isFinite(stored) && stored >= DEFAULT_MAX_MANEUVERS ? stored : DEFAULT_MAX_MANEUVERS, CharacteristicAbilities.maxManeuvers(actor));
   }
 
   /**
@@ -253,7 +257,72 @@ export default class CharacterPilot extends ApplicationV2 {
     await this.saveTurn(actor, state);
     // Reach For the Sky: a maneuver costs the marked character 1 strain (helpers/talent-tactics.js)
     await TalentTactics.onManeuver(actor).catch((err) => CONFIG.logger?.warn?.("Reach For the Sky failed", err));
+    // Strength of the Ancients: every maneuver of the large form costs 1 strain (helpers/pc-forms.js)
+    await PcForms.onManeuver(actor).catch((err) => CONFIG.logger?.warn?.("Strength of the Ancients failed", err));
     return true;
+  }
+
+  /**
+   * Take one of the common maneuvers: whatever has to be chosen first, then the cost, then its effect.
+   * @param {Actor} actor
+   * @param {"aim"|"guarded"|"cover"|"stand-up"|"move"|"assist"|"gear"} action
+   * @param {object} options
+   * @param {() => Promise<boolean>} options.pay     charge for it; false calls it off. The Pilot spends one of
+   *   the turn's maneuvers, the GM Destiny window a Destiny Point (apps/gm-destiny.js).
+   * @param {() => boolean} [options.ready]          asked before a dialog opens
+   */
+  static async performManeuver(actor, action, { pay, ready = () => true }) {
+    switch (action) {
+      case "aim": {
+        if (!(await pay())) return;
+        await applyNextCheckLocal(actor, "boost", 1);
+        // the boost says it came from aiming, and how many aims it holds (Low Blow, One Shot, One Kill)
+        return TalentAttacks.countAim(findStatusEffect(actor, NEXT_CHECK.boost));
+      }
+
+      case "guarded":
+        if (findStatusEffect(actor, STATUS.guardedStance)) return;
+        if (!(await pay())) return;
+        return applyStatusLocal(actor, { statusId: STATUS.guardedStance, untilEndOfNextTurn: true });
+
+      case "cover":
+        // Leaving cover is free; getting into it is the maneuver.
+        if (findStatusEffect(actor, STATUS.cover)) return removeStatusLocal(actor, STATUS.cover);
+        if (!(await pay())) return;
+        return applyStatusLocal(actor, { statusId: STATUS.cover });
+
+      case "stand-up":
+        if (!findStatusEffect(actor, STATUS.prone)) return;
+        if (!(await pay())) return;
+        return removeStatusLocal(actor, STATUS.prone);
+
+      case "move":
+        // Tactical Evasion counts the moves made this round (helpers/talent-tactics.js)
+        // Ponderous and Crippling Sickness allow one per round (helpers/pc-forms.js)
+        if (!ready() || !(await PcForms.mayMove(actor)) || !(await pay())) return;
+        await TalentTactics.recordMove(actor);
+        return PcForms.recordMove(actor);
+
+      case "assist": {
+        if (!ready()) return;
+        const ally = await this._chooseAlly(actor);
+        if (!ally) return;
+        if (!(await pay())) return;
+        return applyToTargetActor(ally, { type: "next-check", kind: "boost", amount: 1 });
+      }
+
+      case "gear": {
+        if (!ready()) return;
+        const weapon = await this._chooseWeapon(actor);
+        if (!weapon) return;
+        if (!(await pay())) return;
+        const equipped = !weapon.system.equippable.equipped;
+        // the same two-key write the sheet's equip toggle makes: equipping implies carrying
+        const update = { "system.equippable.equipped": equipped };
+        if (equipped) update["system.equippable.carried"] = true;
+        return weapon.update(update);
+      }
+    }
   }
 
   /** Mark the action as used. Never blocks: the roll it accompanies has usually already been made. */
@@ -535,8 +604,9 @@ export default class CharacterPilot extends ApplicationV2 {
         <div class="ffg-pilot-grid">
           ${button("toggle-action", t(state.actionUsed ? "Turn.RestoreAction" : "Turn.UseAction"), "fa-solid fa-burst", { disabled: blocked || (!state.actionUsed && limits.noAction) })}
           ${button("convert-action", t("Turn.ActionToManeuver"), "fa-solid fa-arrow-right-arrow-left", { disabled: blocked || state.actionUsed || capacity >= max || limits.noAction })}
-          ${button("extra-maneuver", t(strainKey === "wounds" ? "Turn.ExtraManeuverWounds" : "Turn.ExtraManeuver", { cost: EXTRA_MANEUVER_STRAIN }), "fa-solid fa-forward", { disabled: blocked || capacity >= max || !strain || limits.noStrainManeuver })}
+          ${button("extra-maneuver", t(strainKey === "wounds" ? "Turn.ExtraManeuverWounds" : "Turn.ExtraManeuver", { cost: PcForms.extraManeuverStrain(actor, EXTRA_MANEUVER_STRAIN) }), "fa-solid fa-forward", { disabled: blocked || capacity >= max || !strain || limits.noStrainManeuver })}
           ${button("reset-turn", t("Turn.Reset"), "fa-solid fa-rotate-left")}
+          ${Flashback.mayUse(actor) ? button("flashback", game.i18n.localize("SWFFG.Flashback.Button"), "fa-solid fa-clock-rotate-left", { data: `data-tooltip="${loc("SWFFG.Flashback.Hint")}"` }) : ""}
         </div>
       </section>
 
@@ -708,7 +778,7 @@ export default class CharacterPilot extends ApplicationV2 {
         const track = strainTrack(actor, true);
         if (!track) return;
         const current = Number(actor.system.stats[track]?.value) || 0;
-        await actor.update({ [`system.stats.${track}.value`]: current + EXTRA_MANEUVER_STRAIN });
+        await actor.update({ [`system.stats.${track}.value`]: current + PcForms.extraManeuverStrain(actor, EXTRA_MANEUVER_STRAIN) });
         state.extraManeuvers += 1;
         return Pilot.saveTurn(actor, state);
       }
@@ -719,53 +789,14 @@ export default class CharacterPilot extends ApplicationV2 {
         return Pilot.saveTurn(actor, { key, actionUsed: false, actionConverted: false, maneuversUsed: 0, extraManeuvers: 0 });
       }
 
-      case "aim": {
-        if (!(await Pilot.spendManeuver(actor))) return;
-        await applyNextCheckLocal(actor, "boost", 1);
-        // the boost says it came from aiming, and how many aims it holds (Low Blow, One Shot, One Kill)
-        return TalentAttacks.countAim(findStatusEffect(actor, NEXT_CHECK.boost));
-      }
-
+      case "aim":
       case "guarded":
-        if (findStatusEffect(actor, STATUS.guardedStance)) return;
-        if (!(await Pilot.spendManeuver(actor))) return;
-        return applyStatusLocal(actor, { statusId: STATUS.guardedStance, untilEndOfNextTurn: true });
-
       case "cover":
-        // Leaving cover is free; getting into it is the maneuver.
-        if (findStatusEffect(actor, STATUS.cover)) return removeStatusLocal(actor, STATUS.cover);
-        if (!(await Pilot.spendManeuver(actor))) return;
-        return applyStatusLocal(actor, { statusId: STATUS.cover });
-
       case "stand-up":
-        if (!findStatusEffect(actor, STATUS.prone)) return;
-        if (!(await Pilot.spendManeuver(actor))) return;
-        return removeStatusLocal(actor, STATUS.prone);
-
       case "move":
-        // Tactical Evasion counts the moves made this round (helpers/talent-tactics.js)
-        if (await Pilot.spendManeuver(actor)) await TalentTactics.recordMove(actor);
-        return;
-
-      case "assist": {
-        if (!Pilot.canAct(actor)) return;
-        const ally = await this._chooseAlly(actor);
-        if (!ally) return;
-        if (!(await Pilot.spendManeuver(actor))) return;
-        return applyToTargetActor(ally, { type: "next-check", kind: "boost", amount: 1 });
-      }
-
-      case "gear": {
-        if (!Pilot.canAct(actor)) return;
-        const weapon = await this._chooseWeapon(actor);
-        if (!weapon) return;
-        if (!(await Pilot.spendManeuver(actor))) return;
-        const equipped = !weapon.system.equippable.equipped;
-        // the same two-key write the sheet's equip toggle makes: equipping implies carrying
-        const update = { "system.equippable.equipped": equipped };
-        if (equipped) update["system.equippable.carried"] = true;
-        return weapon.update(update);
-      }
+      case "assist":
+      case "gear":
+        return Pilot.performManeuver(actor, action, { pay: () => Pilot.spendManeuver(actor), ready: () => Pilot.canAct(actor) });
 
       case "attack": {
         const item = actor.items.get(data.itemId);
@@ -807,6 +838,9 @@ export default class CharacterPilot extends ApplicationV2 {
 
       case "recover-strain":
         return StrainRecovery.open(actor);
+
+      case "flashback":
+        return Flashback.open(actor);
 
       case "medicine": {
         // the character's action in a fight, spent once the check is actually rolled
@@ -872,7 +906,7 @@ export default class CharacterPilot extends ApplicationV2 {
   }
 
   /** Friendly tokens on the scene other than the actor's own, for Assist. */
-  async _chooseAlly(actor) {
+  static async _chooseAlly(actor) {
     const own = actor.token ?? actor.getActiveTokens?.(false, true)?.[0] ?? null;
     const side = own?.disposition ?? CONST.TOKEN_DISPOSITIONS.FRIENDLY;
     const allies = (canvas?.scene?.tokens ?? [])
@@ -890,7 +924,7 @@ export default class CharacterPilot extends ApplicationV2 {
     return uuid ? allies.find((token) => token.uuid === uuid)?.actor ?? null : null;
   }
 
-  async _chooseWeapon(actor) {
+  static async _chooseWeapon(actor) {
     const weapons = actor.items.filter((item) => item.type === "weapon");
     if (!weapons.length) {
       ui.notifications.warn(game.i18n.localize("SWFFG.Pilot.NoWeapons"));
@@ -908,7 +942,7 @@ export default class CharacterPilot extends ApplicationV2 {
   }
 
   /** A one-dropdown prompt. @returns {Promise<?string>} the chosen value, or null on cancel */
-  async _choose(title, label, choices) {
+  static async _choose(title, label, choices) {
     const options = choices.map((choice) => `<option value="${escapeHTML(choice.value)}">${escapeHTML(choice.label)}</option>`).join("");
     const result = await DialogV2.wait({
       window: { title },

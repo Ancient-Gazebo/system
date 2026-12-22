@@ -29,6 +29,7 @@
  *
  * Results the system cannot act on (which limb is crippled, a navicomputer failure) are only reported.
  */
+import { deathIsTracked } from "./death-tracker.js";
 import { AE_MODES } from "../config/ffg-active-effect-modes.js";
 import {
   MARKER,
@@ -619,8 +620,9 @@ const INJURIES = {
     run.switchable = true;
     run.done("BleedingOut");
   },
-  theendisnigh: (run) => run.scheduleDoom(),
-  dead: (run) => run.report(),
+  // a player character's are counted on the Death Tracker first (helpers/last-stand.js, which starts the doom itself)
+  theendisnigh: (run) => (deathIsTracked(run.actor) ? null : run.scheduleDoom()),
+  dead: (run) => (deathIsTracked(run.actor) ? null : run.report()),
 };
 
 /** Vehicle and starship Critical Hits, by {@link critKey}. Both core-book tables are covered. */
@@ -1110,6 +1112,20 @@ async function onCritCreated(item, options, userId) {
   } catch (err) {
     console.error("Star Wars FFG | Could not post the critical effects card", err);
   }
+}
+
+/** Start The End is Nigh's countdown on a crit whose player let it play out (helpers/last-stand.js). The active GM's client. */
+export async function startDoom(item) {
+  if (!isEnabled() || !item?.actor) return;
+  const run = new CritRun(item, game.user.id);
+  await run.scheduleDoom();
+  await run.post();
+}
+
+/** Call a crit's countdown off, or back on. */
+export async function resolveDoom(item, resolved = true) {
+  const state = critState(item);
+  if (state.dueRound && state.resolved !== resolved) await item.update({ "flags.starwarsffg.critState": { ...state, resolved } });
 }
 
 /** Healing a crit (deleting it) takes away everything it put on the actor and its crew. */

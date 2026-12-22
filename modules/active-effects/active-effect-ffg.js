@@ -1,5 +1,6 @@
 import TalentTree from "../helpers/talent-tree.js";
 import ItemDamage from "../helpers/item-damage.js";
+import { isIdleAttachmentEffect } from "../helpers/working-attachments.js";
 import CareerPowers from "../helpers/career-powers.js";
 
 function disablePushOnItem(options){
@@ -174,6 +175,8 @@ export class ActiveEffectFFG extends ActiveEffect {
     if (isSpecialAmmoGearEffect(this)) return true;
     // armour or gear damaged past use (helpers/item-damage.js)
     if (item instanceof Item && ItemDamage.suppresses(item)) return true;
+    // an attachment on hard points somebody else added (helpers/ingenuity.js)
+    if (item instanceof Item && isIdleAttachmentEffect(this)) return true;
     // a specialization's Force Rating 1, beside a career that brings its own
     if (item instanceof Item && CareerPowers.suppresses(this)) return true;
     return super.isSuppressed;

@@ -23,6 +23,9 @@ import DiceHelpers from "../helpers/dice-helpers.js";
 import RollRequestApp from "./roll-request.js";
 import ForcePoints from "../helpers/force-points.js";
 import TalentAutomation from "../helpers/talent-automation.js";
+import PcAbilities from "../helpers/pc-abilities.js";
+import { payDestiny } from "../helpers/talent-combat.js";
+import DestinySession from "../helpers/destiny-session.js";
 import { MARKER, applyStatusLocal, strainTrack } from "../helpers/status-effects.js";
 import { escapeHTML, loc } from "../helpers/html.js";
 import { AE_MODES } from "../config/ffg-active-effect-modes.js";
@@ -63,7 +66,7 @@ function playerFor(actor) {
 export default class FearCheck extends ApplicationV2 {
   constructor(options = {}) {
     super(options);
-    this._state = { selected: new Set(), level: 2, upgrades: 0, skill: "Discipline", label: "", conflictInstead: false, stagger: false };
+    this._state = { selected: new Set(), level: 2, upgrades: 0, skill: "Discipline", label: "", conflictInstead: false, stagger: false, cause: "", destiny: false };
   }
 
   static instance = null;
@@ -132,6 +135,12 @@ export default class FearCheck extends ApplicationV2 {
     const levels = LEVELS.map((level) => `<option value="${level}" ${level === state.level ? "selected" : ""}>${loc(`SWFFG.FearCheck.Level.${level}`)}</option>`).join("");
     const upgrades = [0, 1, 2, 3].map((value) => `<option value="${value}" ${value === state.upgrades ? "selected" : ""}>${loc(`SWFFG.FearCheck.Upgrades.${value}`)}</option>`).join("");
     const skills = SKILLS.map((skill) => `<option value="${skill}" ${skill === state.skill ? "selected" : ""}>${escapeHTML(game.i18n.localize(CONFIG.FFG.skills?.[skill]?.label ?? skill))}</option>`).join("");
+    // Magical Imbalance: whose magic is feared, and a Destiny Point to make it worse (helpers/pc-abilities.js)
+    const sources = PcAbilities.fearSources();
+    const cause = sources.length
+      ? `<div class="form-group"><label>${loc("SWFFG.UniqueAbilities.Fear.Cause")}</label><select name="cause"><option value="">${loc("SWFFG.UniqueAbilities.Fear.Nobody")}</option>${sources.map((source) => `<option value="${escapeHTML(source.uuid)}" ${source.uuid === state.cause ? "selected" : ""}>${escapeHTML(source.name)}</option>`).join("")}</select></div>
+        <div class="form-group"><label><input type="checkbox" name="destiny" ${state.destiny ? "checked" : ""} /> ${escapeHTML(game.i18n.format("SWFFG.UniqueAbilities.Fear.Destiny", { count: (sources.find((source) => source.uuid === state.cause) ?? sources[0]).upgrades }))}</label></div>`
+      : "";
     root.innerHTML = `
       <section class="ffg-fear-section"><h3>${loc("SWFFG.FearCheck.Who")}</h3><div class="ffg-fear-list">${rows || `<p class="notes">${loc("SWFFG.FearCheck.NoOne")}</p>`}</div></section>
       <section class="ffg-fear-section ffg-fear-form">
@@ -141,6 +150,7 @@ export default class FearCheck extends ApplicationV2 {
         <div class="form-group"><label>${loc("SWFFG.FearCheck.Skill")}</label><select name="skill">${skills}</select></div>
         <div class="form-group"><label><input type="checkbox" name="conflictInstead" ${state.conflictInstead ? "checked" : ""} /> ${loc("SWFFG.FearCheck.ConflictInstead")}</label></div>
         <div class="form-group"><label><input type="checkbox" name="stagger" ${state.stagger ? "checked" : ""} /> ${loc("SWFFG.FearCheck.Stagger")}</label></div>
+        ${cause}
       </section>
       <footer class="ffg-fear-footer"><button type="button" data-fear-send><i class="fa-solid fa-face-scream"></i> ${loc("SWFFG.FearCheck.Send")}</button></footer>`;
     return root;
@@ -168,6 +178,8 @@ export default class FearCheck extends ApplicationV2 {
     root.querySelector("[name=skill]")?.addEventListener("change", (event) => (state.skill = event.currentTarget.value));
     root.querySelector("[name=conflictInstead]")?.addEventListener("change", (event) => (state.conflictInstead = event.currentTarget.checked));
     root.querySelector("[name=stagger]")?.addEventListener("change", (event) => (state.stagger = event.currentTarget.checked));
+    root.querySelector("[name=cause]")?.addEventListener("change", (event) => (state.cause = event.currentTarget.value));
+    root.querySelector("[name=destiny]")?.addEventListener("change", (event) => (state.destiny = event.currentTarget.checked));
     root.querySelector("[data-fear-send]")?.addEventListener("click", () => this._send());
   }
 
@@ -179,7 +191,19 @@ export default class FearCheck extends ApplicationV2 {
       if (actor && !FearCheck.immune(actor)) actors.push(actor);
     }
     if (!actors.length) return ui.notifications.warn(game.i18n.localize("SWFFG.FearCheck.Errors.NoOne"));
-    await FearCheck.start(actors, { level: state.level, upgrades: state.upgrades, skill: state.skill, label: state.label.trim(), conflictInstead: state.conflictInstead, stagger: state.stagger });
+    let upgrades = state.upgrades;
+    const source = PcAbilities.fearSources().find((entry) => entry.uuid === state.cause);
+    if (source && state.destiny && source.upgrades > 0) {
+      try {
+        const actor = await fromUuid(source.uuid);
+        const paid = await payDestiny(actor);
+        upgrades += source.upgrades;
+        await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ actor }), content: `<div class="ffg-spend-card"><div class="ffg-spend-card-auto"><i class="fa-solid fa-face-scream"></i> ${escapeHTML(`${game.i18n.format("SWFFG.UniqueAbilities.Done.Fear", { name: source.name, count: source.upgrades })} ${DestinySession.spentText(paid.side, paid.pool)}`)}</div></div>` });
+      } catch (err) {
+        return ui.notifications.warn(err?.message ?? String(err));
+      }
+    }
+    await FearCheck.start(actors, { sourceUuid: source?.uuid ?? null, level: state.level, upgrades, skill: state.skill, label: state.label.trim(), conflictInstead: state.conflictInstead, stagger: state.stagger });
     this.close();
   }
 
@@ -191,9 +215,9 @@ export default class FearCheck extends ApplicationV2 {
    * Ask a group of characters for a fear check. Macro entry point:
    *   game.ffg.FearCheck.start([actor], { level: 3, upgrades: 1, label: "Darth Vader" })
    */
-  static async start(actors, { level = 2, upgrades = 0, skill = "Discipline", label = "", conflictInstead = false, stagger = false } = {}) {
+  static async start(actors, { level = 2, upgrades = 0, skill = "Discipline", label = "", conflictInstead = false, stagger = false, sourceUuid = null } = {}) {
     if (!game.user.isGM) return;
-    const spec = { level: Math.clamp(n(level) || 2, 1, 5), upgrades: Math.clamp(n(upgrades), 0, 5), skill, label, conflictInstead: !!conflictInstead, stagger: !!stagger };
+    const spec = { level: Math.clamp(n(level) || 2, 1, 5), upgrades: Math.clamp(n(upgrades), 0, 5), skill, label, conflictInstead: !!conflictInstead, stagger: !!stagger, sourceUuid };
     const rows = actors.map((actor) => ({ uuid: actor.uuid, name: actor.name, result: null }));
     const card = await ChatMessage.create({
       speaker: { alias: game.i18n.localize("SWFFG.FearCheck.Title") },
@@ -321,6 +345,9 @@ export default class FearCheck extends ApplicationV2 {
         });
         lines.push(game.i18n.localize("SWFFG.FearCheck.Result.Failure"));
       }
+      // Magical Imbalance: Antiques and cybernetics are struck by Ion once
+      const ion = await PcAbilities.fearFailed(actor, fear?.sourceUuid, fear?.cardId).catch((err) => CONFIG.logger?.warn?.("Magical Imbalance failed", err));
+      if (ion) lines.push(ion);
     } else if (success && !triumph) lines.push(game.i18n.localize("SWFFG.FearCheck.Result.Success"));
 
     if (threat && !asConflict) {

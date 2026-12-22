@@ -1008,6 +1008,8 @@ async function syncEffects(item, removedKeys, qualityPlan, source, rewrittenKeys
   }
   if (stale.size) await item.deleteEmbeddedDocuments("ActiveEffect", [...stale]);
   await ModifierHelpers.reconcileAttributeEffects(item);
+  // the compendium's own copy has no effects for its qualities to take over
+  await ItemHelpers.createMissingModifierEffects(item);
   if (item.isEmbedded && ["weapon", "armour", "gear"].includes(item.type) && typeof item._syncEquipEffects === "function") {
     // equip gating, and (through syncAEStatus) quality effects scaled by rank
     await item._syncEquipEffects();

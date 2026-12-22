@@ -127,6 +127,13 @@ export default class ItemRules {
     return total;
   }
 
+  /** What of that lowers the roll (as a positive amount), without what raises it: Precision Strike's chosen injury. */
+  static incomingCritReduction(actor) {
+    let total = Math.max(0, -int(flagsOf(actor).incomingCritRoll));
+    for (const it of actor?.items ?? []) if (working(it)) total += Math.max(0, -int(flagsOf(it).incomingCritRoll));
+    return total;
+  }
+
   /** The change to the Critical rating of attacks against the actor (Cybernetic Frailty: -1, never below 1 in use). */
   static incomingCritRating(actor) {
     let total = int(flagsOf(actor).incomingCritRating);
@@ -454,7 +461,8 @@ export default class ItemRules {
     if (mode?.selfDamage && weapon) await ItemDamage.damage(weapon, int(mode.selfDamage));
     const rules = flagsOf(weapon ?? rolled).damageRules ?? {};
     const ffg = roll?.ffg ?? {};
-    const hit = int(ffg.success) + int(ffg.triumph) - int(ffg.failure) - int(ffg.despair) > 0;
+    // net already: a Triumph's success and a Despair's failure are counted in it
+    const hit = int(ffg.success) > 0;
     const lines = [];
     if (rules.jarring && !hit) {
       await this.strain(actor, 1);

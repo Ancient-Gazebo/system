@@ -607,7 +607,7 @@ export default class TalentAttacks {
       return lines;
     }
     const old = target.items.filter((owned) => owned.type === data.critType && (owned.flags?.starwarsffg?.critContext?.sourceMessageId ?? null) === (data.sourceMessageId ?? null) && owned.name === data.applied.name).at(-1);
-    if (old) await applyToTargetActor(target, { type: "heal-crit", itemIds: [old.id] });
+    if (old) await applyToTargetActor(target, { type: "heal-crit", itemIds: [old.id], undone: true });
     if (stopped) {
       lines.push(t("Crit.Unstoppable", { name: target.name }));
       await this._markCard(message, data, usedKey, null, total);

@@ -45,6 +45,9 @@ import TalentUses from "./talent-uses.js";
 import TalentAttacks from "./talent-attacks.js";
 import TalentTactics from "./talent-tactics.js";
 import TalentReactions from "./talent-reactions.js";
+import CharacteristicAbilities from "./characteristic-abilities.js";
+import PcAbilities from "./pc-abilities.js";
+import { hasAbility } from "./unique-abilities.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { markDeleted } from "./update-operators.js";
 import { AE_MODES } from "../config/ffg-active-effect-modes.js";
@@ -138,8 +141,10 @@ export default class TalentActions {
 
   /** Every automated talent button the Pilot shows for an actor (tiers 3 and 4). */
   static entries(actor) {
+    // a grabbed minion may still try to break free (Swing 'Em Right Round)
+    if (this.enabled && actor?.type === "minion") return PcAbilities.pilotEntries(actor);
     if (!this.enabled || !actor || !["character", "nemesis", "rival"].includes(actor.type)) return [];
-    return [...TalentCombat.pilotEntries(actor), ...TalentAttacks.pilotEntries(actor), ...this.pilotEntries(actor), ...TalentTactics.pilotEntries(actor), ...TalentReactions.pilotEntries(actor)];
+    return [...TalentCombat.pilotEntries(actor), ...TalentAttacks.pilotEntries(actor), ...this.pilotEntries(actor), ...TalentTactics.pilotEntries(actor), ...TalentReactions.pilotEntries(actor), ...PcAbilities.pilotEntries(actor), ...CharacteristicAbilities.pilotEntries(actor)];
   }
 
   /** The automated entry for a talent name, if any (Talent Use Tracking's Use button runs it). */
@@ -178,6 +183,8 @@ export default class TalentActions {
     // tiers C and D (helpers/talent-tactics.js, talent-reactions.js)
     if (TalentTactics.handles(key)) return TalentTactics.run(actor, key, pilot);
     if (TalentReactions.handles(key)) return TalentReactions.run(actor, key, pilot);
+    if (PcAbilities.handles(key)) return PcAbilities.run(actor, key, pilot);
+    if (CharacteristicAbilities.handles(key)) return CharacteristicAbilities.run(actor, key, pilot);
     switch (key) {
       case "masterOfArms":
         if (!(await mayUse(actor, "Master of Arms", "encounter"))) return;
@@ -316,12 +323,14 @@ export default class TalentActions {
     const own = tokenOf(actor);
     const ranks = talentRanks(actor, "Directive");
     const improvedFree = talentRanks(actor, "Directive (Improved)") > 0 && !(TalentUses.enabled && TalentUses.used(actor, slug("Directive (Improved)"), "encounter"));
-    const droids = own ? tokensNear(own, { side: "ally", band: improvedFree ? "medium" : "short" }).filter((token) => TalentAutomation.isDroid(token.actor)) : [];
+    // Analyze Target: anyone, for 1 strain more (however many of them are not droids)
+    const analyze = hasAbility(actor, "Analyze Target");
+    const droids = own ? tokensNear(own, { side: "ally", band: improvedFree ? "medium" : "short" }).filter((token) => token.actor.type !== "vehicle" && (analyze || TalentAutomation.isDroid(token.actor))) : [];
     if (!droids.length) return ui.notifications.warn(t("Errors.NoDroid"));
     const max = improvedFree ? 1 + ranks : 1;
     const picked = await askChoices({
       title: "Directive",
-      hint: improvedFree ? t("Ask.DirectiveImproved", { count: max }) : t("Ask.Directive"),
+      hint: `${improvedFree ? t("Ask.DirectiveImproved", { count: max }) : t("Ask.Directive")}${analyze ? ` ${game.i18n.localize("SWFFG.UniqueAbilities.Ask.Analyze")}` : ""}`,
       choices: droids.map((token, index) => ({ value: token.document.uuid, label: `${token.name} (${t(`Band.${tokensNear(own, { side: "ally", band: "short" }).includes(token) ? "short" : "medium"}`)})`, checked: index === 0 })),
       max,
       extra: `<div class="form-group"><label>${escapeHTML(game.i18n.format("SWFFG.TalentCombat.Ask.Strain", { max: ranks }))}</label><input type="number" name="count" min="1" max="${ranks}" value="${ranks}" /></div>`,
@@ -333,11 +342,12 @@ export default class TalentActions {
     const short = tokensNear(own, { side: "ally", band: "short" });
     const usedImproved = chosen.length > 1 || chosen.some((token) => !short.includes(token));
     if (!(await (pilot.spendManeuver ?? (async () => true))())) return;
-    const track = await chargeStrain(actor, count);
+    const cost = count + (chosen.some((token) => !TalentAutomation.isDroid(token.actor)) ? 1 : 0);
+    const track = await chargeStrain(actor, cost);
     for (const token of chosen) await applyToTargetActor(token.actor, { type: "next-check", kind: "upgradeAbility", amount: count });
     await stampUse(actor, "Directive", "round");
     if (usedImproved) await stampUse(actor, "Directive (Improved)", "encounter");
-    return postLines([t(track === "wounds" ? "Done.DirectiveWounds" : "Done.Directive", { name: actor.name, droids: chosen.map((token) => token.name).join(", "), count })], { speaker: ChatMessage.getSpeaker({ actor }), icon: "fa-solid fa-robot" });
+    return postLines([t(track === "wounds" ? "Done.DirectiveWounds" : "Done.Directive", { name: actor.name, droids: chosen.map((token) => token.name).join(", "), count }), ...(cost > count ? [game.i18n.format("SWFFG.UniqueAbilities.Done.Analyze", { count: cost })] : [])], { speaker: ChatMessage.getSpeaker({ actor }), icon: "fa-solid fa-robot" });
   }
 
   /** Put a talent marker on an actor (through the GM for one this user does not own). */
@@ -429,6 +439,7 @@ export default class TalentActions {
       default:
         if (TalentTactics.handles(flag.key)) done = await TalentTactics.apply(message, actor, flag, ffg);
         else if (TalentReactions.handles(flag.key)) done = await TalentReactions.apply(message, actor, flag, ffg);
+        else if (PcAbilities.handles(flag.key)) done = await PcAbilities.apply(message, actor, flag, ffg);
     }
     if (!done) return;
     if (message.isOwner) await message.update({ [`flags.starwarsffg.${FLAG}.done`]: true, ...(done.flags ?? {}) });

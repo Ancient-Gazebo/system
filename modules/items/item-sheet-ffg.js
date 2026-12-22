@@ -17,8 +17,11 @@ import { GuardedDialogV2 as DialogV2 } from "../helpers/dialog-helpers.js";
 import { systemSkillKey } from "../helpers/skill-keys.js";
 import { normalizeOggDudeBreaks } from "../helpers/oggdude-markup.js";
 import ItemTypeSwitch from "../helpers/item-type-switch.js";
+import Ingenuity from "../helpers/ingenuity.js";
+import { workingAttachments } from "../helpers/working-attachments.js";
 import CreatureSize from "../helpers/creature-size.js";
 import CareerPowers from "../helpers/career-powers.js";
+import { antiVehicleByName } from "../helpers/apply-damage.js";
 
 /**
  * The system's Item sheet - native ApplicationV2 DocumentSheetV2 (via the
@@ -69,6 +72,12 @@ export class ItemSheetFFG extends FFGDocumentSheet {
       controls.push(...ItemTypeSwitch.headerControls(this));
     } catch (err) {
       CONFIG.logger?.warn?.("Could not add the Use as Gear / Weapon control", err);
+    }
+    try {
+      // Add Hard Point, for a character with Clerisseau Ingenuity (helpers/ingenuity.js)
+      controls.push(...Ingenuity.headerControls(this));
+    } catch (err) {
+      CONFIG.logger?.warn?.("Could not add the Add Hard Point control", err);
     }
     return controls;
   }
@@ -692,7 +701,7 @@ export class ItemSheetFFG extends FFGDocumentSheet {
 
     CONFIG.logger.debug("Pulling qualities from attachments");
     if (Object.keys(data.data).includes("itemattachment")) {
-      for (const attachment of data.data.itemattachment) {
+      for (const attachment of workingAttachments(this.object, data.data.itemattachment)) {
         const source = attachment.name;
         if (Object.keys(attachment.system).includes("itemmodifier")) {
           for (const mod of attachment.system.itemmodifier) {
@@ -802,6 +811,13 @@ export class ItemSheetFFG extends FFGDocumentSheet {
           hint: game.i18n.localize("SWFFG.SheetOptions2.countsAsVehicleWeapon.Hint"),
           type: "Boolean",
           default: false,
+        });
+        // house rule (helpers/apply-damage.js): on by itself for any Missile Tube and "Anti-Vehicle" names
+        this.sheetoptions.register("antiVehicle", {
+          name: game.i18n.localize("SWFFG.SheetOptions2.antiVehicle.Name"),
+          hint: game.i18n.localize("SWFFG.SheetOptions2.antiVehicle.Hint"),
+          type: "Boolean",
+          default: antiVehicleByName(this.object.name),
         });
       }
 

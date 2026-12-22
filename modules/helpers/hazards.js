@@ -289,8 +289,10 @@ export default class Hazards extends ApplicationV2 {
       update[key] = (Number(update[key] ?? foundry.utils.getProperty(actor, key)) || 0) + strain;
       lines.push(game.i18n.format(strainKey === "wounds" ? "SWFFG.Hazards.FallStrainWounds" : "SWFFG.Hazards.FallStrain", { strain, softened: softStrain }));
     }
-    if (!foundry.utils.isEmpty(update)) await this._write(actor, { update });
-    const buttons = (row.crit || crossed) && ["character", "nemesis", "rival"].includes(actor.type) ? [{ action: "crit", bonus: row.crit }] : [];
+    // Surrender and Sacrifice asks a player character first, and rolls this injury itself (helpers/last-stand.js)
+    const asked = wounds <= threshold && (row.crit || crossed) && (await this._lastStandAsks(actor));
+    if (!foundry.utils.isEmpty(update)) await this._write(actor, { update, downBonus: row.crit ?? 0 });
+    const buttons = (row.crit || crossed) && !asked && ["character", "nemesis", "rival"].includes(actor.type) ? [{ action: "crit", bonus: row.crit }] : [];
     await this.card(actor, lines, buttons);
   }
 
@@ -355,7 +357,8 @@ export default class Hazards extends ApplicationV2 {
     }
     // going past the wound threshold this round brings its own Critical Injury, as any wounds would
     if (!wasOverWounds && n(stats.wounds?.value) + addWounds > n(stats.wounds?.max)) {
-      crits += 1;
+      // unless Surrender and Sacrifice asks a player character about it (helpers/last-stand.js)
+      if (!(await this._lastStandAsks(actor))) crits += 1;
       lines.push(game.i18n.format("SWFFG.Hazards.Crossed", { name: actor.name }));
     }
     const update = {};
@@ -367,13 +370,19 @@ export default class Hazards extends ApplicationV2 {
     await this.card(actor, lines, ["character", "nemesis", "rival"].includes(actor.type) ? buttons : buttons.filter((button) => button.action !== "crit"));
   }
 
-  /** Every write lands on the GM's client or an owner's. */
-  static async _write(actor, { update = null, effects = null, deleteEffect = null }) {
+  /** Whether going past the threshold brings the Surrender and Sacrifice card, with the Critical Injury on it. */
+  static async _lastStandAsks(actor) {
+    const { default: LastStand } = await import("./last-stand.js");
+    return LastStand.asks(actor);
+  }
+
+  /** Every write lands on the GM's client or an owner's. `downBonus`: a fall's bonus to the Critical Injury of going down. */
+  static async _write(actor, { update = null, effects = null, deleteEffect = null, downBonus = 0 }) {
     if (!actor.isOwner) {
-      game.socket.emit("system.starwarsffg", { event: "ffgHazardWrite", actorUuid: actor.uuid, update, effects, deleteEffect });
+      game.socket.emit("system.starwarsffg", { event: "ffgHazardWrite", actorUuid: actor.uuid, update, effects, deleteEffect, downBonus });
       return;
     }
-    if (update && !foundry.utils.isEmpty(update)) await actor.update(update);
+    if (update && !foundry.utils.isEmpty(update)) await actor.update(update, downBonus ? { ffgDownBonus: downBonus } : {});
     if (effects?.length) await actor.updateEmbeddedDocuments("ActiveEffect", effects);
     if (deleteEffect && actor.effects.has(deleteEffect)) await actor.deleteEmbeddedDocuments("ActiveEffect", [deleteEffect]);
   }
@@ -450,7 +459,7 @@ export default class Hazards extends ApplicationV2 {
       const deleteEffect = data.deleteEffect && isHazard(data.deleteEffect) ? data.deleteEffect : null;
       const allowed = {};
       for (const [path, value] of Object.entries(data.update ?? {})) if (/^system\.stats\.(wounds|strain)\.value$/.test(path)) allowed[path] = value;
-      await this._write(actor, { update: allowed, effects, deleteEffect });
+      await this._write(actor, { update: allowed, effects, deleteEffect, downBonus: n(data.downBonus) });
     });
   }
 }

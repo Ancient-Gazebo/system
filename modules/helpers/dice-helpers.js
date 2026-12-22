@@ -13,6 +13,8 @@ import ImprovisedWeapons from "./improvised-weapons.js";
 import TalentCombat from "./talent-combat.js";
 import SpecialAmmo from "../integrations/special-ammo.js";
 import WeaponAmmo from "./weapon-ammo.js";
+import SharedMemories from "./shared-memories.js";
+import { workingAttachments } from "./working-attachments.js";
 import { characteristicDiceFields } from "../config/ffg-modifiers.js";
 
 export default class DiceHelpers {
@@ -260,7 +262,9 @@ export default class DiceHelpers {
     const situation = AttackModifiers.personal(obj.actor ?? actor, item, { base: ship?.difficulty ?? range?.difficulty ?? 2 });
     const startDifficulty = Math.max(0, (ship?.difficulty ?? range?.difficulty ?? 2) + (situation?.difficulty ?? 0));
     // Do No Harm on a target, and what the talents around the check do (helpers/talent-combat.js)
-    if (!(await TalentCombat.mayAttack(obj.actor ?? actor, item))) return;
+    if (!(await TalentCombat.mayAttack(obj.actor ?? actor, item, skillName))) return;
+    // a weapon already in hand: its first attack is when Shared Memories may start (helpers/shared-memories.js)
+    await SharedMemories.offer(obj.actor ?? actor, item);
     const talentExtras = TalentCombat.situation(obj.actor ?? actor, item, skillName);
 
     // Re-assembled from scratch whenever the roll dialog's skill/characteristic dropdowns change, so
@@ -489,7 +493,8 @@ export default class DiceHelpers {
     }
   }
 
-  static async rollItem(itemId, actorId, flavorText, sound) {
+  // `options` go to the roll dialog as they are (its `onRolled`: apps/gm-destiny.js).
+  static async rollItem(itemId, actorId, flavorText, sound, options = {}) {
     // An Actor may be passed in place of its id: an unlinked token's actor is not in game.actors,
     // so it cannot be reached by id at all.
     const actor = actorId instanceof Actor ? actorId : game.actors.get(actorId);
@@ -508,6 +513,7 @@ export default class DiceHelpers {
     const range = RangeBands.attack(actor, item);
     const situation = AttackModifiers.personal(actor, item, { base: range?.difficulty ?? 2 });
     if (!(await TalentCombat.mayAttack(actor, item))) return;
+    await SharedMemories.offer(actor, item);
     const talentExtras = TalentCombat.situation(actor, item, null);
 
     const assemble = async (overrides) =>
@@ -533,7 +539,7 @@ export default class DiceHelpers {
       item,
       flavorText,
       sound,
-      { profile: this.buildProfileOptions(actor.system, item, rolled, assemble), rangeNotice: AttackModifiers.mergeNotices(range, situation, TalentCombat.notice(talentExtras)), attackOptions: situation?.options ?? [], talentCombat: talentExtras }
+      { profile: this.buildProfileOptions(actor.system, item, rolled, assemble), rangeNotice: AttackModifiers.mergeNotices(range, situation, TalentCombat.notice(talentExtras)), attackOptions: situation?.options ?? [], talentCombat: talentExtras, ...options }
     );
   }
 
@@ -600,7 +606,7 @@ export default class DiceHelpers {
       const kept = (modifier) => !replaced.size || !replaced.has(bareQualityName(modifier?.name));
 
       if (item?.system?.itemattachment) {
-        await ImportHelpers.asyncForEach(item.system.itemattachment, async (attachment) => {
+        await ImportHelpers.asyncForEach(workingAttachments(item), async (attachment) => {
           //get base mods and additional mods totals
           dicePool = await ModifierHelpers.getDicePoolModifiers(dicePool, attachment, []);
           const activeModifiers = (attachment.system?.itemmodifier ?? []).filter((i) => i.system?.active && kept(i));
@@ -700,7 +706,7 @@ export default class DiceHelpers {
       if (isActive(modifier)) applyAttrs(modifier?.system?.attributes);
     }
     // attachments and their active optional modifications
-    for (const attachment of item.system.itemattachment ?? []) {
+    for (const attachment of workingAttachments(item)) {
       applyAttrs(attachment?.system?.attributes);
       for (const modifier of attachment?.system?.itemmodifier ?? []) {
         if (isActive(modifier)) applyAttrs(modifier?.system?.attributes);

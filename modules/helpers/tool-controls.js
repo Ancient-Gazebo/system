@@ -1,6 +1,6 @@
 /**
  * Scene-control entry points for the table tools: Request a Roll (GM), Fear Check, Hazards and Force
- * Duel (GM), the NPC Generator (anyone who may create actors), the Character Pilot, the Relationship
+ * Duel (GM), GM Destiny (GM), the NPC Generator (anyone who may create actors), the Character Pilot, the Relationship
  * Web, and the Range Bands toggle (each user's own rings).
  */
 import RollRequestApp from "../apps/roll-request.js";
@@ -11,6 +11,7 @@ import FearCheck from "../apps/fear-check.js";
 import Hazards from "./hazards.js";
 import ForceDuel from "../apps/force-duel.js";
 import NpcGenerator from "../apps/npc-generator.js";
+import GmDestiny from "../apps/gm-destiny.js";
 
 /**
  * Add the tool buttons to the Token scene controls.
@@ -52,11 +53,12 @@ export function registerToolControls() {
       });
     }
 
-    // GM tools for the scene: fear, environmental hazards, Force duels
+    // GM tools for the scene: fear, environmental hazards, Force duels, the GM's Destiny Points
     const gmTools = [
       ["enableFearChecks", "ffgFearCheck", 105, "SWFFG.FearCheck.Title", "fa-solid fa-face-scream", () => FearCheck.open()],
       ["enableHazards", "ffgHazards", 106, "SWFFG.Hazards.Title", "fa-solid fa-radiation", () => Hazards.open()],
       ["enableForceDuels", "ffgForceDuel", 107, "SWFFG.ForceDuel.Title", "fa-solid fa-hand-sparkles", () => ForceDuel.start()],
+      ["enableGmDestiny", "ffgGmDestiny", 109, "SWFFG.GmDestiny.Title", "fa-solid fa-dharmachakra", () => GmDestiny.open()],
     ];
     for (const [setting, name, order, title, icon, open] of gmTools) {
       if (!game.user.isGM || !enabled(setting)) continue;

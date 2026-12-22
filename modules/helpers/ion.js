@@ -62,7 +62,8 @@ const MAX_DIFFICULTY = 5;
 const REPAIR_DIFFICULTY = 3;
 const DESPAIR_STRAIN = 3;
 const DIFFICULTY_NAMES = ["Simple", "Easy", "Average", "Hard", "Daunting", "Formidable"];
-const ANTIQUE = /antique/i;
+// not the abilities of people who work with them ("Antique Overdrive Emitter", "Antique Pilot")
+export const ANTIQUE = /antique(?!\s+(?:overdrive|pilot))/i;
 
 /** Age of Rebellion Table 7-10 (silhouette 4 or less) and Table 7-11 (silhouette 5 or more). */
 const SMALL_COMPONENTS = ["supportDroid", "ejectionSystem", "weaponSystem", "sensors", "comms", "sublightEngines", "hyperdrive", "shields"];

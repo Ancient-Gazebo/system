@@ -34,6 +34,8 @@ import { MARKER, VEHICLE_STATUS, crewActors, findStatusEffect, strainTrack } fro
 import { pilotSkillKey } from "./crew.js";
 import { AE_MODES } from "../config/ffg-active-effect-modes.js";
 import { escapeHTML } from "./html.js";
+import CharacteristicAbilities from "./characteristic-abilities.js";
+import PcAbilities from "./pc-abilities.js";
 import { resolveHitDamage, scaleProfile } from "./apply-damage.js";
 
 const { DialogV2 } = foundry.applications.api;
@@ -101,7 +103,7 @@ function crewWith(vehicle, talent) {
 async function hitWith(weapon, foe) {
   const damage = Number(weapon?.system?.damage?.adjusted) || Number(weapon?.system?.damage?.value) || 0;
   const isVehicle = foe?.type === "vehicle";
-  const profile = scaleProfile({ type: weapon?.type, flags: weapon?.flags, system: { doNotSubmit: summarizedQualities(weapon) } }, isVehicle);
+  const profile = scaleProfile({ type: weapon?.type, name: weapon?.name, flags: weapon?.flags, system: { doNotSubmit: summarizedQualities(weapon) } }, isVehicle);
   const soak = Number(isVehicle ? foe?.system?.stats?.armour?.value : foe?.system?.stats?.soak?.value) || 0;
   const { applied } = resolveHitDamage(damage, soak, profile.autoPierce, profile);
   const path = isVehicle ? "system.stats.hullTrauma.value" : "system.stats.wounds.value";
@@ -139,13 +141,26 @@ async function pickWeapon(title, weapons) {
 /**
  * Change a stored roll's result: here when the user owns the card, else through the active GM.
  * @param {ChatMessage} message
- * @param {"martyrdom"|"testOfMettle"} op
+ * @param {"martyrdom"|"testOfMettle"|"agilityMiss"} op
  */
-async function rewriteRoll(message, op, actorUuid) {
+export async function rewriteRoll(message, op, actorUuid) {
   if (message.isOwner) return TalentReactions._rewriteLocal(message, op);
   const gm = game.users.activeGM;
   if (!gm) throw new Error(game.i18n.localize("SWFFG.GMBridge.NoGM"));
   return gm.query(REWRITE_QUERY, { messageId: message.id, op, actorUuid }, { timeout: 10000 });
+}
+
+/**
+ * A card of answers, each a button its row's actor may press once. Rows of one `group` are alternatives.
+ * @param {{reaction: string, actorUuid: string, label: string, group?: string}[]} rows
+ * @param {{speaker: object, sourceMessageId?: ?string, attackerUuid?: ?string, wounds?: number, pool?: string, intro?: string}} context
+ */
+export async function postReactions(rows, { speaker, sourceMessageId = null, attackerUuid = null, wounds = 0, pool = "wounds", intro = "" }) {
+  if (!rows.length) return null;
+  const content = `<div class="ffg-spend-card ffg-talent-reactions">${intro ? `<div class="ffg-spend-card-auto">${escapeHTML(intro)}</div>` : ""}${rows
+    .map((row, index) => `<button type="button" class="ffg-talent-reaction" data-index="${index}"><i class="fa-solid fa-reply"></i> ${escapeHTML(row.label)}</button>`)
+    .join("")}</div>`;
+  return ChatMessage.create({ speaker, content, flags: { starwarsffg: { [CARD_FLAG]: { sourceMessageId, attackerUuid, wounds, pool, rows, done: [] } } } });
 }
 
 export default class TalentReactions {
@@ -163,7 +178,7 @@ export default class TalentReactions {
     const has = (name) => talentRanks(actor, name) > 0;
     const used = (talent, kind) => TalentUses.enabled && TalentUses.used(actor, slug(talent), kind);
     const entry = (key, talent, icon, extra = {}) => out.push({ key: `tr-${key}`, talent, label: talent, icon, tooltip: t(`Pilot.${key}`), ...extra });
-    if (has("Personal Body Guard") && has("Body Guard")) entry("personalBodyGuard", "Personal Body Guard", "fa-solid fa-user-shield", { used: used("Personal Body Guard", "encounter") });
+    if (has("Personal Body Guard") && PcAbilities.bodyGuardRanks(actor) > 0) entry("personalBodyGuard", "Personal Body Guard", "fa-solid fa-user-shield", { used: used("Personal Body Guard", "encounter") });
     if (has("Unnatural Reflexes")) entry("unnaturalReflexes", "Unnatural Reflexes", "fa-solid fa-bolt", { used: used("Unnatural Reflexes", "round"), active: !!marker(actor, RMARK.unnaturalReflexes) });
     if (has("Test of Mettle")) entry("testOfMettle", "Test of Mettle", "fa-solid fa-hand-fist", { used: used("Test of Mettle", "encounter"), active: !!marker(actor, RMARK.testOfMettle) });
     if (has("Lighten the Mood")) entry("lightenTheMood", "Lighten the Mood", "fa-solid fa-face-laugh-beam");
@@ -180,7 +195,7 @@ export default class TalentReactions {
         // a person to stand in front of: never a vehicle token
         const allies = own ? tokensNear(own, { side: "ally", band: "short" }).filter((token) => token.actor && token.actor.type !== "vehicle") : [];
         if (!allies.length) return ui.notifications.warn(t("Errors.NoAlly"));
-        const max = talentRanks(actor, "Body Guard");
+        const max = PcAbilities.bodyGuardRanks(actor);
         const picked = await askChoices({
           title: "Personal Body Guard",
           hint: t("Ask.PersonalBodyGuard"),
@@ -193,7 +208,7 @@ export default class TalentReactions {
         if (!ally || !count) return;
         const track = await chargeStrain(actor, count);
         // the Body Guard maneuver's own lifetime: until the guard's next turn begins
-        await mark(ally.actor, { key: MARK.bodyGuard, name: game.i18n.format("SWFFG.TalentCombat.Marker.BodyGuard", { name: actor.name, count }), img: "icons/svg/holy-shield.svg", flags: { incomingUpgrades: count, guard: actor.uuid, guardName: actor.name }, life: { untilNextTurnStart: true, turnOf: actor.uuid } });
+        await mark(ally.actor, { key: MARK.bodyGuard, name: game.i18n.format("SWFFG.TalentCombat.Marker.BodyGuard", { name: actor.name, count }), img: "icons/svg/holy-shield.svg", flags: { incomingUpgrades: count, ...PcAbilities.guardFlags(actor, ally.actor), guard: actor.uuid, guardName: actor.name }, life: { untilNextTurnStart: true, turnOf: actor.uuid } });
         await stampUse(actor, "Personal Body Guard", "encounter");
         return postLines([game.i18n.format(track === "wounds" ? "SWFFG.TalentCombat.Done.BodyGuardWounds" : "SWFFG.TalentCombat.Done.BodyGuard", { name: actor.name, ally: ally.name, count })], { speaker, icon: "fa-solid fa-user-shield" });
       }
@@ -368,6 +383,13 @@ export default class TalentReactions {
       added.push({ type: "Success", symbol: "[SU]", value: 1 - net, negative: false, source: "talent", postRoll: true });
       ffg.success = 1;
       ffg.failure = 0;
+    } else if (op === "agilityMiss") {
+      // Agility's special ability: the attack misses (helpers/characteristic-abilities.js)
+      const net = (Math.trunc(Number(ffg.success)) || 0) - (Math.trunc(Number(ffg.failure)) || 0);
+      if (net <= 0) return true;
+      added.push({ type: "Failure", symbol: "[FA]", value: net, negative: false, source: "talent", postRoll: true });
+      ffg.success = 0;
+      ffg.failure = 0;
     } else return false;
     data.ffg = ffg;
     data.addedResults = [...(Array.isArray(data.addedResults) ? data.addedResults : []), ...added];
@@ -504,7 +526,7 @@ export default class TalentReactions {
     if (key === "tr-strongerThanFlesh") {
       if (!(await mayUse(target, "Stronger Than Flesh", "encounter"))) return;
       const old = target.items.filter((owned) => owned.type === data.critType && (owned.flags?.starwarsffg?.critContext?.sourceMessageId ?? null) === (data.sourceMessageId ?? null) && owned.name === data.applied.name).at(-1);
-      if (old) await applyToTargetActor(target, { type: "heal-crit", itemIds: [old.id] });
+      if (old) await applyToTargetActor(target, { type: "heal-crit", itemIds: [old.id], undone: true });
       await stampUse(target, "Stronger Than Flesh", "encounter");
       await markCard?.(message, data, key, null, Number(data.total));
       return postLines([t("Done.StrongerThanFlesh", { name: target.name, crit: data.applied.name })], { speaker, icon: "fa-solid fa-microchip" });
@@ -609,15 +631,9 @@ export default class TalentReactions {
         if (talentRanks(ally.actor, "Return Fire!") > 0 && equippedWeapons(ally.actor, [...RANGED, ...MELEE, "gunnery"]).length) rows.push({ reaction: "returnFire", actorUuid: ally.actor.uuid, label: t("Card.ReturnFire", { name: ally.name }) });
       }
     }
-    if (!rows.length) return;
-    const content = `<div class="ffg-spend-card ffg-talent-reactions">${rows
-      .map((row, index) => `<button type="button" class="ffg-talent-reaction" data-index="${index}"><i class="fa-solid fa-reply"></i> ${escapeHTML(row.label)}</button>`)
-      .join("")}</div>`;
-    await ChatMessage.create({
-      speaker: ChatMessage.getSpeaker({ token: target.document ?? target }),
-      content,
-      flags: { starwarsffg: { [CARD_FLAG]: { sourceMessageId: message.id, attackerUuid: attacker.uuid, wounds: applied, rows, done: [] } } },
-    });
+    // the characteristics' special abilities and the characters' unique ones
+    rows.push(...CharacteristicAbilities.damageRows(message, { target }), ...PcAbilities.damageRows(message, { attacker, target, applied, pool }));
+    await postReactions(rows, { speaker: ChatMessage.getSpeaker({ token: target.document ?? target }), sourceMessageId: message.id, attackerUuid: attacker.uuid, wounds: applied, pool });
   }
 
   /** Hide the reactions a user cannot make. Called from the system's chat render hook. */
@@ -658,8 +674,14 @@ export default class TalentReactions {
       lines.push(t(track === "wounds" ? "Done.MartyrdomWounds" : "Done.Martyrdom", { name: actor.name }));
     } else if (row.reaction === "returnFire") {
       await this._returnFire(actor.uuid, attacker);
+    } else if (CharacteristicAbilities.handles(row.reaction) || PcAbilities.handles(row.reaction)) {
+      const done = CharacteristicAbilities.handles(row.reaction) ? await CharacteristicAbilities.react(row, actor, data) : await PcAbilities.react(row, actor);
+      if (done === false) return;
+      lines.push(...done);
     }
-    if (actor.isOwner) await actor.setFlag("starwarsffg", "talentReactionsDone", [...(actor.flags?.starwarsffg?.talentReactionsDone ?? []).slice(-20), doneKey]);
+    // choosing one of a group closes the others
+    const doneKeys = data.rows.map((entry, i) => (i === index || (row.group && entry.group === row.group && entry.actorUuid === row.actorUuid) ? `${message.id}:${i}` : null)).filter(Boolean);
+    if (actor.isOwner) await actor.setFlag("starwarsffg", "talentReactionsDone", [...(actor.flags?.starwarsffg?.talentReactionsDone ?? []).slice(-20), ...doneKeys]);
     if (lines.length) await postLines(lines, { speaker, icon: "fa-solid fa-reply" });
   }
 
@@ -742,6 +764,8 @@ export default class TalentReactions {
         }
       }
     }
+    // Presence's special ability (Cool), Hunter-Killer Training (Stealth while undetected)
+    notes.push(await CharacteristicAbilities.initiative(actor, skill), await PcAbilities.initiative(actor, skill));
     return notes.filter(Boolean);
   }
 
@@ -940,10 +964,17 @@ export default class TalentReactions {
       // only a check aimed at the asking player's character
       const targets = message.flags?.starwarsffg?.attack?.targets ?? [];
       if (!targets.some((uuid) => fromUuidSync(uuid, { strict: false })?.actor?.uuid === actor.uuid)) throw new Error("Not allowed");
-      if (!["martyrdom", "testOfMettle"].includes(op)) throw new Error("Not allowed");
+      if (!["martyrdom", "testOfMettle", "agilityMiss"].includes(op)) throw new Error("Not allowed");
       return this._rewriteLocal(message, op);
     };
     if (!this.enabled) return;
+    // an answered button goes from the cards on every screen, without waiting for a redraw of the chat
+    Hooks.on("updateActor", (_actor, changes) => {
+      for (const key of changes?.flags?.starwarsffg?.talentReactionsDone ?? []) {
+        const [id, index] = String(key).split(":");
+        for (const button of document.querySelectorAll(`[data-message-id="${id}"] .ffg-talent-reaction[data-index="${index}"]`)) button.remove();
+      }
+    });
     const onClick = (event) => {
       const button = typeof event.target?.closest === "function" ? event.target.closest(".ffg-talent-reaction") : null;
       if (!button) return;

@@ -15,6 +15,7 @@
 import PopoutEditor from "../popout-editor.js";
 import { activeCombat, combatantDisposition, combatantHidden, slotClaimant, usesSlots } from "../helpers/combat-turns.js";
 import { escapeHTML, loc } from "../helpers/html.js";
+import GmDestiny from "./gm-destiny.js";
 
 const ELEMENT_ID = "ffg-combat-carousel";
 const COLLAPSED_SETTING = "combatCarouselCollapsed";
@@ -290,6 +291,10 @@ function render({ center = false } = {}) {
   const acting = slotClaimant(combat, combat.turns[combat.turn]);
   const ownsTurn = !game.user.isGM && !!acting?.isOwner;
 
+  // the GM's Destiny Point spends, lit while a player character's turn is ending
+  const destiny = game.user.isGM && GmDestiny.enabled;
+  const destinyReady = destiny && GmDestiny.ready;
+
   const root = document.createElement("div");
   root.id = ELEMENT_ID;
   root.className = `ffg-combat-carousel${collapsed ? " collapsed" : ""}`;
@@ -299,6 +304,7 @@ function render({ center = false } = {}) {
       <span class="ffg-cc-round">${loc("SWFFG.Carousel.Round", { round: combat.round })}</span>
       ${game.user.isGM ? `<button type="button" class="ffg-cc-nav" data-turn="1" data-tooltip="${loc("COMBAT.TurnNext")}"><i class="fa-solid fa-chevron-right"></i></button>` : ""}
       ${ownsTurn ? `<button type="button" class="ffg-cc-end" data-turn="1"><i class="fa-solid fa-check"></i> ${loc("COMBAT.TurnEnd")}</button>` : ""}
+      ${destiny ? `<button type="button" class="ffg-cc-destiny${destinyReady ? " ready" : ""}" data-tooltip="${loc(destinyReady ? "SWFFG.GmDestiny.Carousel.Ready" : "SWFFG.GmDestiny.Title")}"><i class="fa-solid fa-dharmachakra"></i></button>` : ""}
       <button type="button" class="ffg-cc-toggle" data-tooltip="${loc(collapsed ? "SWFFG.Carousel.Expand" : "SWFFG.Carousel.Collapse")}"><i class="fa-solid ${collapsed ? "fa-chevron-down" : "fa-chevron-up"}"></i></button>
     </div>
     ${collapsed ? "" : `<div class="ffg-cc-track">${slots.map(slotMarkup).join("")}</div>`}`;
@@ -307,6 +313,7 @@ function render({ center = false } = {}) {
     await game.settings.set("starwarsffg", COLLAPSED_SETTING, !collapsed);
     render({ center: true });
   });
+  root.querySelector(".ffg-cc-destiny")?.addEventListener("click", () => GmDestiny.open());
   for (const button of root.querySelectorAll("[data-turn]")) {
     button.addEventListener("click", async () => {
       button.disabled = true;
@@ -398,6 +405,12 @@ export function registerCombatCarousel() {
   Hooks.on("updateToken", (_token, changed) => {
     if ("hidden" in (changed ?? {})) queueRender();
   });
+  // the GM's Destiny button lights up only while there is a point to spend
+  for (const hook of ["createSetting", "updateSetting"]) {
+    Hooks.on(hook, (setting) => {
+      if (game.user.isGM && setting?.key === "starwarsffg.dPoolDark") queueRender();
+    });
+  }
   // a deleted token's slot has no unit behind it any more (core does not always remove the combatant)
   Hooks.on("deleteToken", () => queueRender());
   // defeated is a status effect on the actor

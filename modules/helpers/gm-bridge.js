@@ -80,6 +80,8 @@ const APPLY_EVENT = "ffgApplyToTarget";
  * @param {string[]} [op.itemIds] For "heal-crit": ids of the healed crit items to remove. Anything
  *   that is not a Critical Injury / Critical Damage item is ignored, so the socket cannot be used to
  *   delete arbitrary items off actors the sender does not own.
+ * @param {boolean} [op.undone]  For "heal-crit": a talent replaced or cancelled the injury, it was never suffered
+ *   (the Death Tracker takes its dot back, helpers/last-stand.js).
  * @param {string} [op.itemId]  For "crit-attempt": the crit item a failed Medicine check was made on.
  *   Its `flags.starwarsffg.treatmentAttempt` is set to `op.time` (world time); nothing else is touched,
  *   and anything that is not a crit item is ignored.
@@ -128,7 +130,7 @@ async function performApply(actor, op) {
     await actor.createEmbeddedDocuments("Item", op.items);
   } else if (op.type === "heal-crit") {
     const ids = (op.itemIds ?? []).filter((id) => ["criticalinjury", "criticaldamage"].includes(actor.items.get(id)?.type));
-    if (ids.length) await actor.deleteEmbeddedDocuments("Item", ids);
+    if (ids.length) await actor.deleteEmbeddedDocuments("Item", ids, op.undone ? { ffgCritUndone: true } : {});
   } else if (op.type === "crit-attempt") {
     const item = actor.items.get(op.itemId);
     if (item && ["criticalinjury", "criticaldamage"].includes(item.type)) {

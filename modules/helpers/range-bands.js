@@ -26,6 +26,7 @@
  * Short or Medium band as the area one or two maneuvers cover. Nothing is written anywhere: the start
  * point is read from the movement Foundry reports, and kept only in memory.
  */
+import PcAbilities from "./pc-abilities.js";
 import { activeCombat } from "./combat-turns.js";
 import { escapeHTML, loc } from "./html.js";
 
@@ -235,6 +236,7 @@ export default class RangeBands {
       const reach = this.weaponReach(item);
       for (const target of targets) {
         const { band } = target === worst.target ? worst : this.measure(token, target);
+        if (melee && band === "short" && PcAbilities.longMelee(token.actor)) continue;
         if (melee && band !== "engaged") warnings.push(game.i18n.format("SWFFG.RangeBands.Roll.NotEngaged", { target: target.name }));
         else if (!melee && band === "beyond") warnings.push(game.i18n.format("SWFFG.RangeBands.Roll.Beyond", { target: target.name }));
         else if (!melee && reach && BANDS.indexOf(band) > BANDS.indexOf(reach)) {

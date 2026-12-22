@@ -2,6 +2,7 @@ import PopoutModifiers from "../popout-modifiers.js";
 import { AE_MODES } from "../config/ffg-active-effect-modes.js";
 import { characteristicDiceFields } from "../config/ffg-modifiers.js";
 import TalentTree from "./talent-tree.js";
+import { workingAttachments } from "./working-attachments.js";
 
 export default class ModifierHelpers {
   /**
@@ -52,7 +53,7 @@ export default class ModifierHelpers {
                 total += this.getCalculatedValueFromItems(item.system.itemmodifier, key, modtype);
               }
               if (item.system?.itemattachment && item?.system?.equippable?.equipped) {
-                total += this.getCalculatedValueFromItems(item.system.itemattachment, key, modtype);
+                total += this.getCalculatedValueFromItems(workingAttachments(item), key, modtype);
               }
               if (key === "Soak" && item.system?.soak) {
                 sources.push({ modtype, key, name: item.name, value: item.system.soak.adjusted, type: item.type });

@@ -2,6 +2,7 @@
  * Extend the basic ActorSheet with some very simple modifications
  * @extends {ActorSheet}
  */
+import { DEATH_TRACKER_SIZE, deathMarks } from "../helpers/death-tracker.js";
 import PopoutEditor from "../popout-editor.js";
 import DiceHelpers from "../helpers/dice-helpers.js";
 import { preparedSystemCopy } from "../datamodels/sheet-data.js";
@@ -15,6 +16,7 @@ import StackHelpers from "../helpers/stack-helpers.js";
 import EmbeddedItemHelpers from "../helpers/embeddeditem-helpers.js";
 import EffectHelpers from "../helpers/effects.js";
 import TalentOrganization from "../helpers/talent-organization.js";
+import PcForms from "../helpers/pc-forms.js";
 import GearOrganization from "../helpers/gear-organization.js";
 import WeaponOrganization from "../helpers/weapon-organization.js";
 import AbilityOrganization from "../helpers/ability-organization.js";
@@ -1297,6 +1299,8 @@ export class ActorSheetFFG extends FFGActorSheet {
       });
 
       await this.object.update(updateData);
+      // Just To Take The Edge Off... (helpers/pc-forms.js)
+      if (!isPatch) await PcForms.tookDrug(this.object);
     });
 
     html.find(".resetMedical").click(async (ev) => {
@@ -2426,6 +2430,7 @@ export class ActorSheetFFG extends FFGActorSheet {
             speaker: { alias: this.actor.name },
             content: `<i>${game.i18n.localize("SWFFG.MedicalItemUse")} ${itemName} #${newUses} (${woundsHealing})</i>`,
           });
+          if (medicalType == 1) await PcForms.tookDrug(this.actor);
         }
       });
 
@@ -5063,7 +5068,7 @@ export class ActorSheetFFG extends FFGActorSheet {
   }
 
   /** Number of dots on the Death Tracker. */
-  static DEATH_TRACKER_SIZE = 3;
+  static DEATH_TRACKER_SIZE = DEATH_TRACKER_SIZE;
 
   /**
    * The Death Tracker's marks, one boolean per dot, read from flags.starwarsffg.deathTracker. A flag
@@ -5073,8 +5078,7 @@ export class ActorSheetFFG extends FFGActorSheet {
    * @returns {boolean[]}
    */
   static deathTrackerMarks(actor) {
-    const stored = actor?.getFlag?.("starwarsffg", "deathTracker");
-    return Array.from({ length: ActorSheetFFG.DEATH_TRACKER_SIZE }, (_, i) => Array.isArray(stored) && stored[i] === true);
+    return deathMarks(actor);
   }
 
   /**

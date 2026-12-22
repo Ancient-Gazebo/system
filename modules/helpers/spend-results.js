@@ -23,7 +23,7 @@
  * spender, limited to what they own. Requests travel over the system socket.
  */
 import PopoutEditor from "../popout-editor.js";
-import WeaponQualities from "./weapon-qualities.js";
+import WeaponQualities, { CRIT_ACTIVATION_MAX } from "./weapon-qualities.js";
 import TwoWeapon, { SECOND_CRIT_OPTION } from "./two-weapon.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { NEXT_CHECK, STATUS, applyNextCheckLocal, nextCheckCount, statusLabel, strainTrack } from "./status-effects.js";
@@ -34,12 +34,15 @@ import TalentOptions from "./talent-options.js";
 import TalentCombat from "./talent-combat.js";
 import TalentActions from "./talent-actions.js";
 import TalentAttacks from "./talent-attacks.js";
+import SharedMemories from "./shared-memories.js";
 import PassedDice, { NEXT_CHARACTER } from "./passed-dice.js";
 import { FFGFormApplication } from "../apps/ffg-form-application.js";
 import TalentReactions from "./talent-reactions.js";
+import PcAbilities from "./pc-abilities.js";
 import ItemRules from "./item-rules.js";
 import ItemDamage from "./item-damage.js";
 import WeaponAmmo from "./weapon-ammo.js";
+import Sunder from "./sunder.js";
 
 const { ApplicationV2 } = foundry.applications.api;
 
@@ -403,6 +406,7 @@ export default class SpendResults {
           // Tenacious: a Critical costs the target's ranks more advantage (helpers/talent-attacks.js)
           // Cybernetic Frailty on the target lowers the Critical rating, never below 1 (helpers/item-rules.js)
           costs: ram ? { triumph: 1 } : { advantage: Math.max(1, attack.crit + ItemRules.incomingCritRating(targetActor)) + (TalentCombat.enabled ? TalentAttacks.critCost(targetActor) : 0), triumph: 1 },
+          max: CRIT_ACTIVATION_MAX,
         });
       }
       // breaking an improvised weapon with threat (helpers/improvised-weapons.js)
@@ -445,6 +449,8 @@ export default class SpendResults {
     );
     // Exceed Specifications: the GM's threat on the item it pushed (helpers/talent-options.js)
     options.push(...TalentOptions.spendOptions(message));
+    // Shared Memories: a Despair ends it on the weapon that rolled (helpers/shared-memories.js)
+    options.push(...SharedMemories.spendOptions(message));
     // tier B: Feint, Suppressing Fire, Nowhere is Safe, Most Impressive, ... (helpers/talent-attacks.js)
     if (TalentCombat.enabled) {
       options.push(
@@ -467,6 +473,8 @@ export default class SpendResults {
         })
       );
     }
+    // the player characters' unique abilities and flaws (helpers/pc-abilities.js)
+    options.push(...PcAbilities.spendOptions(message, { attack, roller: this.rollerActor(message), history: this.state(message).history.map((entry) => entry.option) }));
     // the GM's spends that crafted items and droids bring (helpers/item-rules.js)
     options.push(...ItemRules.spendOptions(message, { roller: this.rollerActor(message), attack }));
     options.push(...this.customOptions());
@@ -486,6 +494,13 @@ export default class SpendResults {
     const automation = option?.automation;
     // once per encounter (helpers/two-weapon.js)
     if (automation?.type === "gunsBlazingImproved") return TwoWeapon.gunsBlazingImprovedBlocked(this.rollerActor(message));
+    // a vehicle the attack does not damage cannot be Sundered (helpers/sunder.js). With several targets the option
+    // stays open while any of them can be; Sunder.strike refuses the one that cannot, uncharged
+    if (automation?.type === "quality" && automation.quality === "sunder") {
+      const context = WeaponQualities.attackContext(message, automation.weapon);
+      const reasons = this.targetChoices(message, "target").map((choice) => Sunder.blocked(message, choice.actor, context));
+      return reasons.length && reasons.every(Boolean) ? reasons[0] : null;
+    }
     if (automation?.type !== "strain") return null;
     const roller = this.targetChoices(message, "self")[0];
     if (!roller) return game.i18n.localize("SWFFG.Spend.Errors.NoRoller");
@@ -657,8 +672,10 @@ export default class SpendResults {
     if (automation.type === "twoWeaponHit" || automation.type === "gunsBlazingImproved") return TwoWeapon.automate(message, automation, this.rollerActor(message));
     if (automation.type === "improvisedBreak") return ImprovisedWeapons.breakFromSpend(message);
     if (automation.type === "exceedSpecs") return TalentOptions.automate(message, automation);
+    if (automation.type === "sharedMemories") return SharedMemories.automate(automation);
     if (automation.type === "assassinate") return TalentCombat.automate(message, automation, target);
     if (String(automation.type).startsWith("ir-")) return ItemRules.automate(message, automation, target, this.rollerActor(message), this.rollerToken(message));
+    if (String(automation.type).startsWith("ua-")) return PcAbilities.automate(message, automation, target, this.rollerActor(message));
     if (String(automation.type).startsWith("tr-")) return TalentReactions.automate(message, automation, target, this.rollerActor(message));
     if (String(automation.type).startsWith("tb-")) return TalentAttacks.automate(message, automation, target, this.rollerActor(message), this.rollerToken(message));
     if (["willbreaker", "willbreakerImproved", "masterOfArmsAction", "masterOfArmsMalfunction"].includes(automation.type)) return TalentActions.automate(message, automation, target, this.rollerActor(message));

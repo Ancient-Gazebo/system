@@ -105,31 +105,36 @@ export default class DestinySession {
     };
   }
 
-  /** @returns {?string} localized text when the side has no point to spend, else null */
-  static emptyReason(side) {
-    return this.pool()[side] < 1 ? game.i18n.format("SWFFG.DestinySession.Errors.NoDestiny", { side: this.poolLabel(side) }) : null;
+  /** @returns {?string} localized text when the side does not hold `count` points to spend, else null */
+  static emptyReason(side, count = 1) {
+    const points = this.pool()[side];
+    if (points >= count) return null;
+    if (points < 1) return game.i18n.format("SWFFG.DestinySession.Errors.NoDestiny", { side: this.poolLabel(side) });
+    return game.i18n.format("SWFFG.DestinySession.Errors.TooFew", { side: this.poolLabel(side), count, points });
   }
 
-  /** @returns {{light: number, dark: number}} the pool once a point from this side has flipped */
-  static afterSpend(side, pool = this.pool()) {
-    return { ...pool, [side]: pool[side] - 1, [POOL[side].flipTo]: pool[POOL[side].flipTo] + 1 };
+  /** @returns {{light: number, dark: number}} the pool once `count` points from this side have flipped */
+  static afterSpend(side, pool = this.pool(), count = 1) {
+    return { ...pool, [side]: pool[side] - count, [POOL[side].flipTo]: pool[POOL[side].flipTo] + count };
   }
 
   /**
-   * Spend one point from a side: it flips to the other. GM only; the caller has checked there is one.
+   * Spend points from a side: they flip to the other. GM only; the caller has checked they are there.
    * @param {"light"|"dark"} side
+   * @param {number} [count=1]
    * @returns {Promise<{light: number, dark: number}>} the pool afterwards
    */
-  static async spend(side) {
-    const after = this.afterSpend(side);
+  static async spend(side, count = 1) {
+    const after = this.afterSpend(side, this.pool(), count);
     await game.settings.set("starwarsffg", POOL.light.setting, after.light);
     await game.settings.set("starwarsffg", POOL.dark.setting, after.dark);
     return after;
   }
 
   /** "Light Destiny Point spent. Pool: 1 Light, 2 Dark." */
-  static spentText(side, pool) {
-    return game.i18n.format("SWFFG.DestinySession.Spent", {
+  static spentText(side, pool, count = 1) {
+    return game.i18n.format(count > 1 ? "SWFFG.DestinySession.SpentSeveral" : "SWFFG.DestinySession.Spent", {
+      count,
       side: this.poolLabel(side),
       light: pool.light,
       dark: pool.dark,

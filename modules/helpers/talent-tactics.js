@@ -314,6 +314,9 @@ function warnBand(actor, token, band) {
   if (own && token && !tokensNear(own, { side: "any", band }).includes(token)) ui.notifications.warn(t("Errors.Range", { name: token.name, band: game.i18n.localize(`SWFFG.TalentActions.Band.${band}`) }));
 }
 
+/** House rule: Inspiring Rhetoric once per encounter out of combat, freely in a fight. */
+const rhetoricPeriod = () => (activeCombat()?.started ? null : "encounter");
+
 const CHECKS = {
   // key: [talent, skills, difficulty, period]
   inspiringRhetoric: ["Inspiring Rhetoric", ["Leadership"], 2, null],
@@ -384,7 +387,7 @@ export default class TalentTactics {
     const action = (key, talent, icon, period = null, extra = {}) => has(talent) && entry(key, talent, icon, { action: true, ...(period ? { used: used(talent, period) } : {}), ...extra });
     const maneuver = (key, talent, icon, period = null, extra = {}) => has(talent) && entry(key, talent, icon, { maneuver: true, ...(period ? { used: used(talent, period) } : {}), ...extra });
 
-    action("inspiringRhetoric", "Inspiring Rhetoric", "fa-solid fa-bullhorn");
+    action("inspiringRhetoric", "Inspiring Rhetoric", "fa-solid fa-bullhorn", rhetoricPeriod());
     action("scathingTirade", "Scathing Tirade", "fa-solid fa-comment-slash");
     action("fieldCommander", "Field Commander", "fa-solid fa-flag");
     action("inspiringLeadership", "Inspiring Leadership", "fa-solid fa-star-of-life");
@@ -436,7 +439,8 @@ export default class TalentTactics {
   static async run(actor, fullKey, pilot = {}) {
     const key = String(fullKey).replace(/^tc-/, "");
     const spendManeuver = pilot.spendManeuver ?? (async () => true);
-    const check = CHECKS[key];
+    let check = CHECKS[key];
+    if (key === "inspiringRhetoric") check = [...check.slice(0, 3), rhetoricPeriod()];
     const roll = (extra = {}) => rollTalentCheck(actor, { key: fullKey, talent: check[0], skills: check[1], difficulty: check[2], period: check[3], pilot, ...extra });
 
     if (check) {

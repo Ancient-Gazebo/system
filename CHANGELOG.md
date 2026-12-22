@@ -32,6 +32,66 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`5.0.28`
+* New:
+  * More of the table's house rules:
+    * A weapon's Critical rating can be triggered at most six times on one attack, so +50 to the roll. Lethal Blows, Vicious and earlier injuries still add to that. Each weapon of a Two-Weapon attack has its own six.
+    * Sunder: a player character or nemesis can suffer strain to keep the item whole. Spend Results no longer damages their item at once; a chat card asks, and the owner or the GM answers. It costs 1 strain the first time in an encounter and one more each time after.
+    * Sunder: a vehicle can only be Sundered by an attack that damages it, and Sunder now picks from the vehicle's own weapons (it used to find nothing). Both Sunder rules switch off in Configure Settings, Table Tools (Sunder Rules).
+    * Precision Strike: each Critical Injury can be chosen once per encounter by the same character. The target's Durable, Tenacious and items that lower Critical Injuries come off the chosen injury's highest number, which can turn it into a lesser one.
+    * Inspiring Rhetoric can be used once per encounter out of combat. In a fight it is not limited.
+    * Flashback: a button in a player character's Character Pilot. It takes 2 or more strain and, if ticked, a Destiny Point, and posts what was prepared. Switched off with Flashbacks in Table Tools.
+    * Surrender and Sacrifice: when a player character's wounds pass their threshold, a chat card gives the choice to the player (or the GM).
+      * Go Down rolls the Critical Injury. The card stays open until the injury lands.
+      * Surrender: no Critical Injury, Unconscious until the encounter ends even if healed, and one dark side Destiny Point flips to light. The character comes to once the encounter is over and they are healed within their threshold, or at the start of the next one, which heals them to half their threshold.
+      * Sacrifice: the player writes what the deed accomplishes and whether the character may be brought back. The GM closes it with Deed Done, which marks them Defeated. Brought Back can be used once per character.
+    * Dying: The End is Nigh and Dead kill a player character only the third time either is suffered, counted on the Death Tracker. Dead fills a dot by itself; for The End is Nigh the player counts it or lets it play out by the rules, without a dot. An injury that does kill offers Sacrifice. For a nemesis the GM gets a private card to count it. An injury that a talent replaces or cancels (Precision Strike, Stronger Than Flesh) gives its dot back; healing one does not.
+    * All of this switches off with Surrender, Sacrifice and Dying in Table Tools. Falls and other hazards leave the Critical Injury for going down to the card, with a long fall's bonus.
+    * Anti-Vehicle: a Sheet Option on personal weapons. Against a vehicle the weapon deals its damage divided by 10, rounded up, as vehicle damage, and Armour comes off that. Any Missile Tube (the Jetpack Missile Tube too) and weapons with Anti-Vehicle in their name have it without ticking anything.
+  * The NPC Generator has a Randomize panel. Pick a role (Soldier, Sniper, Medic, Bounty Hunter and nine more), a power level from 1 to 5 and any add-ons (Imperial, Rebel, Underworld, Droid, Low-Tech, Veteran, ...), and it fills the window in: species, characteristics, skills, talents, equipment, thresholds and a name. The role and power tables are based on the generator in the original system's 2.1.0.
+    * Everything stays editable. The dice beside a section rolls only that section, the lock keeps it as it is, and Undo Roll goes back. Items you picked yourself are never replaced, and a name or species you set by hand locks itself.
+    * It uses the world's own skill list, picks World Items before compendium ones, and only gives equipment that suits the role. Items without any OggDude tags (a table's own creations) are never picked at random.
+    * A species is optional: lock Species while it says (No Species) and rolled NPCs get none.
+    * Name Lists (GM) changes the words names are made from, for the role, its add-ons or one species.
+    * Abilities and Force powers are not rolled; a Force user gets a Force rating and Force talents.
+  * An NPC can be given a species in the generator. It adds the species with its abilities, talents and silhouette, and leaves the characteristics and thresholds as set. Minions, which cannot hold a species, get its abilities, talents and silhouette.
+  * Max Rarity and No Restricted in the generator's item browser. Randomize keeps to them too.
+  * GM Destiny: a GM window for the table's rules on spending Destiny Points for NPCs. Open it from the token controls, the destiny tracker's menu or the Combat Carousel, whose button lights up when a player character's turn ends.
+    * At the end of a player character's turn: a rival attacks (1 point) or a nemesis does (2), an NPC takes a maneuver (1), uses a Force power that is not an attack (2), or makes a check to end an effect it is under (1). Burn and Ensnare cannot be ended this way. At any other time the window asks before going ahead.
+    * At any time: Winded, Knocked Senseless, The End is Nigh or Dead is taken off an NPC (2 points), with the Defeated mark if you want.
+    * The points flip from dark to light and a chat line says what they bought. Closing a roll dialog without rolling costs nothing. The NPC keeps the action and maneuvers of its own turn.
+    * It can be switched off in Configure Settings, Table Tools (GM Destiny Spends).
+  * Four unique abilities work by themselves (part of Talent Automation), for any character with an ability of that name:
+    * Shared Memories: equipping a weapon in combat, or attacking for the first time in an encounter with one already in hand, offers Mechanics for its rolls with the weapon's own characteristic, for 2 strain or as a maneuver. The weapon shows a badge while it lasts and goes back to its own skill when the encounter ends. It can be on several weapons at once; a Despair in Spend Results ends it on the weapon that rolled and deals 3 strain.
+    * Voice In My Head: the GM right-clicks one of the character's roll cards and adds a Despair, once per encounter. The result changes with it, and the Despair can be spent. A reroll of the card does not keep it.
+    * Clérisseau Ingenuity (or Personal Customizations): Add Hard Point in the menu of the character's own weapons and armour rolls a Daunting Mechanics check; a success adds a hard point, twice per item at most. The sheet shows 1/2 or 2/2 beside HP. In anyone else's hands, attachments that need those hard points do nothing and are marked on the sheet.
+    * Knick Knacks: a line on the Crafting Wizard's Finish step (needs Crafting Wizard 0.5.31, which also offers Add Hard Point after a craft and in its Repair window).
+  * Characteristic Special Abilities work from the Character Pilot (part of Talent Automation). A characteristic of 3 or more gives one use per session, and one more for each rating above 3; everything in that characteristic's list draws on the same uses. Entries that say once per session keep that limit of their own. A new session (Request Destiny Roll or Start New Session) gives the uses back.
+    * Brawn's boost dice are a tick box in the roll dialog. Agility's "the attack misses" and Willpower's "one below" also show on the card after the damage is applied.
+    * With no uses left, players are refused and the GM is asked.
+  * The other characters' unique abilities and flaws work by themselves too, found by name on any character:
+    * In the roll dialog's Talents panel: Power Allocation, Personalized Rig, Everyone Has A Tell, Menacing Stare, A True Professional, Shift Never Ends, Brute Strength, Technological Incompatibility, Find The Manual, Double Agent, Edith's Insight and Been Around The Block (for an ally or himself).
+    * On attacks: Harmless (2 strain, or 2 wounds for attackers without strain), Antique Safeguards, Hunter-Killer Training, Custom Arsenal, Dual Purpose, Magical Imbalance's fear, and Get Away From da Boss!, which blocks attacks on the guarded one outright.
+    * After the damage: Swing 'Em Right Round (the body swung is hurt too), Been Around The Block's Direct, Blood Drain.
+    * In the Character Pilot: Cybernetic Face, Strength of the Ancients (rooted works with either form), Blood Drain and its drug, Nature's Bounty, Antique Overdrive Emitter, Celestial Heritage, Vehicle Uplink, Shift Never Ends, Tell Your Mother I Said..., Dual Purpose, Custom Arsenal, Hunter-Killer Training, Double Agent's suspicion, Edith's Insight, Personalized Rig.
+    * Force checks: Blank's two boosts, Gadencian Training's light pip and its free dark one.
+    * Spend Results: Inadequate Hardware (1 strain or 1 wound per threat), Dual Purpose, Tell Your Mother I Said...
+    * A new session posts a card with a button for each character it may concern: Nature's Bounty (leftover fruits spoil, three new ones grow) and a missed blood drug (2 strain, 2 setback until it is taken). Nothing happens unless its button is pressed, so nobody pays for a session they did not play. The same two are in the Character Pilot, where the missed drug can also be cleared.
+    * Blood Drain holds six charges at most and drains each body once per session (a minion group once per minion lost); the GM can go on anyway. Dual Purpose needs two copies of the same weapon, a renamed copy included.
+    * An answered button on a reaction card now goes from everyone's chat at once.
+    * Where a character already has a modifier ability for one of these ("Cybernetic Face (Name)", "Ancients (Large Modifier)", "Crippling Sickness (Setback Modifier)"), the Pilot switches that ability on and off instead of adding its own numbers, so nothing counts twice.
+    * Magical Ordnance, Poisoner's Craft, Incapacitation Protocols and Find The Manual's directives need Crafting Wizard 0.5.33.
+* Changed:
+  * The generator's totals now count what picked talents add (Toughened, Grit, Enduring, Force Rating) and what equipped items add besides armour's soak and defence (Defensive, Deflection, a power armour's Brawn), as the created NPC's sheet does.
+* Fixes:
+  * Deflection on nine shields (Cortosis Shield, Riot Shield, Kyuzo War Shield, ...) gave melee defence instead of ranged defence. Correcting a quality's modifier left the old one applied under the hood; it now follows the correction.
+  * Weapons dragged from an imported compendium gave no Defensive or Deflection at all. They now do as soon as they are equipped.
+  * Weapons and armour already in the Items directory or on characters are repaired once, when a GM first opens the world on this version (listed in the console). NPCs only have wrongly applied qualities corrected; missing ones are not added, since an imported stat block's defence already counts them. `game.ffg.repairModifierEffectTargets()` runs it again.
+  * Repairing an item (without the Crafting Wizard) and a crafted weapon's Jarring flaw counted a Triumph's success and a Despair's failure twice: a tie with a Triumph passed, and one net success with a Despair failed. The Crafting Wizard had the same mistake in its repair, cybernetic install, talisman and Reverse Engineering checks, fixed in its 0.5.32.
+  * A talent marker on someone who was not in the initiative tracker (an ally guarded with Body Guard) never ended. It now ends at the right turn, and with the encounter.
+  * A character with an ability named "Antique Overdrive ..." or "Antique Pilot" was taken for an antique droid (automatic Critical from Ion, no Medicine).
+  * An OggDude import with Skills ticked beside Gear, Armor or Item Attachments lost every plain skill modifier: Hologoggles and holocrons gave no career skill, Cybernetic Eyes no Vigilance and Perception, and attachment mods showed a raw key ("PERC"). Only the skill's name was left in the description. Importing the same data set again puts them back; Review Updates then lists the copies.
+
 `5.0.27`
 * New:
   * Career Powers, from the reSpecialized Project (Configure Settings > Table Tools, on by default). Force-sensitive careers and specializations list Force powers:

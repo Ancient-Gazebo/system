@@ -50,6 +50,7 @@ import TalentChecks from "./talent-checks.js";
 import TalentAttacks from "./talent-attacks.js";
 import TalentTactics from "./talent-tactics.js";
 import TalentReactions from "./talent-reactions.js";
+import PcAbilities from "./pc-abilities.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { NEXT_CHECK, findStatusEffect, strainTrack } from "./status-effects.js";
 import { activeCombat } from "./combat-turns.js";
@@ -100,6 +101,9 @@ function skillKind(skill) {
 export function marker(actor, key) {
   return actor?.effects?.find?.((effect) => !effect.disabled && effect.flags?.starwarsffg?.tool === key) ?? null;
 }
+
+/** Precision Strike: the injuries an actor has chosen with it this encounter, `{period, names}` (house rule: each once). */
+const PRECISION_FLAG = "precisionStrikes";
 
 /** The user's targets other than the roller itself. */
 export function targetsOf(actor) {
@@ -308,6 +312,8 @@ export default class TalentCombat {
       // tiers C and D: markers and passives around any check (helpers/talent-tactics.js, talent-reactions.js)
       TalentTactics.situation(actor, weapon, kind, targets, skill, out);
       TalentReactions.situation(actor, weapon, kind, targets, skill, out);
+      // the player characters' unique abilities (helpers/pc-abilities.js)
+      PcAbilities.situation(actor, weapon, kind, targets, skill, out);
 
       const empty = !TalentTactics.anything(out) && !out.testOfMettle && !out.upgrade && !out.upgradeDifficulty && !out.downgrade && !out.failure && !out.boost && !out.defence && !out.lowBlow && !out.hotSwap && !out.finishTheFight && !out.damage && !out.persistent && !out.pierce && !out.dodges.length && !out.consumeTargets.length && !out.consumeOwn.length && !out.lines.length && !out.warnings.length;
       return empty ? null : out;
@@ -466,7 +472,9 @@ export default class TalentCombat {
    * Do No Harm: an attack at someone under it. A player is stopped; the GM is warned and may go on.
    * @returns {Promise<boolean>} whether the attack may be made
    */
-  static async mayAttack(actor, item) {
+  static async mayAttack(actor, item, skillName = null) {
+    // Antique Safeguards, Get Away From da Boss!, Harmless, Hunter-Killer Training (helpers/pc-abilities.js)
+    if (!(await PcAbilities.mayAttack(actor, item, skillName))) return false;
     if (!this.enabled || item?.type !== "weapon") return true;
     const protectedTargets = targetsOf(actor).filter((token) => marker(token.actor, MARK.doNoHarm));
     if (!protectedTargets.length) return true;
@@ -639,7 +647,20 @@ export default class TalentCombat {
     card.append(button);
   }
 
-  /** Change an applied Critical Injury to an Easy (or Average) one for strain. */
+  /** The injuries (slugs) an actor has already chosen with Precision Strike this encounter. */
+  static _precisionUsed(actor) {
+    const record = actor?.flags?.starwarsffg?.[PRECISION_FLAG];
+    if (!TalentUses.enabled || record?.period !== TalentUses.period("encounter")) return [];
+    return Array.isArray(record.names) ? record.names : [];
+  }
+
+  /**
+   * Change an applied Critical Injury to an Easy (or Average, Hard) one for strain.
+   *
+   * House rules for Precision Strike: each injury can be chosen once per encounter, and the target's Durable and the
+   * like come off the chosen injury's highest number afterwards, which may make it a lesser one. One in a Million is
+   * its own talent and has neither.
+   */
   static async precisionStrike(message) {
     const offer = this._precision(message);
     if (!offer) return;
@@ -664,7 +685,12 @@ export default class TalentCombat {
     const all = new Map();
     for (const tier of tiers) for (const item of optionsFor(tier)) all.set(item.uuid, item);
     if (!all.size) return ui.notifications.warn(t("Precision.NoCrits"));
-    const critSelect = `<div class="form-group"><label>${escapeHTML(t("Precision.Result"))}</label><select name="crit">${[...all.values()].map((item) => `<option value="${escapeHTML(item.uuid)}">${escapeHTML(item.name)} (${"[DI]".repeat(Number(item.system?.severity) || 0) || "-"})</option>`).join("")}</select></div>`;
+    const chosenBefore = this._precisionUsed(attacker);
+    const spent = (item) => chosenBefore.includes(slug(item.name));
+    // One in a Million may still pick any of them
+    const closed = (item) => spent(item) && !game.user.isGM && !tiers.some((tier) => tier.value === "million");
+    if ([...all.values()].every(closed)) return ui.notifications.warn(t("Precision.AllUsed"));
+    const critSelect = `<div class="form-group"><label>${escapeHTML(t("Precision.Result"))}</label><select name="crit">${[...all.values()].map((item) => `<option value="${escapeHTML(item.uuid)}" ${closed(item) ? "disabled" : ""}>${escapeHTML(item.name)} (${"[DI]".repeat(Number(item.system?.severity) || 0) || "-"})${spent(item) ? ` - ${escapeHTML(t("Precision.ChosenBefore"))}` : ""}</option>`).join("")}</select></div>`;
     const chosen = await DialogV2.prompt({
       window: { title: t("Precision.Title", { name: data.target?.targetName ?? target.name }) },
       classes: ["dialog", "starwarsffg"],
@@ -676,18 +702,38 @@ export default class TalentCombat {
     const tier = tiers.find((entry) => entry.value === chosen.tier);
     const item = all.get(chosen.crit);
     if (!tier || !item || !tier.severity.includes(Number(item.system?.severity) || 0)) return ui.notifications.warn(t("Precision.WrongTier"));
+    const precision = tier.value !== "million";
+    if (precision && spent(item) && !game.user.isGM) return ui.notifications.warn(t("Precision.OncePerEncounter", { crit: item.name }));
+
+    // what the target takes off, from the chosen injury's highest number
+    const { ApplyCrit } = await import("./apply-crit.js");
+    const highest = Number(item.system?.max) || 0;
+    const reduction = precision && highest > 0 ? ApplyCrit.critReduction(target) : 0;
+    const total = Math.max(1, highest - reduction);
+    let final = item;
+    let stopped = false;
+    if (reduction > 0) {
+      stopped = TalentAttacks.unstoppable(target, total);
+      const roller = await TalentAttacks._roller("criticalinjury");
+      const table = roller._resolveApplyTable();
+      final = (table ? await roller._resolveTableCritical(table, total) : null) ?? item;
+    }
 
     // the crit the roll applied comes off, the chosen one goes on
     const applied = target.items.filter((owned) => owned.type === "criticalinjury" && owned.flags?.starwarsffg?.critContext?.sourceMessageId === data.sourceMessageId && owned.name === data.applied.name);
     const old = applied.at(-1);
-    if (old) await applyToTargetActor(target, { type: "heal-crit", itemIds: [old.id] });
-    const ok = await CriticalRollerFFG.applyCriticalTo(target.uuid, item, data.sourceMessageId);
-    if (!ok) return;
+    if (old) await applyToTargetActor(target, { type: "heal-crit", itemIds: [old.id], undone: true });
+    if (!stopped && !(await CriticalRollerFFG.applyCriticalTo(target.uuid, final, data.sourceMessageId))) return;
     const track = await chargeStrain(attacker, tier.strain);
     if (tier.value === "average") await stampUse(attacker, "Precision Strike (Improved)", "round");
     if (tier.talent) await stampUse(attacker, tier.talent, "session");
+    if (precision && TalentUses.enabled && attacker.isOwner) {
+      await attacker.update({ [`flags.starwarsffg.${PRECISION_FLAG}`]: { period: TalentUses.period("encounter"), names: [...new Set([...chosenBefore, slug(item.name)])] } });
+    }
     if (message.isOwner) await message.update({ "flags.starwarsffg.criticalRoller.precisionUsed": true });
-    await postLines([t(track === "wounds" ? "Precision.DoneWounds" : "Precision.Done", { name: attacker.name, target: target.name, from: data.applied.name, to: item.name, count: tier.strain })], { speaker: ChatMessage.getSpeaker({ actor: attacker }), icon: "fa-solid fa-crosshairs" });
+    const lines = [t(track === "wounds" ? "Precision.DoneWounds" : "Precision.Done", { name: attacker.name, target: target.name, from: data.applied.name, to: item.name, count: tier.strain })];
+    if (reduction > 0) lines.push(t(stopped ? "Precision.ReducedToNothing" : final.name === item.name ? "Precision.ReducedSame" : "Precision.Reduced", { target: target.name, count: reduction, from: highest, to: total, crit: final.name }));
+    await postLines(lines, { speaker: ChatMessage.getSpeaker({ actor: attacker }), icon: "fa-solid fa-crosshairs" });
   }
 
   /* -------------------------------------------- */
@@ -702,7 +748,7 @@ export default class TalentCombat {
     const used = (talent, kind) => TalentUses.enabled && TalentUses.used(actor, slug(talent), kind);
     if (ranks("Dodge") > 0) out.push({ key: "dodge", talent: "Dodge", label: t("Pilot.Dodge"), icon: "fa-solid fa-person-running", active: !!marker(actor, MARK.dodge), tooltip: t("Pilot.DodgeHint") });
     if (ranks("Coordination Dodge") > 0) out.push({ key: "coordinationDodge", talent: "Coordination Dodge", label: t("Pilot.CoordinationDodge"), icon: "fa-solid fa-feather", active: !!marker(actor, MARK.coordinationDodge), tooltip: t("Pilot.CoordinationDodgeHint") });
-    if (ranks("Body Guard") > 0) out.push({ key: "bodyGuard", talent: "Body Guard", label: t("Pilot.BodyGuard"), icon: "fa-solid fa-user-shield", used: used("Body Guard", "round"), maneuver: true, tooltip: t("Pilot.BodyGuardHint") });
+    if (PcAbilities.bodyGuardRanks(actor) > 0) out.push({ key: "bodyGuard", talent: "Body Guard", label: t("Pilot.BodyGuard"), icon: "fa-solid fa-user-shield", used: used("Body Guard", "round"), maneuver: true, tooltip: t("Pilot.BodyGuardHint") });
     if (ranks("Precise Aim") > 0) out.push({ key: "preciseAim", talent: "Precise Aim", label: t("Pilot.PreciseAim"), icon: "fa-solid fa-bullseye", used: used("Precise Aim", "round"), maneuver: true, active: !!marker(actor, MARK.preciseAim), tooltip: t("Pilot.PreciseAimHint") });
     if (ranks("Finish the Fight") > 0) out.push({ key: "finishTheFight", talent: "Finish the Fight", label: t("Pilot.FinishTheFight"), icon: "fa-solid fa-hand-fist", active: !!marker(actor, MARK.finishTheFight), tooltip: t("Pilot.FinishTheFightHint") });
     return out;
@@ -738,7 +784,7 @@ export default class TalentCombat {
         // a person to stand in front of: never a vehicle token
         const allies = own ? tokensNear(own, { side: "ally", band: "engaged" }).filter((token) => token.actor && token.actor.type !== "vehicle") : [];
         if (!allies.length) return ui.notifications.warn(t("Errors.NoEngagedAlly"));
-        const max = talentRanks(actor, "Body Guard");
+        const max = PcAbilities.bodyGuardRanks(actor);
         const picked = await askChoices({
           title: "Body Guard",
           hint: t("Ask.BodyGuard"),
@@ -753,7 +799,7 @@ export default class TalentCombat {
         const track = await chargeStrain(actor, count);
         await applyToTargetActor(ally.actor, {
           type: "status",
-          status: { key: MARK.bodyGuard, name: t("Marker.BodyGuard", { name: actor.name, count }), img: IMG.bodyGuard, untilNextTurnStart: true, turnOf: actor.uuid, flags: { incomingUpgrades: count, guard: actor.uuid, guardName: actor.name, ...outOfCombatLifetime() } },
+          status: { key: MARK.bodyGuard, name: t("Marker.BodyGuard", { name: actor.name, count }), img: IMG.bodyGuard, untilNextTurnStart: true, turnOf: actor.uuid, flags: { incomingUpgrades: count, guard: actor.uuid, guardName: actor.name, ...PcAbilities.guardFlags(actor, ally.actor), ...outOfCombatLifetime() } },
         });
         await stampUse(actor, "Body Guard", "round");
         return postLines([t(track === "wounds" ? "Done.BodyGuardWounds" : "Done.BodyGuard", { name: actor.name, ally: ally.name, count })], { speaker: ChatMessage.getSpeaker({ actor }), icon: "fa-solid fa-user-shield" });

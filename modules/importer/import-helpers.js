@@ -247,9 +247,13 @@ export default class ImportHelpers {
       });
     }
     const cachePack = async (packid) => {
+      // Only a compendium of the type asked for. The cache is shared, and a run that imports Skills fills it
+      // with their journal entries: a "+1 Vigilance" modifier (key VIGIL) then found the skill's journal entry
+      // instead of being read as a skill, and the item came out with a line of text and no modifier.
+      const pack = game.packs.get(packid);
+      if (pack?.documentName !== type) return undefined;
       if (!CONFIG.temporary[packid]) {
-        const pack = await game.packs.get(packid);
-        if (pack.documentName === type && !pack.locked) {
+        if (!pack.locked) {
           CONFIG.logger.debug(`Caching pack content ${packid}`);
           CONFIG.temporary[packid] = {};
 

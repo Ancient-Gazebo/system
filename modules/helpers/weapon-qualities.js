@@ -29,8 +29,15 @@ import { escapeHTML } from "./html.js";
 import TalentAutomation from "./talent-automation.js";
 import TalentTactics from "./talent-tactics.js";
 import ItemRules from "./item-rules.js";
-import ItemDamage from "./item-damage.js";
+import { workingAttachments } from "./working-attachments.js";
 import CreatureSize from "./creature-size.js";
+import Sunder from "./sunder.js";
+
+/**
+ * House rule: how often one attack may trigger a weapon's Critical rating. The first gives the Critical, each further
+ * one +10 on its roll, so +50 at most (Lethal Blows, Vicious and earlier injuries are on top).
+ */
+export const CRIT_ACTIVATION_MAX = 6;
 
 /**
  * Canonical quality keys and the names they are recognised by.
@@ -179,7 +186,7 @@ export default class WeaponQualities {
     };
     // a quality switched off on the weapon itself (Delicate Circuits while damaged) does nothing
     for (const mod of system.itemmodifier ?? []) if (mod?.system?.active !== false) visit(mod);
-    for (const attachment of system.itemattachment ?? []) {
+    for (const attachment of workingAttachments(item)) {
       for (const mod of attachment?.system?.itemmodifier ?? []) {
         if (mod?.system?.active) visit(mod);
       }
@@ -416,9 +423,9 @@ export default class WeaponQualities {
     // Blast's damage is dealt from the card's Apply Blast button (helpers/blast.js)
     if (key === "blast") return { summary: summary(context.hit ? "Summary" : "SummaryMiss") };
     if (key === "guided") return { summary: summary() };
-    // Sunder: one of the target's items, picked, one step (helpers/item-damage.js)
+    // Sunder: one of the target's items, picked, one step - or a card asking whether it is resisted (helpers/sunder.js)
     if (key === "sunder") {
-      const result = target?.actor ? await ItemDamage.fromSpend(message, "target", target) : null;
+      const result = await Sunder.strike(message, target, context);
       return { summary: result?.summary ?? summary() };
     }
 
@@ -436,6 +443,7 @@ export default class WeaponQualities {
           statusId: STATUS.burning,
           name: game.i18n.format("SWFFG.Spend.Quality.burn.EffectName", data),
           rounds: rank,
+          flags: { quality: key },
         });
         break;
       case "concussive":
@@ -450,7 +458,8 @@ export default class WeaponQualities {
         await applyStatus({ statusId: STATUS.disoriented, rounds: rank });
         break;
       case "ensnare":
-        await applyStatus({ statusId: STATUS.immobilized, rounds: rank });
+        // flagged: a GM's Destiny Point cannot contest it (apps/gm-destiny.js)
+        await applyStatus({ statusId: STATUS.immobilized, rounds: rank, flags: { quality: key } });
         break;
       case "knockdown":
         await applyStatus({ statusId: STATUS.prone });

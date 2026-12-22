@@ -9,6 +9,7 @@ import { AE_MODES } from "../config/ffg-active-effect-modes.js";
 import { preparedSystemCopy } from "../datamodels/sheet-data.js";
 import { careerSkillChanges } from "../helpers/skill-keys.js";
 import { normalizeOggDudeBreaks } from "../helpers/oggdude-markup.js";
+import WeaponAmmo from "../helpers/weapon-ammo.js";
 
 /**
  * Extend the basic Item with some very simple modifications.
@@ -446,6 +447,15 @@ export class ItemFFG extends ItemBaseFFG {
       record(stat, name, value);
     };
 
+    // Defence granted as the wearer's own Melee / Ranged Defence (Deflective Plating, a shield quality).
+    // Armour shows one figure, so the larger of the two counts, once. Display only: the character gets
+    // each through its Active Effect.
+    const statDefence = (source, mods = []) => {
+      const [melee, ranged] = ["Defence-Melee", "Defence-Ranged"]
+        .map((key) => Number(ModifierHelpers.getCalculatedValueFromCurrentAndArray(source, mods, key, "Stat")) || 0);
+      return Math.max(melee, ranged);
+    };
+
     // perform localisation of dynamic values
     switch (this.type) {
       case "weapon":
@@ -598,6 +608,7 @@ export class ItemFFG extends ItemBaseFFG {
             // which are already counted below - so the armour's own sheet shows what the wearer gets
             apply(data.soak, modifier.name, ModifierHelpers.getCalculatedValueFromCurrentAndArray(modifier, [], "Soak", "Stat"));
             apply(data.defence, modifier.name, ModifierHelpers.getCalculatedValueFromCurrentAndArray(modifier, [], "defence", "Armor Stat"));
+            apply(data.defence, modifier.name, statDefence(modifier));
             data.encumbrance.adjusted += ModifierHelpers.getCalculatedValueFromCurrentAndArray(modifier, [], "encumbrance", "Armor Stat");
             data.price.adjusted += ModifierHelpers.getCalculatedValueFromCurrentAndArray(modifier, [], "price", "Armor Stat");
             data.rarity.adjusted += ModifierHelpers.getCalculatedValueFromCurrentAndArray(modifier, [], "rarity", "Armor Stat");
@@ -611,6 +622,7 @@ export class ItemFFG extends ItemBaseFFG {
             apply(data.soak, attachment.name, ModifierHelpers.getCalculatedValueFromCurrentAndArray(attachment, activeModifiers, "soak", "Armor Stat"));
             apply(data.soak, attachment.name, ModifierHelpers.getCalculatedValueFromCurrentAndArray(attachment, activeModifiers, "Soak", "Stat"));
             apply(data.defence, attachment.name, ModifierHelpers.getCalculatedValueFromCurrentAndArray(attachment, activeModifiers, "defence", "Armor Stat"));
+            apply(data.defence, attachment.name, statDefence(attachment, activeModifiers));
             data.encumbrance.adjusted += ModifierHelpers.getCalculatedValueFromCurrentAndArray(attachment, activeModifiers, "encumbrance", "Armor Stat");
             data.price.adjusted += ModifierHelpers.getCalculatedValueFromCurrentAndArray(attachment, activeModifiers, "price", "Armor Stat");
             data.rarity.adjusted += ModifierHelpers.getCalculatedValueFromCurrentAndArray(attachment, activeModifiers, "rarity", "Armor Stat");
@@ -666,6 +678,7 @@ export class ItemFFG extends ItemBaseFFG {
           apply(data.soak, this.name, soakAdd);
           data.defence.value = parseInt(data.defence.value, 10);
           apply(data.defence, this.name, defenceAdd);
+          apply(data.defence, this.name, statDefence(this));
           data.encumbrance.value = parseInt(data.encumbrance.value, 10);
           data.encumbrance.adjusted += encumbranceAdd;
         }
@@ -903,11 +916,9 @@ export class ItemFFG extends ItemBaseFFG {
       }
     }
 
-    if (this.type === "weapon") {
-      const ammoEnabled = this.getFlag("starwarsffg", "config.enableAmmo");
-      if (ammoEnabled) {
-        props.push(`Ammo: ${data.ammo.value}/${data.ammo.max}`);
-      }
+    if (WeaponAmmo.tracks(this)) {
+      const ammo = WeaponAmmo.of(this);
+      props.push(`${game.i18n.localize("SWFFG.Ammo")}: ${ammo.value}/${ammo.max}`);
     }
 
     if (this.type === "forcepower" || this.type === "signatureability") {

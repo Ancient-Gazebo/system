@@ -1,5 +1,6 @@
 import PopoutModifiers from "../popout-modifiers.js";
 import { AE_MODES } from "../config/ffg-active-effect-modes.js";
+import { characteristicDiceFields } from "../config/ffg-modifiers.js";
 import TalentTree from "./talent-tree.js";
 
 export default class ModifierHelpers {
@@ -172,6 +173,11 @@ export default class ModifierHelpers {
                     }
                     sources.push({ modtype, key, name: item.name, value: attr.value * multiplier, type: item.type });
                     total += parseInt(attr.value, 10) * multiplier;
+                  } else if (item.type === "itemmodifier" || (!item.type && item.system?.rank !== undefined)) {
+                    // a modification applies once per rank, on an attachment as it does on the item itself
+                    const ranks = Math.max(parseInt(item.system.rank, 10) || 1, 1);
+                    sources.push({ modtype, key, name: item.name, value: attr.value * ranks, type: item.type });
+                    total += parseInt(attr.value, 10) * ranks;
                   } else {
                     const quantity = (isNaN(item.system?.quantity?.value)) ? 1 : item.system.quantity.value;
                     sources.push({ modtype, key, name: item.name, value: attr.value, type: item.type });
@@ -415,7 +421,7 @@ export default class ModifierHelpers {
     } else if (skillPath.endsWith("upgradeDifficulty")) {
       return "Skill Upgrade Difficulty";
     } else if (skillPath.endsWith("downgradeAbility")) {
-      return "Skill Downgrade Ability";
+      return "Skill Add Downgrade";
     } else if (skillPath.endsWith("difficulty")) {
       return "Skill Add Difficulty";
     } else if (skillPath.endsWith("advantage")) {
@@ -523,6 +529,10 @@ export default class ModifierHelpers {
       if (skills.length) return skills.map((skill) => ({ modType: skillEquivalent, mod: skill }));
     }
 
+    // dice on every skill of a characteristic: not a change to the characteristic, so Brawn and Willpower
+    // below must not take their thresholds along
+    if (characteristicDiceFields[modType]) return [{ modType, mod }];
+
     const modLower = mod.toLocaleLowerCase();
     if (["defence-melee", "defense-melee"].includes(modLower)) {
       return [
@@ -616,7 +626,9 @@ export default class ModifierHelpers {
     if (["Wounds", "Strain", "EncumbranceMax", "Speed", "Hulltrauma", "Systemstrain"].includes(mod)) {
       modType = "Threshold";
     }
-    if (modType === "Characteristic") {
+    if (characteristicDiceFields[modType]) {
+      return `system.characteristics.${mod}.dice.${characteristicDiceFields[modType]}`;
+    } else if (modType === "Characteristic") {
       return `system.characteristics.${mod}.value`;
     } else if (modType === "Stat All" || modType === "Stat") {
       if (mod === "ForcePool") {
@@ -663,7 +675,7 @@ export default class ModifierHelpers {
       return `system.skills.${mod}.difficulty`;
     } else if (modType === "Skill Upgrade Difficulty") {
       return `system.skills.${mod}.upgradeDifficulty`;
-    } else if (modType === "Skill Downgrade Ability") {
+    } else if (modType === "Skill Downgrade Ability" || modType === "Skill Add Downgrade") {
       return `system.skills.${mod}.downgradeAbility`;
     } else if (modType === "Skill Downgrade Difficulty") {
       return `system.skills.${mod}.downgradeDifficulty`;

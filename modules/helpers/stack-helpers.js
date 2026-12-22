@@ -31,7 +31,7 @@ export default class StackHelpers {
   static SOCKET = "system.starwarsffg";
 
   /** Item types a player carries and can trade. */
-  static TRADEABLE_TYPES = ["weapon", "armour", "gear"];
+  static TRADEABLE_TYPES = ["weapon", "armour", "gear", "itemattachment"];
 
   /* -------------------------------------------- */
   /*  Small helpers                               */

@@ -846,6 +846,8 @@ export class itemEditor extends FFGFormApplication {
         await this.data.sourceObject.update({name: self.name, system: self.system});
       } else {
         await this.data.sourceObject.update({system: {itemattachment: updateData}});
+        // the effects above hold one rank's worth; scale those of ranked modifications
+        await ItemHelpers.syncAEStatus(this.data.sourceObject, this.data.sourceObject.getEmbeddedCollection("ActiveEffect"));
       }
     }
 

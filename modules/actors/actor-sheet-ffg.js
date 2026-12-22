@@ -50,6 +50,9 @@ import { toggleSuppressed } from "../helpers/crit-automation.js";
 import { normalizeOggDudeBreaks } from "../helpers/oggdude-markup.js";
 import SpecialAmmo from "../integrations/special-ammo.js";
 import { rollSpeaker } from "../helpers/roll-speaker.js";
+import WeaponAmmo from "../helpers/weapon-ammo.js";
+import CreatureSize from "../helpers/creature-size.js";
+import { skillKeyIn } from "../helpers/skill-keys.js";
 
 export class ActorSheetFFG extends FFGActorSheet {
   constructor(...args) {
@@ -205,8 +208,9 @@ export class ActorSheetFFG extends FFGActorSheet {
       // Handle item sorting within the same Actor
       if ( this.actor.uuid === item.parent?.uuid ) return this._onSortItem(event, itemData);
 
-      if (["character", "minion", "rival"].includes(this.actor.type) && ["itemmodifier", "itemattachment"].includes(itemData.type)) {
-        ui.notifications.warn("You cannot add Item Modifiers or Attachments directly to actors.");
+      if (["character", "minion", "rival"].includes(this.actor.type) && itemData.type === "itemmodifier") {
+        // an attachment may be carried loose: it does nothing until it is installed (ActiveEffectFFG#isSuppressed)
+        ui.notifications.warn("You cannot add Item Modifiers directly to actors.");
         return false;
       }
 
@@ -522,6 +526,9 @@ export class ActorSheetFFG extends FFGActorSheet {
           moralities: data.items.filter(i => i.system?.type === "morality"),
         };
         break;
+      case "homestead":
+        data.data.enrichedBio = await foundry.applications.ux.TextEditor.enrichHTML(this.actor.system.biography, {secrets: !data.limited});
+        break;
       case "vehicle":
         data.data.enrichedBio = await foundry.applications.ux.TextEditor.enrichHTML(this.actor.system.biography);
         // add the crew to the items of the vehicle
@@ -619,6 +626,9 @@ export class ActorSheetFFG extends FFGActorSheet {
     // Build the (optional) manual gear organization into collapsible tabs
     data.gearOrg = GearOrganization.buildGroups(this.actor, data.items.filter((i) => i.type === "gear"));
 
+    // Attachments carried loose, listed under the gear (their effects are off until installed)
+    data.looseAttachments = data.items.filter((i) => i.type === "itemattachment");
+
     // Same for the Combat tab's weapons list
     data.weaponOrg = WeaponOrganization.buildGroups(this.actor, data.items.filter((i) => i.type === "weapon"));
 
@@ -668,6 +678,9 @@ export class ActorSheetFFG extends FFGActorSheet {
     // semantics as the header's force power pill row.
     const forcePoolFlag = this.actor.flags?.starwarsffg?.config?.enableForcePool;
     data.forcePoolEnabled = forcePoolFlag === undefined || forcePoolFlag === true;
+
+    // Silhouette, and a ridden creature's speed and handling (helpers/creature-size.js)
+    data.creature = CreatureSize.sheetData(this.actor);
 
     // Per-actor collapsed state of the identity header (species/career/spec/force pills).
     data.headerCollapsed = !!this.actor.getFlag("starwarsffg", "sheetHeaderCollapsed");
@@ -990,7 +1003,7 @@ export class ActorSheetFFG extends FFGActorSheet {
       icon: '<i class="far fa-copy"></i>',
       condition: (el) => {
         const item = this.actor.items.get(el.getAttribute("data-item-id"));
-        return !!item && ["weapon", "armour", "gear"].includes(item.type) && this.actor.isOwner;
+        return !!item && ["weapon", "armour", "gear", "itemattachment"].includes(item.type) && this.actor.isOwner;
       },
       callback: async (el) => {
         if (!this.actor.verifyEditModeIsNotEnabled()) return;
@@ -1156,6 +1169,15 @@ export class ActorSheetFFG extends FFGActorSheet {
         hint: game.i18n.localize("SWFFG.ShowTradeIconHint"),
         type: "Boolean",
         default: true,
+      });
+    }
+
+    if (["character", "nemesis", "rival", "minion"].includes(this.actor.type)) {
+      this.sheetoptions.register("enableMount", {
+        name: game.i18n.localize("SWFFG.EnableMount"),
+        hint: game.i18n.localize("SWFFG.EnableMountHint"),
+        type: "Boolean",
+        default: false,
       });
     }
 
@@ -2433,18 +2455,9 @@ export class ActorSheetFFG extends FFGActorSheet {
             icon: `<img src="${raw_weapons[i].img}" style="max-width: 24px; max-height: 24px">`,
             label: raw_weapons[i].name,
             callback: async (html) => {
-              const skill = raw_weapons[i].system.skill.value;
-              let pool = new DicePoolFFG({'difficulty': 2});
-              // the weapon is passed so a stored skill/characteristic override on it is honoured
-              pool = get_dice_pool(crew_id, skill, pool, raw_weapons[i], ship);
-              pool = await DiceHelpers.getModifiers(pool, raw_weapons[i]);
-              await DiceHelpers.displayRollDialog(
-                crewSheet,
-                pool,
-                `${game.i18n.localize("SWFFG.Rolling")} ${skill}`,
-                skill,
-                foundry.utils.mergeObject(raw_weapons[i], card_data)
-              );
+              // the same roll as the weapon's own button: its ammo, damage, modifiers and the target count here too
+              const weapon = raw_weapons[i];
+              await this.vehicleCrewGunneryRoll(weapon, weapon.system.skill?.value || "Gunnery", { actor_id: crew_id, role: role_info[0].role_name });
             }
           }
         }
@@ -2763,6 +2776,7 @@ export class ActorSheetFFG extends FFGActorSheet {
     // status dice have to be applied here rather than inheriting from that shared path.
     const weaponStatus = DiceHelpers.getWeaponStatus(weapon);
     if (!weaponStatus) return; // too damaged to use; notification already shown
+    if (WeaponAmmo.isEmpty(weapon)) return ui.notifications.warn(game.i18n.localize("SWFFG.Pilot.Errors.NoAmmo"));
     const ship = this.actor;
     // the silhouettes set the difficulty when a target is set (helpers/attack-modifiers.js); else Average
     const silhouettes = AttackModifiers.ship(ship);
@@ -2787,9 +2801,11 @@ export class ActorSheetFFG extends FFGActorSheet {
     // skill-targeted modifiers on the weapon and its attachments (e.g. a targeting array installed on
     // the weapon granting "Skill Add Upgrade: Gunnery"). getModifiers only handles the generic Dice/Roll
     // /Result modtypes, so these skill-scoped ones are gathered separately.
-    pool = DiceHelpers.applySkillModifiers(pool, weaponSkill, weapon);
+    const gunnerSkills = game.actors.get(selectedGunner.actor_id)?.system?.skills;
+    const gunneryCharacteristic = gunnerSkills?.[skillKeyIn(gunnerSkills, weaponSkill)]?.characteristic ?? null;
+    pool = DiceHelpers.applySkillModifiers(pool, weaponSkill, weapon, gunneryCharacteristic);
     // ...and those of the special ammo loaded in it (integrations/special-ammo.js)
-    pool = SpecialAmmo.applySkills(pool, weaponSkill, weapon, (p, s, c) => DiceHelpers.applySkillModifiers(p, s, c));
+    pool = SpecialAmmo.applySkills(pool, weaponSkill, weapon, (p, s, c) => DiceHelpers.applySkillModifiers(p, s, c, gunneryCharacteristic));
     // vehicle-wide ship attachments (e.g. a targeting array installed on the hull rather than on the
     // weapon) also benefit the gunner. The gunner is a separate actor, so the vehicle's attachment
     // modifiers never reach them via the actor's own skills - gather them here. Only attachments
@@ -2803,7 +2819,7 @@ export class ActorSheetFFG extends FFGActorSheet {
         pool = await ModifierHelpers.getDicePoolModifiers(pool, modifier, []);
       }
       // skill-targeted modifiers (recurses into the attachment's own mods/sub-attachments)
-      pool = DiceHelpers.applySkillModifiers(pool, weaponSkill, shipAttachment);
+      pool = DiceHelpers.applySkillModifiers(pool, weaponSkill, shipAttachment, gunneryCharacteristic);
     }
     // apply the weapon's damage-condition dice (Minor -> +1 Setback, Moderate -> +1 Difficulty)
     pool.setback += weaponStatus.setback;
@@ -4018,7 +4034,7 @@ export class ActorSheetFFG extends FFGActorSheet {
     if (!item) return false;
 
     // limit transfer on personal weapons/armour/gear, plus ship weapons and attachments (copied between vehicles)
-    if (["weapon", "armour", "gear", "shipweapon", "shipattachment"].includes(item.type)) {
+    if (["weapon", "armour", "gear", "shipweapon", "shipattachment", "itemattachment"].includes(item.type)) {
       event.dataTransfer.setData("text/plain", JSON.stringify(this._transferDragData(item)));
 
       // Build a clean drag image: a clone of the row without the (absolutely-positioned,

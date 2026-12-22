@@ -38,6 +38,8 @@ import PassedDice, { NEXT_CHARACTER } from "./passed-dice.js";
 import { FFGFormApplication } from "../apps/ffg-form-application.js";
 import TalentReactions from "./talent-reactions.js";
 import ItemRules from "./item-rules.js";
+import ItemDamage from "./item-damage.js";
+import WeaponAmmo from "./weapon-ammo.js";
 
 const { ApplicationV2 } = foundry.applications.api;
 
@@ -94,7 +96,7 @@ const OPTIONS = {
   enemyAdvantage: { costs: { threat: 3, despair: 1 } },
   outOfAmmo: { costs: { despair: 1 }, automation: { type: "ammo" } },
   upgradeAllyDifficulty: { costs: { despair: 1 }, target: "ally", automation: { type: "nextCheck", kind: "upgradeDifficulty" } },
-  weaponDamaged: { costs: { despair: 1 } },
+  weaponDamaged: { costs: { despair: 1 }, automation: { type: "itemDamage", which: "own" } },
 
   // narrative-only entries used by the general (non-combat) table
   extraInsight: { costs: { advantage: 2, triumph: 1 } },
@@ -178,6 +180,8 @@ export default class SpendResults {
       extraHits: Math.max(0, Math.trunc(Number(flag.extraHits) || 0)),
       // hits of a two-weapon attack's second weapon (helpers/two-weapon.js): its own hit, then Linked
       secondHits: Math.max(0, Math.trunc(Number(flag.secondHits) || 0)),
+      // damage taken off each hit by item spends (Weak Core; helpers/item-rules.js)
+      damageDown: Math.max(0, Math.trunc(Number(flag.damageDown) || 0)),
     };
   }
 
@@ -397,7 +401,8 @@ export default class SpendResults {
             vicious: attack.qualities.vicious ? game.i18n.format("SWFFG.Spend.Options.criticalInjury.Vicious", { bonus: attack.qualities.vicious.rank * 10 }) : "",
           }).trim(),
           // Tenacious: a Critical costs the target's ranks more advantage (helpers/talent-attacks.js)
-          costs: ram ? { triumph: 1 } : { advantage: attack.crit + (TalentCombat.enabled ? TalentAttacks.critCost(targetActor) : 0), triumph: 1 },
+          // Cybernetic Frailty on the target lowers the Critical rating, never below 1 (helpers/item-rules.js)
+          costs: ram ? { triumph: 1 } : { advantage: Math.max(1, attack.crit + ItemRules.incomingCritRating(targetActor)) + (TalentCombat.enabled ? TalentAttacks.critCost(targetActor) : 0), triumph: 1 },
         });
       }
       // breaking an improvised weapon with threat (helpers/improvised-weapons.js)
@@ -462,6 +467,8 @@ export default class SpendResults {
         })
       );
     }
+    // the GM's spends that crafted items and droids bring (helpers/item-rules.js)
+    options.push(...ItemRules.spendOptions(message, { roller: this.rollerActor(message), attack }));
     options.push(...this.customOptions());
     return options;
   }
@@ -624,6 +631,7 @@ export default class SpendResults {
       state.spent[symbol] += cost;
       state.extraHits += result?.extraHits ?? 0;
       state.secondHits += result?.secondHits ?? 0;
+      state.damageDown += result?.damageDown ?? 0;
       state.history.push({ option: option.id, title: option.title, symbol, cost, user: user.id, target: target?.name ?? null, time: Date.now() });
       await message.update({ [`flags.starwarsffg.${FLAG}`]: state });
       await this._announce(message, user, option, symbol, cost, result?.summary ?? null);
@@ -650,6 +658,7 @@ export default class SpendResults {
     if (automation.type === "improvisedBreak") return ImprovisedWeapons.breakFromSpend(message);
     if (automation.type === "exceedSpecs") return TalentOptions.automate(message, automation);
     if (automation.type === "assassinate") return TalentCombat.automate(message, automation, target);
+    if (String(automation.type).startsWith("ir-")) return ItemRules.automate(message, automation, target, this.rollerActor(message), this.rollerToken(message));
     if (String(automation.type).startsWith("tr-")) return TalentReactions.automate(message, automation, target, this.rollerActor(message));
     if (String(automation.type).startsWith("tb-")) return TalentAttacks.automate(message, automation, target, this.rollerActor(message), this.rollerToken(message));
     if (["willbreaker", "willbreakerImproved", "masterOfArmsAction", "masterOfArmsMalfunction"].includes(automation.type)) return TalentActions.automate(message, automation, target, this.rollerActor(message));
@@ -700,13 +709,22 @@ export default class SpendResults {
       return { summary: game.i18n.format("SWFFG.Spend.Summary.Status", { actor: target.name, status: statusLabel(statusId) }) };
     }
 
+    if (automation.type === "itemDamage") {
+      // the attack's weapon (helpers/item-damage.js); a check with no weapon leaves it narrative
+      const data = this.roll(message)?.data;
+      const uuid = data?.flags?.starwarsffg?.uuid ?? data?.flags?.starwarsffg?.ffgUuid;
+      const weapon = uuid ? await fromUuid(uuid) : null;
+      if (automation.which === "own" && !weapon) return null;
+      return ItemDamage.fromSpend(message, automation.which, target, weapon);
+    }
+
     if (automation.type === "ammo") {
       // Only meaningful for a weapon that is tracking ammunition; otherwise it stays narrative.
       const data = this.roll(message)?.data;
       const uuid = data?.flags?.starwarsffg?.uuid ?? data?.flags?.starwarsffg?.ffgUuid;
       const weapon = uuid ? await fromUuid(uuid) : null;
-      if (!weapon?.isOwner || !weapon.getFlag("starwarsffg", "config.enableAmmo")) return null;
-      await weapon.update({ "system.ammo.value": 0 });
+      if (!weapon?.isOwner || !WeaponAmmo.tracks(weapon)) return null;
+      await WeaponAmmo.set(weapon, 0);
       return { summary: game.i18n.format("SWFFG.Spend.Summary.OutOfAmmo", { weapon: weapon.name }) };
     }
 
@@ -1019,6 +1037,8 @@ export class SpendResultsDialog extends ApplicationV2 {
     if (negative) blocks.push(`<h3>${loc("SWFFG.Spend.Groups.Negative")}</h3>${negative}`);
     const talent = section("talent", null);
     if (talent) blocks.push(`<h3>${loc("SWFFG.Spend.Groups.Talent")}</h3>${talent}`);
+    const itemRules = section("item", null);
+    if (itemRules) blocks.push(`<h3>${loc("SWFFG.Spend.Groups.Item")}</h3>${itemRules}`);
     const custom = section("custom", null);
     if (custom) blocks.push(`<h3>${loc("SWFFG.Spend.Groups.Custom")}</h3>${custom}`);
 

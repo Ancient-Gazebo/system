@@ -29,6 +29,8 @@ import { escapeHTML } from "./html.js";
 import TalentAutomation from "./talent-automation.js";
 import TalentTactics from "./talent-tactics.js";
 import ItemRules from "./item-rules.js";
+import ItemDamage from "./item-damage.js";
+import CreatureSize from "./creature-size.js";
 
 /**
  * Canonical quality keys and the names they are recognised by.
@@ -128,7 +130,8 @@ function canonicalQuality(name) {
 }
 
 /**
- * A target's silhouette. Only vehicles record one. For everything else the token's footprint in grid
+ * A target's silhouette: a vehicle's own, or a creature's when its sheet, species or an ability states
+ * one (helpers/creature-size.js). For everything else the token's footprint in grid
  * squares stands in for it - a 2x2 token is treated as silhouette 2 - rounded down, so a token that
  * is merely drawn a little large is never charged for.
  * @param {?Actor} actor
@@ -137,6 +140,8 @@ function canonicalQuality(name) {
 function silhouetteOf(actor) {
   const recorded = Number(actor?.system?.stats?.silhouette?.value);
   if (Number.isFinite(recorded) && recorded > 0) return recorded;
+  const creature = CreatureSize.recorded(actor);
+  if (creature !== null) return Math.max(1, creature);
   const token = actor?.token ?? actor?.getActiveTokens?.(false, true)?.[0] ?? null;
   const footprint = Math.max(Number(token?.width) || 1, Number(token?.height) || 1);
   return Math.max(1, Math.floor(footprint));
@@ -172,7 +177,8 @@ export default class WeaponQualities {
       // nothing here should then be layered on top of it.
       if (Object.keys(mod.system?.attributes ?? {}).length) entry.configured = true;
     };
-    for (const mod of system.itemmodifier ?? []) visit(mod);
+    // a quality switched off on the weapon itself (Delicate Circuits while damaged) does nothing
+    for (const mod of system.itemmodifier ?? []) if (mod?.system?.active !== false) visit(mod);
     for (const attachment of system.itemattachment ?? []) {
       for (const mod of attachment?.system?.itemmodifier ?? []) {
         if (mod?.system?.active) visit(mod);
@@ -180,6 +186,8 @@ export default class WeaponQualities {
     }
     // An unranked quality (Auto-fire, Knockdown) stores no rank; treat its presence as rank 1.
     for (const entry of Object.values(found)) entry.rank = Math.max(1, entry.rank);
+    // Easily Overheated: "may not gain the Auto-Fire quality by any means" (helpers/item-rules.js)
+    if (item?.flags?.starwarsffg?.noAutoFire) delete found.autofire;
     return found;
   }
 
@@ -258,6 +266,9 @@ export default class WeaponQualities {
       app._autoFire = wanted;
       // Rain of Death: declared Auto-fire adds no difficulty this turn (helpers/talent-tactics.js)
       if (!TalentTactics.ignoresAutoFire(app.roll?.data?.document)) app.dicePool.difficulty = Math.max(0, app.dicePool.difficulty + (wanted ? 1 : -1));
+      // Poor Recoil: setback per rank on an Auto-fire attack (flags.starwarsffg.poorRecoil, helpers/item-rules.js)
+      const recoil = Math.max(0, Math.trunc(Number(item?.flags?.starwarsffg?.poorRecoil)) || 0);
+      if (recoil) app.dicePool.setback = Math.max(0, app.dicePool.setback + (wanted ? recoil : -recoil));
       app._initializeInputs(html);
     });
   }
@@ -404,7 +415,12 @@ export default class WeaponQualities {
     if (key === "autofire" || key === "linked") return context.weapon === "second" ? { summary: summary(), secondHits: 1 } : { summary: summary(), extraHits: 1 };
     // Blast's damage is dealt from the card's Apply Blast button (helpers/blast.js)
     if (key === "blast") return { summary: summary(context.hit ? "Summary" : "SummaryMiss") };
-    if (["guided", "sunder"].includes(key)) return { summary: summary() };
+    if (key === "guided") return { summary: summary() };
+    // Sunder: one of the target's items, picked, one step (helpers/item-damage.js)
+    if (key === "sunder") {
+      const result = target?.actor ? await ItemDamage.fromSpend(message, "target", target) : null;
+      return { summary: result?.summary ?? summary() };
+    }
 
     const actor = target?.actor;
     if (!actor) throw new Error(game.i18n.localize("SWFFG.Spend.Errors.TargetRequired"));

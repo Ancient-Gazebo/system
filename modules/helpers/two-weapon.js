@@ -50,6 +50,7 @@ import ImprovisedWeapons from "./improvised-weapons.js";
 import { attackerActor } from "./attack-target.js";
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
 import SpecialAmmo from "../integrations/special-ammo.js";
+import WeaponAmmo from "./weapon-ammo.js";
 
 const SETTING = "enableTwoWeaponCombat";
 /** The Spend Results options this adds. */
@@ -137,7 +138,7 @@ export default class TwoWeapon {
 
   /** @returns {boolean} whether a weapon tracking ammunition has none left */
   static outOfAmmo(item) {
-    return Boolean(item?.getFlag?.("starwarsffg", "config.enableAmmo")) && !(Number(item.system?.ammo?.value) > 0);
+    return WeaponAmmo.isEmpty(item);
   }
 
   /**
@@ -440,10 +441,10 @@ export default class TwoWeapon {
       }
     }
     const second = await fromUuid(pair.uuid);
-    if (second?.getFlag("starwarsffg", "config.enableAmmo")) {
+    if (WeaponAmmo.tracks(second)) {
       // an NPC's weapon fired by a player it was sent to: the GM takes the round off
       if (!second.isOwner && second.parent instanceof Actor) await applyToTargetActor(second.parent, { type: "roll-costs", ammoItemId: second.id });
-      else if (second.isOwner) await second.update({ "system.ammo.value": Math.max(0, (Number(second.system.ammo?.value) || 0) - 1) });
+      else if (second.isOwner) await WeaponAmmo.spend(second);
     }
   }
 

@@ -47,6 +47,14 @@
                 }}
             </div>
           </div>
+          {{#if creature.enabled}}
+          <div class="container">
+            <div class="grid grid-3col minion-stats">
+              {{> "systems/starwarsffg/templates/parts/shared/ffg-silhouette.html" silhouette=creature.silhouette}}
+              {{> "systems/starwarsffg/templates/parts/actor/ffg-mount.html"}}
+            </div>
+          </div>
+          {{/if}}
           {{/if}}
         </div>
 

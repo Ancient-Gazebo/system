@@ -12,6 +12,8 @@ import { VEHICLE_STATUS, attackUpgradesAgainst, findStatusEffect } from "./statu
 import ImprovisedWeapons from "./improvised-weapons.js";
 import TalentCombat from "./talent-combat.js";
 import SpecialAmmo from "../integrations/special-ammo.js";
+import WeaponAmmo from "./weapon-ammo.js";
+import { characteristicDiceFields } from "../config/ffg-modifiers.js";
 
 export default class DiceHelpers {
   /**
@@ -156,7 +158,7 @@ export default class DiceHelpers {
 
     dicePool = new DicePoolFFG(await this.getModifiers(dicePool, itemData));
     // the loaded special ammo's skill-scoped modifiers (its pool modifiers came with getModifiers)
-    dicePool = SpecialAmmo.applySkills(dicePool, profile.skill, item, (pool, skillName, carrier) => this.applySkillModifiers(pool, skillName, carrier));
+    dicePool = SpecialAmmo.applySkills(dicePool, profile.skill, item, (pool, skillName, carrier) => this.applySkillModifiers(pool, skillName, carrier, skill?.characteristic ?? null));
     // an improvised weapon's automatic threat (helpers/improvised-weapons.js), re-derived with the pool
     if (ImprovisedWeapons.addsThreat(item)) dicePool.threat += 1;
     // automatic advantage from the situation (Design Flaw against droids, helpers/talent-automation.js)
@@ -240,12 +242,7 @@ export default class DiceHelpers {
       item = obj.actor.token === null ? actor?.items?.get(itemID) : obj.actor.token.actor.items.get(itemID);
     }
 
-    if (item && item.type === "weapon") {
-      const ammoEnabled = item.getFlag("starwarsffg", "config.enableAmmo");
-      if (ammoEnabled && item.system.ammo.value <= 0) {
-        return ui.notifications.warn("Not enough ammo!");
-      }
-    }
+    if (WeaponAmmo.isEmpty(item)) return ui.notifications.warn(game.i18n.localize("SWFFG.Pilot.Errors.NoAmmo"));
 
     const status = this.getWeaponStatus(item ?? { type: "skill" });
     // getWeaponStatus returns null when the item is too damaged to use (Major); abort the
@@ -499,6 +496,7 @@ export default class DiceHelpers {
     const actorSheet = await actor.sheet.getData();
 
     const item = actor.items.get(itemId);
+    if (WeaponAmmo.isEmpty(item)) return ui.notifications.warn(game.i18n.localize("SWFFG.Pilot.Errors.NoAmmo"));
     await item.setFlag("starwarsffg", "uuid", item.uuid);
 
     const status = this.getWeaponStatus(item);
@@ -612,7 +610,9 @@ export default class DiceHelpers {
         });
       }
       if (item?.system?.itemmodifier) {
-        await ImportHelpers.asyncForEach(item.system.itemmodifier.filter(kept), async (modifier) => {
+        // a quality switched off on the weapon itself (Delicate Circuits while damaged, helpers/item-damage.js) adds nothing
+        const on = (modifier) => modifier?.system?.active !== false;
+        await ImportHelpers.asyncForEach(item.system.itemmodifier.filter((m) => kept(m) && on(m)), async (modifier) => {
           dicePool = await ModifierHelpers.getDicePoolModifiers(dicePool, modifier, []);
         });
       }
@@ -636,11 +636,14 @@ export default class DiceHelpers {
    * @param {DicePoolFFG} dicePool the pool to mutate
    * @param {string} skillName the skill being rolled (e.g. "Gunnery")
    * @param {object} item a weapon/shipweapon/shipattachment-shaped item carrying modifiers
+   * @param {?string} [characteristic] the characteristic the skill is rolled with, for the modifiers that
+   *   cover every skill of one; the skill list's own when not given
    * @returns {DicePoolFFG} the same pool, mutated
    */
-  static applySkillModifiers(dicePool, skillName, item) {
+  static applySkillModifiers(dicePool, skillName, item, characteristic = null) {
     if (!item?.system || !skillName) return dicePool;
     const targetKey = convert_skill_name(skillName) || skillName;
+    const targetCharacteristic = characteristic ?? CONFIG.FFG.skills?.[targetKey]?.characteristic;
 
     // skill modtype -> dice pool field it adds to (Skill Add Upgrade is handled specially below)
     const SKILL_DELTA = {
@@ -660,6 +663,16 @@ export default class DiceHelpers {
     const applyAttrs = (attributes) => {
       for (const attr of Object.values(attributes ?? {})) {
         if (!attr || attr.modtype === undefined) continue;
+        // a modifier on every skill of a characteristic: attr.mod is the characteristic
+        const field = characteristicDiceFields[attr.modtype];
+        if (field) {
+          const amount = parseInt(attr.value, 10);
+          if (!targetCharacteristic || attr.mod !== targetCharacteristic || !amount) continue;
+          if (field === "upgrades") dicePool.upgrade(amount);
+          else if (field === "downgradeAbility") dicePool.upgrade(-amount);
+          else dicePool[field] += amount;
+          continue;
+        }
         // attr.mod holds the target skill key for skill modtypes; normalise both sides before comparing
         const attrSkill = convert_skill_name(attr.mod) || attr.mod;
         if (attrSkill !== targetKey) continue;
@@ -667,6 +680,8 @@ export default class DiceHelpers {
         if (!Number.isFinite(value) || value === 0) continue;
         if (attr.modtype === "Skill Add Upgrade") {
           dicePool.upgrade(value);
+        } else if (["Skill Add Downgrade", "Skill Downgrade Ability"].includes(attr.modtype)) {
+          dicePool.upgrade(-value);
         } else if (attr.modtype === "Skill Decrease Difficulty") {
           dicePool.difficulty = Math.max(0, dicePool.difficulty - value);
         } else if (Object.keys(SKILL_DELTA).includes(attr.modtype)) {

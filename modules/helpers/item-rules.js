@@ -16,9 +16,28 @@
  * through the roll's `specialAmmo` record (integrations/special-ammo.js forRoll: `critRoll`, `spendCosts`).
  */
 
+import TalentUses from "./talent-uses.js";
+import RangeBands from "./range-bands.js";
+import AttackModifiers, { CONCEALED } from "./attack-modifiers.js";
+import { STATUS, findStatusEffect, strainTrack } from "./status-effects.js";
+import { applyToTargetActor } from "./gm-bridge.js";
+import { currentCombatant } from "./combat-turns.js";
+import { escapeHTML } from "./html.js";
+import ItemDamage from "./item-damage.js";
+import WeaponAmmo from "./weapon-ammo.js";
+import { characteristicDiceFields } from "../config/ffg-modifiers.js";
+
 const int = (v) => Math.trunc(Number(v)) || 0;
 const flagsOf = (item) => item?.flags?.starwarsffg ?? {};
 const equipped = (item) => Boolean(item?.system?.equippable?.equipped) && item.system.equippable.carried !== false;
+// equipped, and not shut down by Ion or damaged past use (Major: system.status, or a gear's flags.starwarsffg.itemDamage)
+const working = (item) => equipped(item) && !item.flags?.starwarsffg?.ionDisabled
+  && (item.system?.status ?? "None") !== "Major" && item.flags?.starwarsffg?.itemDamage !== "Major";
+// gear its owner carries, equipped or not, and not destroyed: a potion's Volatile, a talisman's or tool's Brittle work
+// "from any check" of the carrier. A cybernetic is not: it is in use only while installed (equipped), like its rows
+const carriedGear = (item) => item?.type === "gear" && item.system?.equippable?.carried !== false
+  && !item.flags?.starwarsffg?.config?.countsAsCybernetic
+  && !item.flags?.starwarsffg?.ionDisabled && item.flags?.starwarsffg?.itemDamage !== "Major";
 
 export default class ItemRules {
   /** The ammo record's copy of an ammo item's rules, for SpecialAmmo.forRoll. */
@@ -27,6 +46,8 @@ export default class ItemRules {
     const out = {};
     if (int(f.critRollModifier)) out.critRoll = int(f.critRollModifier);
     if (f.spendCosts && typeof f.spendCosts === "object") out.spendCosts = { ...f.spendCosts };
+    // the GM's spends of a roll that fires it (Nasty Recoil, Catastrophic Misfire ...)
+    if (Array.isArray(f.threatOptions) && f.threatOptions.length) out.threatOptions = foundry.utils.deepClone(f.threatOptions);
     return out;
   }
 
@@ -77,4 +98,596 @@ export default class ItemRules {
     }
     return out;
   }
+
+  /* -------------------------------------------- */
+  /*  Talents and Critical Injuries               */
+  /* -------------------------------------------- */
+
+  /**
+   * Talents an equipped, working item gives its owner (`flags.starwarsffg.grantsTalents` { name: ranks }: a Reflex Booster's
+   * rank of Rapid Reaction). Added to the actor's talentList in ActorFFG, so talent automation reads them like owned ones.
+   * @returns {{name: string, rank: number, item: Item}[]}
+   */
+  static grantedTalents(actor) {
+    const out = [];
+    for (const it of actor?.items ?? []) {
+      const grants = flagsOf(it).grantsTalents;
+      if (!grants || typeof grants !== "object" || !working(it)) continue;
+      for (const [name, rank] of Object.entries(grants)) {
+        if (name && int(rank) > 0) out.push({ name, rank: int(rank), item: it });
+      }
+    }
+    return out;
+  }
+
+  /** Added to every Critical Injury roll the actor suffers: its own flag (a droid's Fragile +10, Volatile Power Core +50) and its equipped items'. */
+  static incomingCritRoll(actor) {
+    let total = int(flagsOf(actor).incomingCritRoll);
+    for (const it of actor?.items ?? []) if (working(it)) total += int(flagsOf(it).incomingCritRoll);
+    return total;
+  }
+
+  /** The change to the Critical rating of attacks against the actor (Cybernetic Frailty: -1, never below 1 in use). */
+  static incomingCritRating(actor) {
+    let total = int(flagsOf(actor).incomingCritRating);
+    for (const it of actor?.items ?? []) if (working(it)) total += int(flagsOf(it).incomingCritRating);
+    return total;
+  }
+
+  /** More difficulty on Medicine checks to heal the actor (a cybernetic's Neural Static, +1 each). */
+  static healDifficulty(actor) {
+    let total = int(flagsOf(actor).healDifficulty);
+    for (const it of actor?.items ?? []) if (working(it)) total += int(flagsOf(it).healDifficulty);
+    return Math.max(0, total);
+  }
+
+  /* -------------------------------------------- */
+  /*  The roll dialog: dice the rules add         */
+  /* -------------------------------------------- */
+
+  /** The skill keys an item's own Skill rows touch (a tool's skill, a cybernetic's), or a characteristic's skills. */
+  static ownSkills(actor, item) {
+    // a crafted tool's / implant's chosen skills (the Crafting Wizard's choices.js), dice or not
+    const keys = new Set(Array.isArray(flagsOf(item).toolSkills) ? flagsOf(item).toolSkills : []);
+    const skills = actor?.system?.skills ?? {};
+    for (const row of Object.values(item?.system?.attributes ?? {})) {
+      if (!row?.modtype) continue;
+      if (String(row.modtype).startsWith("Skill") && row.mod) keys.add(row.mod);
+      if ((row.modtype === "Characteristic" || characteristicDiceFields[row.modtype]) && row.mod) {
+        for (const [key, skill] of Object.entries(skills)) if (skill?.characteristic === row.mod) keys.add(key);
+      }
+    }
+    return keys;
+  }
+
+  /** The period a first-check entry's use is stamped with: this encounter, this session, or once ever. */
+  static period(scope) {
+    if (scope === "always" || scope === "next") return null;
+    if (scope === "once") return "once";
+    try {
+      return TalentUses.period(scope === "session" ? "session" : "encounter");
+    } catch (err) {
+      return null;
+    }
+  }
+
+  /**
+   * The first-check entries that apply to this check. An entry (`flags.starwarsffg.firstCheck`, an array) on:
+   *  - the weapon rolled ("weapon"): Ready to Rumble, Not Zeroed-In, Hard to Break In ...
+   *  - an equipped item of the roller, for its "combat" checks, "any" check, the `skills` named, the `skillTypes`, or its
+   *    "own" skills (the skills its rows touch): Rattles, Offensive, Struggling to Adapt, Field-Testing, Still Adapting ...
+   *  - the roller itself (a droid's Warming Up, Slow Start, It's Alive!, Slow to Engage).
+   * { id, scope: "encounter" | "session" | "once", when, skills?, skillTypes?, pool: { boost, setback, difficulty,
+   *   upgradeDifficulty, downgradeDifficulty, triumph, advantage, threat }, label }
+   */
+  static firstChecks(actor, skillKey, rolled, chosen = null, { optional = false } = {}) {
+    const skill = actor?.system?.skills?.[skillKey] ?? null;
+    const type = String(skill?.type ?? "").toLowerCase();
+    const combat = rolled?.type === "weapon" || type === "combat";
+    const out = [];
+    const consider = (owner, entries, host) => {
+      if (!Array.isArray(entries)) return;
+      for (const e of entries) {
+        if (!e?.id || !e.pool) continue;
+        // an optional entry (Fit for Duty, Overclock ...) is offered as a tick box, and counts only when ticked
+        if (optional) { if (!e.optional) continue; }
+        else if (e.optional && !chosen?.has?.(`${owner.id}.${e.id}`)) continue;
+        const used = flagsOf(owner).firstCheckUsed?.[e.id];
+        const period = this.period(e.scope);
+        if (period && used === period) continue;
+        const when = e.when ?? "any";
+        let ok = false;
+        if (when === "weapon") ok = host && rolled?.uuid && host.uuid === rolled.uuid;
+        else if (when === "any") ok = true;
+        else if (when === "combat") ok = combat;
+        else if (when === "own") ok = host ? this.ownSkills(actor, host).has(skillKey) || (rolled?.uuid && host.uuid === rolled.uuid) : false;
+        else if (when === "skills") {
+          const names = (e.skills ?? []).map((n) => String(n).toLowerCase());
+          const types = (e.skillTypes ?? []).map((n) => String(n).toLowerCase());
+          ok = names.includes(String(skillKey ?? "").toLowerCase()) || types.includes(type);
+        }
+        if (ok) out.push({ owner, entry: e, period });
+      }
+    };
+    consider(actor, flagsOf(actor).firstCheck, null);
+    for (const it of actor?.items ?? []) {
+      const list = flagsOf(it).firstCheck;
+      if (!Array.isArray(list) || !list.length) continue;
+      // a weapon's entries count when it is rolled; anything else's while it is equipped and working
+      if (it.type === "weapon") consider(it, list.filter((e) => (e.when ?? "weapon") === "weapon"), it);
+      if (working(it)) consider(it, list.filter((e) => (e.when ?? "weapon") !== "weapon" || it.type !== "weapon"), it);
+    }
+    return out;
+  }
+
+  /** Whether a token is the target's "first" target for this roll: the user's first target on the scene. */
+  static _target(token) {
+    return Array.from(game.user?.targets ?? []).find((t) => t?.actor && t !== token && t.document?.parent?.id === canvas?.scene?.id) ?? null;
+  }
+
+  /**
+   * Everything the rules add to a check: first checks, the roller's droid rules (no skill ranks, pain, the targets' boost),
+   * a droid's social drag on its friends, and a weapon's situations. Returns dice and lines for the dialog.
+   */
+  static extras(actor, skillKey, rolled, chosen = null) {
+    const out = { boost: 0, setback: 0, remsetback: 0, difficulty: 0, upgradeDifficulty: 0, downgradeDifficulty: 0, upgradeAbility: 0, triumph: 0, despair: 0, advantage: 0, threat: 0, lines: [], first: [] };
+    if (!actor) return out;
+    const add = (pool, label) => {
+      let any = false;
+      for (const k of ["boost", "setback", "remsetback", "difficulty", "upgradeDifficulty", "downgradeDifficulty", "upgradeAbility", "triumph", "despair", "advantage", "threat"]) {
+        const v = int(pool?.[k]);
+        if (v) { out[k] += v; any = true; }
+      }
+      if (any && label) out.lines.push(label);
+    };
+    const f = flagsOf(actor);
+    const skill = actor.system?.skills?.[skillKey];
+    const type = String(skill?.type ?? "").toLowerCase();
+
+    for (const hit of [...this.firstChecks(actor, skillKey, rolled), ...this.firstChecks(actor, skillKey, rolled, chosen).filter((h) => h.entry.optional)]) {
+      add(hit.entry.pool, hit.entry.label ?? hit.entry.id);
+      out.first.push(hit);
+    }
+
+    // Specialized Hardware / Limited Programming: checks without skill ranks (a minion's group skills count as ranks)
+    if (skill && (int(f.unskilledSetback) || int(f.unskilledUpgrade))) {
+      const ranked = int(skill.rank) > 0 || Boolean(skill.groupskill);
+      if (!ranked) add({ setback: f.unskilledSetback, upgradeDifficulty: f.unskilledUpgrade }, game.i18n.localize("SWFFG.ItemRules.Unskilled"));
+    }
+    // Pain-Averse: once hurt, upgrade every check for the rest of the encounter (wounds taken and a combat running)
+    if (f.painAverse && int(actor.system?.stats?.wounds?.value) > 0 && game.combat?.started) add({ upgradeDifficulty: 1 }, game.i18n.localize("SWFFG.ItemRules.PainAverse"));
+
+    const token = canvas?.ready ? RangeBands.tokenFor(actor) : null;
+    // a droid's Mood-Killer (friendly Charm, Negotiation, Leadership in its presence) and Inarticulate (a chosen social skill, short range)
+    if (token && type === "social") {
+      const side = token.document?.disposition;
+      for (const other of canvas.tokens?.placeables ?? []) {
+        if (other === token || !other.actor || other.document?.disposition !== side || other.document?.hidden) continue;
+        const of = flagsOf(other.actor);
+        if (of.moodKiller && /^(charm|negotiation|leadership)$/i.test(String(skillKey ?? ""))) add({ threat: 1 }, game.i18n.format("SWFFG.ItemRules.MoodKiller", { name: other.name }));
+        if (of.inarticulate && String(of.inarticulate).toLowerCase() === String(skillKey ?? "").toLowerCase()) {
+          const band = RangeBands.measure(token, other).band;
+          if (band === "engaged" || band === "short") add({ threat: 1 }, game.i18n.format("SWFFG.ItemRules.Inarticulate", { name: other.name }));
+        }
+      }
+    }
+
+    // a weapon's situations and the target's gear (Range Finder, Poor Balance, Armor-Only, Grappling Ropes, Momentum, Parabolic Arc, Glare)
+    if (rolled?.type === "weapon") {
+      const live = rolled.uuid ? fromUuidSync(rolled.uuid, { strict: false }) ?? rolled : rolled;
+      const target = token ? this._target(token) : null;
+      const band = token && target ? RangeBands.measure(token, target).band : null;
+      const ranged = !RangeBands.isMelee?.(live);
+      const tActor = target?.actor ?? null;
+      const test = (when) => {
+        if (when === "longRange") return band === "long" || band === "extreme";
+        if (when === "longRangeRanged") return ranged && (band === "long" || band === "extreme");
+        if (when === "engaged") return token ? AttackModifiers.engagedEnemies(token).length > 0 : false;
+        if (when === "vsNonVehicle") return Boolean(tActor) && tActor.type !== "vehicle";
+        if (when === "vsGrappled") return Boolean(tActor) && Boolean(findStatusEffect(tActor, STATUS.immobilized));
+        if (when === "cover") return Boolean(tActor) && Boolean(findStatusEffect(tActor, STATUS.cover) || findStatusEffect(tActor, CONCEALED));
+        if (when === "afterMove") {
+          const moved = token?.document?.getFlag?.("starwarsffg", "lastMoveRound");
+          return Boolean(game.combat?.started) && Number.isFinite(Number(moved)) && Number(moved) === game.combat.round - 1;
+        }
+        return false;
+      };
+      for (const s of flagsOf(live).attackSituations ?? []) if (test(s.when)) add(s.pool, `${live.name}: ${s.label ?? s.when}`);
+      // Defective Self-Preservation Routines: a boost on combat checks against the droid
+      if (tActor && int(flagsOf(tActor).incomingBoost)) add({ boost: flagsOf(tActor).incomingBoost }, game.i18n.format("SWFFG.ItemRules.IncomingBoost", { name: target.name }));
+      for (const it of tActor?.items ?? []) {
+        if (!working(it)) continue;
+        for (const s of flagsOf(it).incomingAttackSituations ?? []) if (test(s.when)) add(s.pool, `${it.name}: ${s.label ?? s.when}`);
+      }
+    }
+    return out;
+  }
+
+  /** The rolled weapon's modes. */
+  static modesOf(app) {
+    const item = app?.roll?.item;
+    if (!item || !["weapon", "shipweapon"].includes(item.type)) return [];
+    const live = item.uuid ? fromUuidSync(item.uuid, { strict: false }) ?? item : item;
+    return Array.isArray(flagsOf(live).weaponModes) ? flagsOf(live).weaponModes.filter((m) => m?.id) : [];
+  }
+
+  static _mode(app) {
+    return app?._itemRulesMode ? this.modesOf(app).find((m) => m.id === app._itemRulesMode) ?? null : null;
+  }
+
+  static _modeNote(mode) {
+    if (!mode) return "";
+    const parts = [];
+    if (int(mode.damage)) parts.push(game.i18n.format("SWFFG.ItemRules.ModeDamage", { n: int(mode.damage) > 0 ? `+${int(mode.damage)}` : String(int(mode.damage)) }));
+    for (const q of mode.qualities ?? []) parts.push(q.rank ? `${q.name} ${q.rank}` : q.name);
+    if (mode.selfDamage) parts.push(game.i18n.localize("SWFFG.ItemRules.ModeSelfDamage"));
+    if (mode.note) parts.push(mode.note);
+    return parts.length ? ` <span class="ffg-item-rules-mode-note">${escapeHTML(parts.join(", "))}</span>` : "";
+  }
+
+  /** The chosen mode's damage and qualities, laid over the attack's boosts (roll-builder, as TalentOptions.withBoosts). */
+  static async withMode(app, boosts) {
+    const mode = this._mode(app);
+    if (!mode) return boosts;
+    const out = boosts ? foundry.utils.deepClone(boosts) : { damage: 0, crit: 0, qualities: [], note: "" };
+    out.damage = int(out.damage) + int(mode.damage);
+    out.qualities = [...(out.qualities ?? []), ...(mode.qualities ?? []).map((q) => ({ name: q.name, rank: int(q.rank), description: q.description ?? "", img: null }))];
+    out.note = [out.note, mode.label].filter(Boolean).join(", ");
+    return out.damage || out.crit || out.qualities.length ? out : boosts;
+  }
+
+  /** Lay the rules' dice over the dialog's pool, on a copy (RollBuilderFFG#_effectivePool). */
+  static layer(builder, pool) {
+    try {
+      const actor = builder?.roll?.data?.document;
+      if (!(actor instanceof Actor)) return pool;
+      const skillKey = builder._rolledSkillKey?.(actor.system?.skills ?? {}) ?? null;
+      const ex = this.extras(actor, skillKey, builder.roll?.item ?? null, builder._itemRulesOptional ?? null);
+      if (!ex.lines.length) return pool;
+      const copy = new DicePoolFFG(pool);
+      copy.source = pool.source;
+      copy.boost += ex.boost;
+      copy.setback = Math.max(0, copy.setback + ex.setback - ex.remsetback);
+      copy.difficulty += ex.difficulty;
+      copy.advantage += ex.advantage;
+      copy.threat += ex.threat;
+      copy.triumph += ex.triumph;
+      copy.despair += ex.despair;
+      if (ex.upgradeDifficulty) copy.upgradeDifficulty(ex.upgradeDifficulty);
+      if (ex.upgradeAbility) copy.upgrade(ex.upgradeAbility);
+      for (let i = 0; i < ex.downgradeDifficulty && copy.challenge > 0; i++) { copy.challenge -= 1; copy.difficulty += 1; }
+      layered.set(copy, ex);
+      return copy;
+    } catch (err) {
+      CONFIG.logger?.warn?.("Item rules: could not lay the dice on", err);
+      return pool;
+    }
+  }
+
+  /** What {@link layer} added to a pool, for the dialog's notice. */
+  static appliedTo(pool) {
+    return (pool && layered.get(pool)) ?? null;
+  }
+
+  /** The dialog's notice: one line per rule that added dice. */
+  static decorateRollBuilder(app, html) {
+    const root = html?.[0] ?? html;
+    if (!root?.querySelector) return;
+    root.querySelector(".ffg-item-rules")?.remove();
+    const actor = app?.roll?.data?.document;
+    const skillKey = actor instanceof Actor ? app._rolledSkillKey?.(actor.system?.skills ?? {}) ?? null : null;
+    // optional entries: once ticked, they count (Fit for Duty, Back in Action, Overclock, Enviro-Tuned ...)
+    const offers = actor instanceof Actor ? this.firstChecks(actor, skillKey, app.roll?.item ?? null, null, { optional: true }) : [];
+    const ex = this.appliedTo(app._effectivePool?.());
+    // a weapon's modes (Secondary Mode, Beam Mode, Shaped Charge, Rapid Heating): `flags.starwarsffg.weaponModes`
+    const modes = this.modesOf(app);
+    if (!ex?.lines?.length && !offers.length && !modes.length) return;
+    app._itemRulesOptional ??= new Set();
+    const panel = document.createElement("div");
+    panel.className = "ffg-quality-panel ffg-item-rules";
+    const ticks = offers.map((h) => {
+      const key = `${h.owner.id}.${h.entry.id}`;
+      const cost = int(h.entry.strain) ? ` (${game.i18n.format("SWFFG.ItemRules.StrainCost", { n: int(h.entry.strain) })})` : "";
+      return `<label class="ffg-item-rules-option"><input type="checkbox" data-key="${escapeHTML(key)}" ${app._itemRulesOptional.has(key) ? "checked" : ""}/> ${escapeHTML(`${h.entry.label ?? h.entry.id} (${h.owner.name})${cost}`)}</label>`;
+    }).join("");
+    const shown = (ex?.lines ?? []).filter((l) => !offers.some((h) => app._itemRulesOptional.has(`${h.owner.id}.${h.entry.id}`) && l === (h.entry.label ?? h.entry.id)));
+    const modeRow = modes.length
+      ? `<div class="ffg-item-rules-mode"><label>${escapeHTML(game.i18n.localize("SWFFG.ItemRules.Mode"))}</label> <select data-mode><option value="">${escapeHTML(game.i18n.localize("SWFFG.ItemRules.ModeStandard"))}</option>${modes.map((m) => `<option value="${escapeHTML(m.id)}" ${app._itemRulesMode === m.id ? "selected" : ""}>${escapeHTML(m.label)}</option>`).join("")}</select>${this._modeNote(this._mode(app))}</div>`
+      : "";
+    panel.innerHTML = modeRow + ticks + shown.map((l) => `<div class="ffg-quality-line"><i class="fa-solid fa-gear"></i><span>${escapeHTML(l)}</span></div>`).join("");
+    panel.querySelector("select[data-mode]")?.addEventListener("change", (event) => {
+      app._itemRulesMode = event.currentTarget.value || null;
+      this.decorateRollBuilder(app, html);
+    });
+    panel.querySelectorAll("input[data-key]").forEach((input) => input.addEventListener("change", (event) => {
+      const key = event.currentTarget.dataset.key;
+      if (event.currentTarget.checked) app._itemRulesOptional.add(key);
+      else app._itemRulesOptional.delete(key);
+      app._updatePreview?.(html);
+    }));
+    const anchor = root.querySelector(".ffg-quality-panel, .roll-dialog .dice-pool, .dice-pool") ?? root.querySelector("form") ?? root.firstElementChild;
+    anchor?.before?.(panel);
+  }
+
+  /* -------------------------------------------- */
+  /*  After the roll                              */
+  /* -------------------------------------------- */
+
+  /** Strain on an actor (wounds for those that take strain that way), through the GM where needed. */
+  static async strain(actor, amount) {
+    if (!actor || !amount) return false;
+    const track = strainTrack(actor, true);
+    if (!track) return false;
+    return applyToTargetActor(actor, { type: "damage", path: `system.stats.${track}.value`, delta: amount, floor: true });
+  }
+
+  /**
+   * The roll is made: first checks used up, and the weapon's rules on its wielder (Jarring's miss, Hot Grip's repeat firing,
+   * Back-Blast on everyone engaged).
+   */
+  static async afterRoll(builder, message, roll) {
+    const actor = builder?.roll?.data?.document;
+    if (!(actor instanceof Actor)) return;
+    const skillKey = builder._rolledSkillKey?.(actor.system?.skills ?? {}) ?? null;
+    const rolled = builder.roll?.item ?? null;
+    // the entries the check used, stamped with their period on whoever holds them
+    const used = [...this.firstChecks(actor, skillKey, rolled), ...this.firstChecks(actor, skillKey, rolled, builder._itemRulesOptional ?? null).filter((h) => h.entry.optional)];
+    for (const hit of used) {
+      // Finicky / Overclock: strain for using it; Lost in Thought: the next check is harder
+      if (int(hit.entry.strain)) await this.strain(actor, int(hit.entry.strain));
+      if (hit.entry.next) await applyToTargetActor(actor, { type: "next-check", kind: hit.entry.next, amount: int(hit.entry.nextAmount) || 1 });
+    }
+    for (const hit of used) {
+      if (!hit.owner?.isOwner) continue;
+      if (!hit.period && hit.entry.scope !== "next") continue;
+      if (hit.entry.scope === "next") {
+        const left = [...(flagsOf(hit.owner).firstCheck ?? [])];
+        const at = left.findIndex((e) => e.id === hit.entry.id);
+        if (at < 0) continue;
+        left.splice(at, 1);
+        await hit.owner.update({ "flags.starwarsffg.firstCheck": left });
+      } else await hit.owner.update({ [`flags.starwarsffg.firstCheckUsed.${hit.entry.id}`]: hit.period });
+    }
+    if (rolled?.type !== "weapon") return;
+    const weapon = rolled.uuid ? await fromUuid(rolled.uuid) : null;
+    const mode = this._mode(builder);
+    if (mode?.selfDamage && weapon) await ItemDamage.damage(weapon, int(mode.selfDamage));
+    const rules = flagsOf(weapon ?? rolled).damageRules ?? {};
+    const ffg = roll?.ffg ?? {};
+    const hit = int(ffg.success) + int(ffg.triumph) - int(ffg.failure) - int(ffg.despair) > 0;
+    const lines = [];
+    if (rules.jarring && !hit) {
+      await this.strain(actor, 1);
+      lines.push(game.i18n.format("SWFFG.ItemRules.Jarring", { name: actor.name, item: weapon?.name ?? rolled.name }));
+    }
+    const combat = game.combat?.started ? game.combat : null;
+    if (rules.hotGrip && combat && weapon?.isOwner) {
+      const last = flagsOf(weapon).lastFired;
+      if (last?.combat === combat.id && combat.round - int(last.round) <= 1) {
+        await this.strain(actor, 1);
+        lines.push(game.i18n.format("SWFFG.ItemRules.HotGrip", { name: actor.name, item: weapon.name }));
+      }
+      await weapon.update({ "flags.starwarsffg.lastFired": { combat: combat.id, round: combat.round } });
+    }
+    if (rules.backBlast && canvas?.ready) {
+      const token = RangeBands.tokenFor(actor);
+      const near = token ? (canvas.tokens?.placeables ?? []).filter((t) => t !== token && t.actor && !t.document?.hidden && RangeBands.measure(token, t).band === "engaged") : [];
+      for (const t of near) await this.strain(t.actor, 1);
+      if (near.length) lines.push(game.i18n.format("SWFFG.ItemRules.BackBlast", { item: weapon?.name ?? rolled.name, names: near.map((t) => t.name).join(", ") }));
+    }
+    if (lines.length) {
+      await ChatMessage.create({ speaker: message?.speaker ?? ChatMessage.getSpeaker({ actor }), content: `<div class="ffg-item-rules-card">${lines.map((l) => `<p>${escapeHTML(l)}</p>`).join("")}</div>` });
+    }
+  }
+
+  /* -------------------------------------------- */
+  /*  Spend Results: what the items let the GM do */
+  /* -------------------------------------------- */
+
+  /**
+   * The roll's sources of item spends: the attack's weapon and loaded ammo ("weapon"), the roller's equipped items
+   * ("any" check, "combat" checks, checks with their "own" skills), and the roller itself (a droid's directives).
+   * An entry (`flags.starwarsffg.threatOptions`, an array): { id, label, desc, costs: { threat, despair, advantage },
+   * when, automation: { type: "ir-...", ... }, session?: true (once a session) }.
+   */
+  static _spendSources(message, roller, attack) {
+    const out = [];
+    const skillKey = message?.flags?.starwarsffg?.check?.skill ?? null;
+    const skill = roller?.system?.skills?.[skillKey];
+    const combat = Boolean(attack) || String(skill?.type ?? "").toLowerCase() === "combat";
+    const weaponUuid = message?.rolls?.[0]?.data?.flags?.starwarsffg?.uuid ?? message?.rolls?.[0]?.data?.flags?.starwarsffg?.ffgUuid ?? null;
+    const weapon = weaponUuid ? fromUuidSync(weaponUuid, { strict: false }) : null;
+    const push = (host, entries, kind) => {
+      for (const e of Array.isArray(entries) ? entries : []) {
+        if (!e?.id || !e.costs) continue;
+        const when = e.when ?? (kind === "weapon" ? "weapon" : "any");
+        let ok = false;
+        if (when === "weapon") ok = kind === "weapon";
+        else if (when === "any") ok = true;
+        else if (when === "combat") ok = combat;
+        else if (when === "own") ok = host instanceof Item && (this.ownSkills(roller, host).has(skillKey) || host.uuid === weaponUuid);
+        else if (when === "brawl") ok = kind === "weapon" && /brawl/i.test(String(skillKey ?? attack?.item?.system?.skill?.value ?? ""));
+        if (ok) out.push({ host, entry: e, kind });
+      }
+    };
+    if (weapon instanceof Item) push(weapon, flagsOf(weapon).threatOptions, "weapon");
+    else if (attack?.item) push(attack.item, flagsOf(attack.item).threatOptions, "weapon");
+    if (attack?.ammo?.threatOptions) push(weapon ?? attack.item, attack.ammo.threatOptions, "weapon");
+    for (const it of roller?.items ?? []) {
+      if (it === weapon || !(working(it) || carriedGear(it))) continue;
+      push(it, flagsOf(it).threatOptions, "worn");
+    }
+    if (roller) push(roller, flagsOf(roller).threatOptions, "actor");
+    return out;
+  }
+
+  /** Spend Results options for the items' rules on this roll (group "item"). */
+  static spendOptions(message, { roller = null, attack = null } = {}) {
+    const out = [];
+    for (const { host, entry, kind } of this._spendSources(message, roller, attack)) {
+      if (entry.session) {
+        const stamp = this.period("session");
+        if (stamp && flagsOf(host).threatUsed?.[entry.id] === stamp) continue;
+      }
+      out.push({
+        id: `ir-${host.id ?? "x"}-${entry.id}`,
+        group: "item",
+        title: `${entry.label ?? entry.id} (${host.name})`,
+        description: entry.desc ?? "",
+        costs: { ...entry.costs },
+        target: null,
+        limit: entry.limit ?? null,
+        automation: { ...(entry.automation ?? { type: "ir-note" }), hostUuid: host.uuid, entryId: entry.id, session: Boolean(entry.session), source: kind },
+      });
+    }
+    return out;
+  }
+
+  /** Damage dealt straight to characters (soak applies), through the GM where needed. */
+  static async _damage(actor, amount) {
+    const soak = int(actor?.system?.stats?.soak?.value);
+    const applied = Math.max(0, amount - soak);
+    if (applied) await applyToTargetActor(actor, { type: "damage", path: "system.stats.wounds.value", delta: applied, floor: true });
+    return applied;
+  }
+
+  /** The characters engaged with a token. */
+  static _engaged(token) {
+    if (!token || !canvas?.ready) return [];
+    return (canvas.tokens?.placeables ?? []).filter((t) => t !== token && t.actor && !t.document?.hidden && RangeBands.measure(token, t).band === "engaged");
+  }
+
+  /** Carry out an item spend. */
+  static async automate(message, automation, target, roller, rollerToken) {
+    const host = automation.hostUuid ? await fromUuid(automation.hostUuid) : null;
+    const name = host?.name ?? "?";
+    const holder = host instanceof Item ? host.parent : host instanceof Actor ? host : roller;
+    const token = rollerToken ?? (holder ? RangeBands.tokenFor(holder) : null);
+    const lines = [];
+    const damageHost = async (steps) => {
+      if (!(host instanceof Item) || !ItemDamage) return;
+      const r = await ItemDamage.damage(host, steps, { card: false });
+      if (r) lines.push(...r.lines);
+    };
+    const t = automation.type;
+    if (t === "ir-strainSelf" && holder) {
+      await this.strain(holder, int(automation.amount) || 1);
+      lines.push(game.i18n.format("SWFFG.ItemRules.Spend.Strain", { name: holder.name, n: int(automation.amount) || 1 }));
+    }
+    if (t === "ir-woundsSelf" && holder) {
+      await applyToTargetActor(holder, { type: "damage", path: "system.stats.wounds.value", delta: int(automation.amount), floor: true });
+      lines.push(game.i18n.format("SWFFG.ItemRules.Spend.Wounds", { name: holder.name, n: int(automation.amount) }));
+    }
+    if (t === "ir-stunStrain" && holder) {
+      // Overcharged: strain equal to the weapon's Stun rating, at least 3
+      const stun = (host?.system?.itemmodifier ?? []).filter((q) => /^stun\b/i.test(String(q?.name ?? "")) && !/setting|damage/i.test(String(q?.name))).reduce((a, q) => a + (Number(q?.system?.rank) || 1), 0);
+      const amount = Math.max(3, stun);
+      await this.strain(holder, amount);
+      lines.push(game.i18n.format("SWFFG.ItemRules.Spend.Strain", { name: holder.name, n: amount }));
+    }
+    if (t === "ir-prone" && holder) {
+      await applyToTargetActor(holder, { type: "status", status: { statusId: STATUS.prone } });
+      lines.push(game.i18n.format("SWFFG.ItemRules.Spend.Prone", { name: holder.name }));
+    }
+    if (t === "ir-nextCheck" && holder) {
+      await applyToTargetActor(holder, { type: "next-check", kind: automation.kind ?? "setback", amount: int(automation.amount) || 1 });
+      lines.push(game.i18n.format("SWFFG.ItemRules.Spend.Next", { name: holder.name }));
+    }
+    if (t === "ir-outOfAmmo" && host instanceof Item && host.isOwner && WeaponAmmo.tracks(host)) {
+      await WeaponAmmo.set(host, 0);
+      lines.push(game.i18n.format("SWFFG.Spend.Summary.OutOfAmmo", { weapon: name }));
+    }
+    if (t === "ir-drop" && host instanceof Item && host.isOwner) {
+      // Grip Failure, Bad Connectors: it comes off (unequipped) and has to be picked up
+      await host.update({ "system.equippable.equipped": false });
+      lines.push(game.i18n.format("SWFFG.ItemRules.Spend.Dropped", { item: name }));
+    }
+    if (t === "ir-destroy" && host instanceof Item && host.isOwner) {
+      // Brittle talisman, Volatile potion: one is lost
+      const qty = int(host.system?.quantity?.value);
+      if (qty > 1) await host.update({ "system.quantity.value": qty - 1 });
+      else await host.delete();
+      lines.push(game.i18n.format("SWFFG.ItemRules.Spend.Destroyed", { item: name }));
+    }
+    // area harm: the holder and/or everyone engaged, or within short range
+    const near = automation.area === "short"
+      ? (canvas?.ready && token ? (canvas.tokens?.placeables ?? []).filter((o) => o !== token && o.actor && !o.document?.hidden && ["engaged", "short"].includes(RangeBands.measure(token, o).band)) : [])
+      : this._engaged(token);
+    const victims = [...(automation.self && holder ? [{ actor: holder, name: holder.name }] : []), ...(automation.area ? near.map((o) => ({ actor: o.actor, name: o.name })) : [])];
+    if (int(automation.strain) && victims.length) {
+      for (const v of victims) await this.strain(v.actor, int(automation.strain));
+      lines.push(game.i18n.format("SWFFG.ItemRules.Spend.AreaStrain", { names: victims.map((v) => v.name).join(", "), n: int(automation.strain) }));
+    }
+    if (int(automation.wounds) && victims.length) {
+      for (const v of victims) await applyToTargetActor(v.actor, { type: "damage", path: "system.stats.wounds.value", delta: int(automation.wounds), floor: true });
+      lines.push(game.i18n.format("SWFFG.ItemRules.Spend.AreaWounds", { names: victims.map((v) => v.name).join(", "), n: int(automation.wounds) }));
+    }
+    if (int(automation.damage) && victims.length) {
+      const dealt = [];
+      for (const v of victims) dealt.push(`${v.name} ${await this._damage(v.actor, int(automation.damage))}`);
+      lines.push(game.i18n.format("SWFFG.ItemRules.Spend.AreaDamage", { n: int(automation.damage), list: dealt.join(", ") }));
+    }
+    if (automation.crit && victims.length) {
+      lines.push(game.i18n.format("SWFFG.ItemRules.Spend.Crits", { names: victims.map((v) => v.name).join(", ") }));
+      try {
+        const { ApplyCrit } = await import("./apply-crit.js");
+        for (const v of victims) await ApplyCrit.openRoller(v.actor, { bonus: int(automation.critBonus) });
+      } catch (err) {
+        CONFIG.logger?.warn?.("Item rules: could not open the Critical roller", err);
+      }
+    }
+    if (int(automation.itemSteps)) await damageHost(int(automation.itemSteps));
+    if (automation.session && host?.isOwner) await host.update({ [`flags.starwarsffg.threatUsed.${automation.entryId}`]: this.period("session") });
+    if (t === "ir-damageDown") return { summary: game.i18n.format("SWFFG.ItemRules.Spend.DamageDown", { item: name }), damageDown: 1 };
+    if (t === "ir-note" && !lines.length) return { summary: null };
+    return { summary: lines.join(" ") || null };
+  }
+
+  /* -------------------------------------------- */
+  /*  Damage and Critical Injuries dealt          */
+  /* -------------------------------------------- */
+
+  /** A weapon's damage rules, from the attack card (its live item when there is one, else the card's copy). */
+  static damageRulesOf(message, itemData) {
+    const uuid = itemData?.flags?.starwarsffg?.uuid ?? message?.rolls?.[0]?.data?.flags?.starwarsffg?.uuid ?? null;
+    const live = uuid ? fromUuidSync(uuid, { strict: false }) : null;
+    return { rules: flagsOf(live ?? itemData).damageRules ?? {}, weapon: live ?? null };
+  }
+
+  /** Numbing Feedback: the wielder suffers 2 strain when a Critical Injury is scored with the weapon (once a card). */
+  static async numbingFeedback(message) {
+    const { rules, weapon } = this.damageRulesOf(message, message?.rolls?.[0]?.data);
+    if (!rules.numbing || message?.getFlag?.("starwarsffg", "numbingPaid")) return;
+    const wielder = weapon?.parent instanceof Actor ? weapon.parent : null;
+    if (!wielder) return;
+    await this.strain(wielder, 2);
+    if (message.isOwner) await message.setFlag("starwarsffg", "numbingPaid", true);
+    await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ actor: wielder }), content: `<div class="ffg-item-rules-card"><p>${escapeHTML(game.i18n.format("SWFFG.ItemRules.Numbing", { name: wielder.name, item: weapon.name }))}</p></div>` });
+  }
+
+  /** Trainer's Mark: once a session, strain damage dealt with the weapon gives its wielder back strain (a rank each). */
+  static async trainersMark(message, itemData) {
+    const { rules, weapon } = this.damageRulesOf(message, itemData);
+    const ranks = int(rules.trainersMark);
+    const wielder = weapon?.parent instanceof Actor ? weapon.parent : null;
+    if (!ranks || !wielder || !weapon?.isOwner) return null;
+    const stamp = this.period("session");
+    if (stamp && flagsOf(weapon).trainersMarkUsed === stamp) return null;
+    await applyToTargetActor(wielder, { type: "damage", path: "system.stats.strain.value", delta: -ranks, floor: true });
+    await weapon.update({ "flags.starwarsffg.trainersMarkUsed": stamp });
+    return game.i18n.format("SWFFG.ItemRules.TrainersMark", { name: wielder.name, n: ranks, item: weapon.name });
+  }
+
+  /** Momentum's "the turn after a move maneuver": a token that moves on its own turn records the round. */
+  static register() {
+    Hooks.on("updateToken", (doc, change, _options, userId) => {
+      if (userId !== game.user.id || (!("x" in change) && !("y" in change))) return;
+      const combat = game.combat?.started ? game.combat : null;
+      if (!combat || currentCombatant(combat)?.tokenId !== doc.id) return;
+      if (doc.getFlag("starwarsffg", "lastMoveRound") !== combat.round) doc.setFlag("starwarsffg", "lastMoveRound", combat.round).catch(() => null);
+    });
+  }
 }
+
+/** Pools the dialog laid the rules on, and what they added. */
+const layered = new WeakMap();

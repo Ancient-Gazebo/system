@@ -428,7 +428,12 @@ export default class ItemHelpers {
       const existingEffects = item.getEmbeddedCollection("ActiveEffect");
       // Guarded: qualities stripped by the pre-2.1.40 modifications editor can have no `attributes`
       // at all, and one of those used to throw here - after the item save had already gone out.
-      for (const modifier of item.system.itemmodifier ?? []) {
+      // The modifications of installed attachments carry ranks of their own and scale the same way.
+      const modifiers = [
+        ...(item.system.itemmodifier ?? []),
+        ...(item.system.itemattachment ?? []).flatMap((attachment) => attachment?.system?.itemmodifier ?? []),
+      ];
+      for (const modifier of modifiers) {
         for (const attr of Object.keys(modifier?.system?.attributes ?? {})) {
           const matchingEffect = existingEffects.find(effect => effect.name === attr);
           if (matchingEffect) {
@@ -440,6 +445,7 @@ export default class ItemHelpers {
               ranks = 1;
             }
             const newValue = ranks * modifier.system.attributes[attr].value;
+            if (!Number.isFinite(newValue)) continue;
             CONFIG.logger.debug(`Located ${attr}, updating with new value of ${newValue}`);
             // Only the value changes. Deep-clone the effect's stored `_source`
             // changes and edit that in place, rather than rebuilding the change
@@ -452,7 +458,7 @@ export default class ItemHelpers {
             // Every change, not just the first: a mod such as Defence explodes into several
             // (melee and ranged), all built from the same attribute value.
             const changes = foundry.utils.deepClone(matchingEffect._source.changes ?? []);
-            if (changes.length) {
+            if (changes.some((change) => String(change.value) !== String(newValue))) {
               for (const change of changes) change.value = newValue;
               await matchingEffect.update({ changes });
             }

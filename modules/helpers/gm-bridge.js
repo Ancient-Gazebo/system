@@ -18,6 +18,7 @@
 import { destroyShip, killMinion } from "./minions.js";
 import { applyNextCheckLocal, applyStatusLocal, removeStatusLocal } from "./status-effects.js";
 import { chargeActionStrain } from "./crit-automation.js";
+import WeaponAmmo from "./weapon-ammo.js";
 
 const FFG_SOCKET = "system.starwarsffg";
 
@@ -58,9 +59,7 @@ async function spendRollCosts(actor, op) {
   const ids = [...(op.onceEffects ? onceEffectIds(actor) : []), ...(op.forcePowerEffects ? forcePowerEffectIds(actor) : [])];
   if (ids.length) await actor.deleteEmbeddedDocuments("ActiveEffect", ids);
   const item = op.ammoItemId ? actor.items.get(op.ammoItemId) : null;
-  if (item?.type === "weapon" && item.getFlag("starwarsffg", "config.enableAmmo")) {
-    await item.update({ "system.ammo.value": (Number(item.system.ammo?.value) || 0) - 1 });
-  }
+  if (item) await WeaponAmmo.spend(item);
 }
 const APPLY_EVENT = "ffgApplyToTarget";
 
@@ -185,6 +184,35 @@ async function performApply(actor, op) {
     if (item && ["weapon", "armour", "gear"].includes(item.type)) {
       const state = op.state && typeof op.state === "object" ? { encounter: Number(op.state.encounter) || 1, time: Number(op.state.time) || Date.now() } : null;
       await item.update({ "flags.starwarsffg.ionDisabled": state });
+    }
+  } else if (op.type === "next-dice") {
+    // symbols on the actor's next check (helpers/item-rules.js first-check entries, scope "next"): a potion's or talisman's
+    const pool = {};
+    for (const key of ["boost", "setback", "advantage", "threat", "triumph", "despair", "upgradeAbility", "upgradeDifficulty"]) {
+      const value = Math.trunc(Number(op.pool?.[key]) || 0);
+      if (value > 0) pool[key] = Math.min(value, 5);
+    }
+    if (Object.keys(pool).length) {
+      const list = Array.isArray(actor.flags?.starwarsffg?.firstCheck) ? [...actor.flags.starwarsffg.firstCheck] : [];
+      list.push({ id: `next-${foundry.utils.randomID(8)}`, scope: "next", when: "any", pool, label: String(op.label ?? "").slice(0, 80) });
+      await actor.update({ "flags.starwarsffg.firstCheck": list });
+    }
+  } else if (op.type === "item-damage") {
+    // an item damaged or repaired (helpers/item-damage.js); only its damage fields
+    const item = actor.items.get(op.itemId);
+    if (item && ["weapon", "shipweapon", "armour", "gear"].includes(item.type) && op.update && typeof op.update === "object") {
+      const allowed = ["system.status", "flags.starwarsffg.itemDamage", "system.itemmodifier", "flags.starwarsffg.qualitiesOff", "flags.swffg-crafting.toolDamage", "name"];
+      const update = Object.fromEntries(Object.entries(op.update).filter(([key]) => allowed.includes(key)));
+      // qualities: only `active` changes, on the entries the item already has (same order and names)
+      if ("system.itemmodifier" in update) {
+        const mine = Array.isArray(item.system?.itemmodifier) ? item.system.itemmodifier : [];
+        const theirs = Array.isArray(update["system.itemmodifier"]) ? update["system.itemmodifier"] : [];
+        if (theirs.length !== mine.length || theirs.some((q, i) => q?.name !== mine[i]?.name)) delete update["system.itemmodifier"];
+        else update["system.itemmodifier"] = mine.map((q, i) => ({ ...q, system: { ...(q.system ?? {}), active: theirs[i]?.system?.active !== false } }));
+      }
+      // the name: only the old "(Minor Damage)" tag taken off
+      if ("name" in update && update.name !== String(item.name ?? "").replace(/\s*\((?:Minor|Moderate|Major) Damage\)\s*$/, "")) delete update.name;
+      if (Object.keys(update).length) await item.update(update);
     }
   } else if (op.type === "improvised-broken") {
     // an improvised weapon broken by the roll made with it (helpers/improvised-weapons.js); only that flag

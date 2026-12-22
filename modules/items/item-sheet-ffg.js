@@ -17,6 +17,7 @@ import { GuardedDialogV2 as DialogV2 } from "../helpers/dialog-helpers.js";
 import { systemSkillKey } from "../helpers/skill-keys.js";
 import { normalizeOggDudeBreaks } from "../helpers/oggdude-markup.js";
 import ItemTypeSwitch from "../helpers/item-type-switch.js";
+import CreatureSize from "../helpers/creature-size.js";
 
 /**
  * The system's Item sheet - native ApplicationV2 DocumentSheetV2 (via the
@@ -614,6 +615,10 @@ export class ItemSheetFFG extends FFGDocumentSheet {
       data.data.careerSkills = Object.fromEntries(slots.slice(0, shown).map((slot) => [slot, stored[slot]]));
     }
 
+    if (this.object.type === "species") {
+      data.silhouette = { typed: this.object.flags?.starwarsffg?.silhouette, auto: CreatureSize.statedBySpecies(this.object) ?? 1 };
+    }
+
     // get summarized data for qualities (e.g. weapons)
     data = this._getSummarizedQualities(data);
 
@@ -823,16 +828,16 @@ export class ItemSheetFFG extends FFGDocumentSheet {
             2: game.i18n.localize("SWFFG.SheetOptions2.engagedPenalty.None"),
           },
         });
+      }
+      // Quantity tracking applies to both personal weapons (grenades, charges) and vehicle
+      // weapons (missiles, torpedoes).
+      if (["weapon", "shipweapon"].includes(this.object.type)) {
         this.sheetoptions.register("enableAmmo", {
           name: game.i18n.localize("SWFFG.SheetOptions2.enableAmmo.Name"),
           hint: game.i18n.localize("SWFFG.SheetOptions2.enableAmmo.Hint"),
           type: "Boolean",
           default: false,
         });
-      }
-      // Quantity tracking applies to both personal weapons (grenades, charges) and vehicle
-      // weapons (missiles, torpedoes).
-      if (["weapon", "shipweapon"].includes(this.object.type)) {
         this.sheetoptions.register("enableQuantity", {
           name: game.i18n.localize("SWFFG.SheetOptions2.enableQuantity.Name"),
           hint: game.i18n.localize("SWFFG.SheetOptions2.enableQuantity.Hint"),
@@ -2367,9 +2372,9 @@ export class ItemSheetFFG extends FFGDocumentSheet {
     }
 
     // as of v10, "id" is not passed in - instead, "uuid" is. Let's use the Foundry API to get the item Document from the uuid.
-    let itemObject = foundry.utils.duplicate(await fromUuid(data.uuid));
-
-    if (!itemObject) return;
+    const source = await fromUuid(data.uuid);
+    if (!source) return;
+    let itemObject = foundry.utils.duplicate(source);
 
     itemObject.id = foundry.utils.randomID(); // why do we do this?!
 
@@ -2419,6 +2424,8 @@ export class ItemSheetFFG extends FFGDocumentSheet {
             // Base modifiers (system.attributes) still apply; only the optional modifications
             // start uninstalled and can be toggled on via the attachment editor.
             itemObject = await ItemHelpers.uniqueAttrs(itemObject, this.object);
+            // one of them goes on, however many were carried
+            if (Number(itemObject.system.quantity?.value) > 1) itemObject.system.quantity.value = 1;
             items.push(itemObject);
           } else {
             ui.notifications.warn(`Item does not have enough available hardpoints (${hardpointsLeft} left)`);
@@ -2443,6 +2450,14 @@ export class ItemSheetFFG extends FFGDocumentSheet {
         await this._transferActiveEffects(itemObject);
         // ...and build the effects it should have carried but did not (imported attachments).
         await ItemHelpers.createMissingModifierEffects(this.object, [itemObject]);
+        // an attachment the same character carried loose is on the item now, not in the pack as well
+        // (checked: an attachment's own sheet takes the drop but has nowhere to keep it)
+        const installed = itemObject.type === "itemattachment" && (obj.system.itemattachment ?? []).some((entry) => entry?._id === itemObject._id);
+        if (installed && source.parent instanceof Actor && source.isOwner && source.parent.uuid === obj.actor?.uuid) {
+          const left = (Number(source.system.quantity?.value) || 1) - 1;
+          if (left > 0) await source.update({ "system.quantity.value": left });
+          else await source.delete();
+        }
       }
     }
   }

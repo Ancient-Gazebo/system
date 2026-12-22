@@ -1,0 +1,26 @@
+{{!-- A ridden creature's speed and handling (helpers/creature-size.js). Blank fields show the figure worked out. --}}
+<div class="resource split ffg-mount-speed">
+  <div class="attribute flex-group-center">
+    <div class="block-background">
+      <div class="block-title">{{localize "SWFFG.VehicleSpeed"}}</div>
+      <div class="block-attribute">
+        <div class="block-value"><input type="text" name="flags.starwarsffg.mount.speed" value="{{creature.speed}}" data-dtype="Number" /></div>
+        <div class="block-value"><input type="text" name="flags.starwarsffg.mount.speedMax" value="{{creature.speedMax.typed}}" placeholder="{{creature.speedMax.auto}}" title="{{localize "SWFFG.Mount.SpeedHint"}}" data-dtype="Number" /></div>
+      </div>
+    </div>
+    <div class="block-background-shadow">
+      <div class="shadow-left"><div class="shadow-text">{{localize "SWFFG.Current"}}</div></div>
+      <div class="shadow-right"><div class="shadow-text">{{localize "SWFFG.Threshold"}}</div></div>
+    </div>
+  </div>
+</div>
+<div class="resource single ffg-mount-handling">
+  <div class="attribute flex-group-center">
+    <div class="block-background">
+      <div class="block-title">{{localize "SWFFG.VehicleHandling"}}</div>
+      <div class="block-attribute">
+        <div class="block-value block-single"><input type="text" name="flags.starwarsffg.mount.handling" value="{{creature.handling.typed}}" placeholder="{{creature.handling.auto}}" title="{{localize "SWFFG.Mount.HandlingHint"}}" data-dtype="Number" /></div>
+      </div>
+    </div>
+  </div>
+</div>

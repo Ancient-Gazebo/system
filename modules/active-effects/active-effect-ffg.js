@@ -1,5 +1,6 @@
 import { AE_MODES } from "../config/ffg-active-effect-modes.js";
 import TalentTree from "../helpers/talent-tree.js";
+import ItemDamage from "../helpers/item-damage.js";
 
 function disablePushOnItem(options){
   // don't show push/animation if that's an effect from item
@@ -164,11 +165,15 @@ export class ActiveEffectFFG extends ActiveEffect {
     ) {
       return true;
     }
+    // an attachment carried loose does nothing until it is installed on a weapon or armour
+    if (item instanceof Item && item.type === "itemattachment" && item.parent instanceof Actor) return true;
     if (isSwitchedOffCrit(this)) return true;
     // an item shut down by an Ion hit (helpers/ion.js) gives nothing until it is repaired or the encounter ends
     if (item instanceof Item && item.flags?.starwarsffg?.ionDisabled && ionRulesOn()) return true;
     // ammo gear's modifiers are for the weapon that fires it, not the character carrying it
     if (isSpecialAmmoGearEffect(this)) return true;
+    // armour or gear damaged past use (helpers/item-damage.js)
+    if (item instanceof Item && ItemDamage.suppresses(item)) return true;
     return super.isSuppressed;
   }
 

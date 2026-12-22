@@ -811,14 +811,6 @@ export default class SWAImporter extends HandlebarsApplicationMixin(ApplicationV
                         },
                       };
                       weaponData.system.skill.useBrawn = ["Melee", "Brawl", "Lightsaber"].some((element) => weaponData.system.skill.value.includes(element)) && (!weapon.damage || weapon.damage === "0");
-                      if (weapon?.["plus-damage"] && parseInt(weapon["plus-damage"], 10) > 0) {
-                        weaponData.system.attributes[foundry.utils.randomID()] = {
-                          isCheckbox: false,
-                          mod: "damage",
-                          modtype: "Weapon Stat",
-                          value: parseInt(weapon["plus-damage"], 10),
-                        };
-                      }
                     } else {
                       const swaWeaponKey = Object.keys(CONFIG.temporary.swa.weapons).find((t) => weapon.includes(t));
 
@@ -850,21 +842,16 @@ export default class SWAImporter extends HandlebarsApplicationMixin(ApplicationV
                         };
 
                         weaponData.system.skill.useBrawn = ["Melee", "Brawl", "Lightsaber"].some((element) => weaponData.system.skill.value.includes(element)) && (!swaWeapon.damage || swaWeapon.damage === "0");
-
-                        if (swaWeapon?.["plus-damage"] && parseInt(swaWeapon["plus-damage"], 10) > 0) {
-                          weaponData.system.attributes[foundry.utils.randomID()] = {
-                            isCheckbox: false,
-                            mod: "damage",
-                            modtype: "Weapon Stat",
-                            value: parseInt(swaWeapon["plus-damage"], 10),
-                          };
-                        }
                       }
                     }
 
                     if (weaponData) {
                       const templatedData = weaponData;
                       templatedData.system = foundry.utils.mergeObject(data, weaponData.system);
+                      // A "+2" weapon deals Brawn + 2. The +2 is the damage value already (it used to be
+                      // added a second time as a modifier); Brawn joins it through `characteristic`,
+                      // which is all ModifierHelpers.shouldApplyCharacteristicToDamage looks at.
+                      if (templatedData.system.skill?.useBrawn) templatedData.system.characteristic = { value: "Brawn" };
 
                       // Point the weapon at the matching skill in the active skill list so the
                       // correct characteristic is used to attack (e.g. "Ranged: Light" ->

@@ -41,6 +41,9 @@
 
           {{!-- Starting XP Box --}}
           {{> "systems/starwarsffg/templates/parts/shared/ffg-block.html" (object blocktype="single" title="SWFFG.StartingXP" type="Number" name="data.startingXP" value=data.startingXP)}}
+
+          {{!-- Silhouette Box: blank takes the one the description states, else 1 --}}
+          {{> "systems/starwarsffg/templates/parts/shared/ffg-silhouette.html" silhouette=silhouette}}
         </div>
       </div>
     </div>

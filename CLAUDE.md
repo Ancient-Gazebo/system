@@ -71,7 +71,32 @@ on purpose — they are not build output to be regenerated.
     Crafting Wizard): `critRollModifier` (Apply Crit), `spendCosts` / `incomingSpendCosts` (weapon-qualities.js'
     activation costs and Spend Results' table options, by quality key or option id; the incoming ones from the
     target's equipped items) and `fallReduction` (Hazards). Loaded ammo's ride its `specialAmmo` record (`critRoll`,
-    `spendCosts`), copied in `SpecialAmmo.forRoll`.
+    `spendCosts`, `threatOptions`), copied in `SpecialAmmo.forRoll`. Also: `firstCheck` entries (scope once / encounter /
+    session / always / next; `optional` ones are roll-dialog tick boxes; used ones stamped in `firstCheckUsed` with
+    TalentUses periods) and `attackSituations` / `incomingAttackSituations`, laid over the pool by `ItemRules.layer` in
+    `RollBuilderFFG#_effectivePool` and charged in `ItemRules.afterRoll`; `weaponModes` (the dialog's Mode select, merged
+    into the Attack Boosts by `withMode`); `threatOptions` (Spend Results' "item" group, "ir-..." automations);
+    `damageRules` (Apply Damage / Apply Crit); `grantsTalents` (`ActorFFG#_addGrantedTalents`, both talent lists);
+    `incomingCritRating` / `incomingCritRoll` / `healDifficulty`; Ion's `ionShielded` / `ionSlowBoot` / `ionReboot`; droid
+    actor flags. An item counts only while `working` (equipped, not ion-disabled, not Major damage). Spend Results options also come from carried gear (`carriedGear`), never a cybernetic (`config.countsAsCybernetic`), which works only installed. The "next-dice" GM
+    bridge op pushes a `scope: "next"` entry onto another player's actor.
+  - `helpers/item-damage.js` — Minor / Moderate / Major on any item (5.0.26): `system.status` on weapons, armour and ship
+    weapons, `flags.starwarsffg.itemDamage` on gear (the Crafting Wizard's older `flags.swffg-crafting.toolDamage` + name
+    tag are read and migrated on the next write). Writes go through the "item-damage" GM bridge op, which allows only the
+    status / damage / quality fields and the name. `applyToActor` (from `ActorFFG#prepareDerivedData`) takes defence and
+    soak off for damaged armour and adds gear's setback / difficulty; `suppresses` (read by `ActiveEffectFFG#isSuppressed`)
+    covers Major and a `sessionLock` item not paid for this session. The sheet's wrench badge calls
+    `game.swffgCrafting.openRepair` when the module is there.
+  - `helpers/weapon-ammo.js` - the rounds a weapon tracks (Enable Ammo): `system.ammo` on personal weapons, `flags.starwarsffg.ammo`
+    on ship weapons (their model has no field). Go through `WeaponAmmo`, never `system.ammo` directly.
+  - `helpers/creature-size.js` - `CreatureSize`: a creature's silhouette (sheet flag, else an ability named "Silhouette N", else the
+    species' text; `recorded` is null when nothing states one, and callers fall back on the token's footprint) and a mount's speed /
+    handling (`flags.starwarsffg.mount`, sheet option `enableMount`).
+  - **Characteristic dice modifiers** ("Characteristic Boost" ... : `characteristicDiceFields` in config/ffg-modifiers.js) write Active
+    Effects on `system.characteristics.<C>.dice.<field>`, which no model declares; `ActorFFG#_applyCharacteristicDice` lays them over the
+    skills after `_prepareSources`. Vehicles have no skills: a ship weapon's come in through `DiceHelpers.applySkillModifiers`.
+  - **Loose attachments**: an `itemattachment` may be owned by an actor. Its effects are suppressed (`ActiveEffectFFG#isSuppressed`)
+    until it is dropped on a weapon / armour sheet, which takes one off the carried stack (`ItemSheetFFG#_onDropItem`).
   - **Table tools** (each behind its own toggle in Configure Settings → Table
     Tools): `apps/roll-request.js` (GM roll requests, sent as a whispered chat
     card), `helpers/spend-results.js` (spending advantage/threat/triumph/despair

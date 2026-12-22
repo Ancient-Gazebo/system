@@ -41,6 +41,7 @@ import SpendResults from "./spend-results.js";
 import DiceHelpers from "./dice-helpers.js";
 import DestinySession from "./destiny-session.js";
 import Medicine from "./medicine.js";
+import ItemDamage from "./item-damage.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { attackTarget, ownTargetsOnly, playersMayApply } from "./attack-target.js";
 import { strainTrack } from "./status-effects.js";
@@ -143,8 +144,9 @@ export default class IonRules {
     return Boolean(item?.flags?.starwarsffg?.config?.countsAsCybernetic);
   }
 
+  /** The sheet's Ion Resistant option, or an Ion-Shielded item (flags.starwarsffg.ionShielded, helpers/item-rules.js): the hit lands and does nothing. */
   static isResistant(item) {
-    return Boolean(item?.flags?.starwarsffg?.config?.ionResistant);
+    return Boolean(item?.flags?.starwarsffg?.config?.ionResistant || item?.flags?.starwarsffg?.ionShielded);
   }
 
   static isHardened(actor) {
@@ -175,6 +177,8 @@ export default class IonRules {
    * @returns {Item[]}
    */
   static candidates(actor, { exclude = [] } = {}) {
+    // an Ion-Shielded item stays a target: "does not shut down" means the hit lands on it and does nothing (isResistant),
+    // not that the hit moves to another item
     const all = (actor?.items?.contents ?? []).filter((item) => ITEM_TYPES.includes(item.type) && !item.flags?.starwarsffg?.[DISABLED_FLAG] && !exclude.includes(item.id));
     const equipped = all.filter((item) => item.system?.equippable?.equipped);
     if (equipped.length || actor?.type === "character") return equipped;
@@ -478,8 +482,11 @@ export default class IonRules {
   /** Shut an item down (or bring it back), through the GM when this user cannot write to it. */
   static async setDisabled(actor, item, disabled) {
     const state = disabled ? { encounter: currentEncounter(), time: Date.now() } : null;
+    const wasDown = Boolean(item.flags?.starwarsffg?.[DISABLED_FLAG]);
     if (item.isOwner) await item.update({ [`flags.starwarsffg.${DISABLED_FLAG}`]: state });
     else await applyToTargetActor(actor, { type: "ion-item", itemId: item.id, state });
+    // Painful Calibration: back online hurts (helpers/item-damage.js)
+    if (!disabled && wasDown) await ItemDamage.backOnline(item);
   }
 
   /* -------------------------------------------- */
@@ -741,6 +748,12 @@ export default class IonRules {
     const options = [...repairers.values()].map((entry) => `<option value="${escapeHTML(entry.uuid)}">${escapeHTML(entry.name)}</option>`).join("");
     const buttons = [];
     if (options) buttons.push({ action: "check", icon: "fa-solid fa-screwdriver-wrench", label: t("Repair.Check"), default: true, callback: (_e, _b, dialog) => ({ mode: "check", uuid: dialog.element.querySelector("[name=repairer]")?.value }) });
+    // Soft / Hard Reboot (flags.starwarsffg.ionReboot "action" | "incidental"): the owner switches it back on, once a session
+    const reboot = item.flags?.starwarsffg?.ionReboot;
+    const sessionStamp = `s:${DestinySession.state().session ?? "first"}`;
+    if (reboot && actor.isOwner && item.flags?.starwarsffg?.ionRebootUsed !== sessionStamp) {
+      buttons.push({ action: "reboot", icon: "fa-solid fa-power-off", label: t(reboot === "incidental" ? "Repair.RebootIncidental" : "Repair.RebootAction"), callback: () => ({ mode: "reboot" }) });
+    }
     if (game.user.isGM) buttons.push({ action: "restore", icon: "fa-solid fa-plug", label: t("Repair.Restore"), callback: () => ({ mode: "restore" }) });
     if (!buttons.length) return ui.notifications.warn(t("Errors.NoRepairer"));
     buttons.push({ action: "cancel", icon: "fa-solid fa-times", label: game.i18n.localize("SWFFG.ApplyDamage.Cancel") });
@@ -755,6 +768,12 @@ export default class IonRules {
       rejectClose: false,
     });
     if (!choice || typeof choice !== "object") return;
+    if (choice.mode === "reboot") {
+      await this.setDisabled(actor, item, false);
+      if (item.isOwner) await item.update({ "flags.starwarsffg.ionRebootUsed": sessionStamp });
+      await this._card(actor, { title: t("Card.RepairTitle", { item: item.name }), lines: [t("Repair.Rebooted", { item: item.name, target: actor.name })] });
+      return;
+    }
     if (choice.mode === "restore") {
       await this.setDisabled(actor, item, false);
       await this._card(actor, { title: t("Card.RepairTitle", { item: item.name }), lines: [t("Repair.Restored", { item: item.name, target: actor.name })] });
@@ -892,7 +911,8 @@ export default class IonRules {
     const current = currentEncounter();
     const ended = (item) => {
       const state = item?.flags?.starwarsffg?.[DISABLED_FLAG];
-      return Boolean(state) && (all || n(state.encounter) < current);
+      // Slow Boot (flags.starwarsffg.ionSlowBoot): one more encounter down per rank
+      return Boolean(state) && (all || n(state.encounter) + n(item.flags?.starwarsffg?.ionSlowBoot) < current);
     };
     const actors = new Map();
     for (const actor of game.actors) actors.set(actor.uuid, actor);
@@ -904,7 +924,9 @@ export default class IonRules {
     }
     for (const actor of actors.values()) {
       const updates = actor.items.filter(ended).map((item) => ({ _id: item.id, [`flags.starwarsffg.${DISABLED_FLAG}`]: null }));
+      const back = actor.items.filter(ended);
       if (updates.length) await actor.updateEmbeddedDocuments("Item", updates).catch(() => null);
+      for (const item of back) await ItemDamage.backOnline(item).catch(() => null);
     }
   }
 

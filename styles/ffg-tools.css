@@ -3292,3 +3292,33 @@ li.item.ffg-improvised-broken .ffg-improvised-badge {
 .chat-message .ffg-precision-strike i {
   margin-right: 4px;
 }
+
+/* A damaged item on a sheet (helpers/item-damage.js): the wrench opens the repair */
+.ffg-damage-badge {
+  margin-left: 4px;
+  cursor: pointer;
+}
+.ffg-damage-badge.ffg-damage-minor { color: #c9a227 !important; }
+.ffg-damage-badge.ffg-damage-moderate { color: #d2762f !important; }
+.ffg-damage-badge.ffg-damage-major { color: #c0392b !important; }
+.ffg-lock-badge {
+  margin-left: 4px;
+  cursor: pointer;
+  color: #8a6dc9 !important;
+}
+
+/* A creature's Speed and Handling (Sheet Options > Mount): a row of its own under the vitals */
+.starwarsffg .container.ffg-mount-row {
+  justify-content: center;
+  flex-wrap: nowrap;
+  margin-bottom: 14px;
+}
+.starwarsffg .container.ffg-mount-row > .resource {
+  flex: 0 0 150px !important;
+  width: 150px;
+}
+
+/* Ship weapon: the split Ammo box's labels hang below it, over the Special box */
+.starwarsffg .container.weapon-values.has-ammo {
+  margin-bottom: 18px !important;
+}

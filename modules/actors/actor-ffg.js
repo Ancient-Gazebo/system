@@ -1,8 +1,11 @@
 import PopoutEditor from "../popout-editor.js";
+import ItemDamage from "../helpers/item-damage.js";
+import ItemRules from "../helpers/item-rules.js";
 import ModifierHelpers from "../helpers/modifiers.js";
 import { skillKeyIn } from "../helpers/skill-keys.js";
 import ImprovisedWeapons from "../helpers/improvised-weapons.js";
 import TalentAutomation from "../helpers/talent-automation.js";
+import { AE_MODES } from "../config/ffg-active-effect-modes.js";
 import { legacyDeletionsToOperators } from "../helpers/update-operators.js";
 
 /**
@@ -464,6 +467,7 @@ export class ActorFFG extends Actor {
       this._prepareSources(actor);
       this._prepareCyberneticsData(actor);
     }
+    this._applyCharacteristicDice(actor);
 
     // Fold each owned weapon's governing characteristic into its derived damage. This must run
     // here, in prepareDerivedData() (after applyActiveEffects()), so it sees the fully resolved
@@ -478,6 +482,8 @@ export class ActorFFG extends Actor {
       // Iron Body's Critical rating on Brawl weapons (helpers/talent-automation.js)
       TalentAutomation.applyDerived(actor);
     }
+    // damaged armour and gear (helpers/item-damage.js)
+    ItemDamage.applyToActor(actor);
 
     // Personal-scale defence (melee and ranged) is capped at 4 each. Armor, talents, and other
     // effects can otherwise stack a defence value above this with no upper bound. This runs last,
@@ -824,8 +830,27 @@ export class ActorFFG extends Actor {
         return comparison;
       });
     }
+    this._addGrantedTalents(globalTalentList, actorData);
     actorData.talentList = globalTalentList;
   }
+
+  /**
+   * Talents an equipped item gives (helpers/item-rules.js grantsTalents: a Reflex Booster's Rapid Reaction), added to the
+   * talent list so everything reading it (talent automation, the sheet) counts them.
+   */
+  _addGrantedTalents(list, actor) {
+    for (const grant of ItemRules.grantedTalents(actor)) {
+      const source = { type: "item", typeLabel: "SWFFG.ItemRules.GrantedBy", name: grant.item.name, id: grant.item.id };
+      const existing = list.find((entry) => entry.name === grant.name);
+      if (existing) {
+        if (existing.isRanked) existing.rank = (parseInt(existing.rank, 10) || 0) + grant.rank;
+        existing.source = [...(existing.source ?? []), source];
+      } else {
+        list.push({ name: grant.name, itemId: grant.item.id, description: "", activation: "", isRanked: true, rank: grant.rank, granted: true, source: [source] });
+      }
+    }
+  }
+
 
   /**
    * Prepare Character type specific data
@@ -948,6 +973,7 @@ export class ActorFFG extends Actor {
     }
 
     // enable talent sorting if global to true and sheet is set to inherit or sheet is set to true.
+    this._addGrantedTalents(globalTalentList, this);
     if ((game.settings.get("starwarsffg", "talentSorting") && (!actorData.flags?.config?.talentSorting || actorData.flags?.config?.talentSorting === "0")) || actorData.flags?.config?.talentSorting === "1") {
       data.talentList = globalTalentList.slice().reverse().sort(this._sortTalents);
     } else {
@@ -1092,7 +1118,8 @@ export class ActorFFG extends Actor {
     for (const item of actorData.items) {
       const itemActiveEffects = item.getEmbeddedCollection("ActiveEffect");
       for (const effect of itemActiveEffects) {
-        if (!effect.disabled) {
+        // suppressed as well as disabled effects add nothing to the pool, so they are no source of it
+        if (effect.active) {
           for (const change of effect.changes) {
             if (change.key.includes("system.skills")) {
               // system.skills.Astrogation.value
@@ -1118,6 +1145,39 @@ export class ActorFFG extends Actor {
               }
             }
           }
+        }
+      }
+    }
+  }
+
+  /**
+   * Lay the modifiers on "every skill of a characteristic" (config/ffg-modifiers.js, characteristicDiceFields)
+   * over the actor's skills, by the characteristic each skill uses on this actor. Runs after _prepareSources,
+   * and adds its own entries to the lists that builds.
+   * @param {Actor} actor
+   */
+  _applyCharacteristicDice(actor) {
+    const skills = actor.system.skills;
+    if (!skills) return;
+    for (const effect of actor.allApplicableEffects()) {
+      if (!effect.active) continue;
+      for (const change of effect.changes) {
+        const match = change.key?.match(/^system\.characteristics\.(\w+)\.dice\.(\w+)$/);
+        if (!match) continue;
+        const [, characteristic, field] = match;
+        const amount = parseInt(effect.scaleChangeValue?.(change) ?? change.value, 10);
+        if (!amount) continue;
+        const from = effect.parent instanceof Item ? effect.parent : null;
+        for (const skill of Object.values(skills)) {
+          if (skill?.characteristic !== characteristic) continue;
+          skill[field] = (Number(skill[field]) || 0) + amount;
+          (skill[`${field}source`] ??= []).push({
+            modtype: ModifierHelpers.getModTypeByModPath(`system.skills.any.${field}`),
+            key: "purchased",
+            name: from ? from.type : game.i18n.localize("SWFFG.Modifier"),
+            value: amount,
+            type: from ? from.name : effect.name,
+          });
         }
       }
     }
@@ -1291,7 +1351,8 @@ export class ActorFFG extends Actor {
       if (!effect.active) continue;
       for (const change of effect.changes) {
         if (change.key === "system.stats.forcePool.max") {
-          maxForceRating += parseInt(change.value);
+          // the value as it will be applied: a ranked talent or a stacked status counts once per rank
+          maxForceRating += parseInt(effect.scaleChangeValue?.(change) ?? change.value) || 0;
         }
       }
     }
@@ -1301,6 +1362,10 @@ export class ActorFFG extends Actor {
       for (const change of effect.changes) {
         if (change.key.includes("system.skills") && change.key.includes(".force")) {
           change.value = Math.max(maxForceRating - parseInt(this.system?.stats?.forcePool?.value), 0);
+          // A Force Boost adds the Force Rating once however many sources grant it to the same skill,
+          // so the value is set rather than added. V14's `mode` is a deprecated accessor; use `type`.
+          if (game.release.generation >= 14) change.type = "override";
+          else change.mode = AE_MODES.OVERRIDE;
         }
       }
     }

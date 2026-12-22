@@ -6,6 +6,7 @@
  * only whispered to the GM on demand, via the "Damage Breakdown" entry in the
  * right-click context menu of the public card.
  */
+import ItemRules from "./item-rules.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import IonRules from "./ion.js";
 import { attackTarget, ownTargetsOnly, playersMayApply } from "./attack-target.js";
@@ -314,7 +315,12 @@ export class ApplyDamage {
     const baseDamage = adjusted !== 0 ? adjusted : baseValue;
     // A device built by Improvised Detonation already counts the successes of the check that built it.
     const successes = hasFixedDamage(itemData) ? 0 : Number(message.rolls?.[0]?.ffg?.success) || 0;
-    const autoDamage = baseDamage + successes;
+    // Weak Core: damage the GM took off each hit with threat (helpers/item-rules.js)
+    const damageDown = Math.max(0, parseInt(message.getFlag(game.system.id, "spend")?.damageDown, 10) || 0);
+    const autoDamage = Math.max(0, baseDamage + successes - damageDown);
+    // Made to Kill: no strain damage; Static Charged: wounds bring 1 strain; Trainer's Mark (helpers/item-rules.js)
+    const itemRules = ItemRules.damageRulesOf(message, itemData).rules;
+    if (itemRules.madeToKill) canChoosePool = false;
 
     // Pierce / Breach and the scale rules (shared with Blast, see scaleProfile below)
     const { isVehicleTarget, armourMultiplier, scaleDamageMultiplier, scaleDownDivisor, autoPierce } = scaleProfile(itemData, type === "vehicle");
@@ -338,7 +344,7 @@ export class ApplyDamage {
     // once the form grew, and a row here cannot be laid out away by dialog form styling.
     // A Stun Damage weapon deals its damage as strain, and an Ion weapon deals it to a vehicle's
     // system strain, so open on that track instead of making the GM switch it every time.
-    const strainFirst = WeaponQualities.defaultDamagePool(itemData, isVehicleTarget) === "strain";
+    const strainFirst = !itemRules.madeToKill && WeaponQualities.defaultDamagePool(itemData, isVehicleTarget) === "strain";
     const poolRow = canChoosePool
       ? `<label>${applyToLabel}:</label>
          <select name="pool" style="width:100%;">
@@ -501,6 +507,11 @@ export class ApplyDamage {
             const costLabel = strainPath ? strainLabel : woundLabel;
             const deltas = [{ path, delta: applied }];
             if (blockStrain) deltas.push({ path: costPath, delta: blockStrain });
+            const ruleLines = [];
+            if (itemRules.staticCharged && pool === "wounds" && applied > 0 && strainPath) {
+              deltas.push({ path: strainPath, delta: 1 });
+              ruleLines.push(game.i18n.format("SWFFG.ItemRules.StaticCharged", { name: a.name }));
+            }
 
             // Detailed breakdown, stored on the public card rather than whispered up front. The
             // GM asks for it from the card's context menu (see registerContextMenu); most hits
@@ -606,6 +617,11 @@ export class ApplyDamage {
               weaponName,
               hits,
             })}</p>`;
+            if (pool === "strain" && applied > 0) {
+              const mark = await ItemRules.trainersMark(message, itemData).catch(() => null);
+              if (mark) ruleLines.push(mark);
+            }
+            if (ruleLines.length) publicContent += ruleLines.map((line) => `<p><i class="fa-solid fa-gear"></i> ${escapeHTML(line)}</p>`).join("");
             if (talentLines.length) publicContent += talentLines.map((line) => `<p><i class="fa-solid fa-star"></i> ${escapeHTML(line)}</p>`).join("");
             if (defence.lines.length) publicContent += defence.lines.map((line) => `<p><i class="fa-solid fa-shield-heart"></i> ${escapeHTML(line)}</p>`).join("");
             if (blockStrain) {

@@ -550,7 +550,7 @@ export class CombatFFG extends Combat {
                   // hand back the live actor.system, and render() also writes
                   // `additionalFlavorText` onto this object.
                   const rollData = { ...(c.actor ? c.actor.getRollData() : {}), name: initiativeSkillName, type: "skill" };
-                  let roll = await new RollFFG(pool.renderDiceExpression(), rollData, { success: pool.success, advantage: pool.advantage, failure: pool.failure, threat: pool.threat }).roll();
+                  let roll = await new RollFFG(pool.renderDiceExpression(), rollData, { success: pool.success, advantage: pool.advantage, failure: pool.failure, threat: pool.threat, triumph: pool.triumph, despair: pool.despair, light: pool.light, dark: pool.dark }).roll();
                   // Ready for Anything (Improved): a triumph adds successes
                   const readyNote = TalentReactions.initiativeAfter(c.actor, roll, baseFormulaType);
                   if (readyNote) talentNotes.push(readyNote);

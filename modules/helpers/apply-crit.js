@@ -197,9 +197,14 @@ export class ApplyCrit {
     // the weapon's and its ammo's own modifier to the Critical Injury roll (helpers/item-rules.js)
     const ammo = weapon === "second" ? TwoWeapon.of(message)?.specialAmmo : message.rolls?.[0]?.specialAmmo;
     const itemCrit = type === "vehicle" ? 0 : ItemRules.critRoll(itemData, ammo);
+    // the target's own (a droid's Fragile +10, Volatile Power Core +50) and its equipped items'
+    const incomingCrit = ItemRules.incomingCritRoll(realActor);
+    if (incomingCrit) ui.notifications.info(game.i18n.format("SWFFG.ItemRules.IncomingCrit", { name: realActor.name, mod: incomingCrit > 0 ? `+${incomingCrit}` : String(incomingCrit) }));
     if (itemCrit) ui.notifications.info(game.i18n.format("SWFFG.ItemRules.CritRoll", { name: itemData.name ?? "", mod: itemCrit > 0 ? `+${itemCrit}` : String(itemCrit) }));
 
-    await ApplyCrit.openRoller(realActor, { viciousRanks, lethalRanks, extraActivations, sourceMessageId: message.id, isLinked, bonus: ionBonus + (ramCrit?.bonus ?? 0) + fightBonus + talents.bonus + itemCrit });
+    // Numbing Feedback on the weapon (helpers/item-rules.js)
+    ItemRules.numbingFeedback(message).catch(() => null);
+    await ApplyCrit.openRoller(realActor, { viciousRanks, lethalRanks, extraActivations, sourceMessageId: message.id, isLinked, bonus: ionBonus + (ramCrit?.bonus ?? 0) + fightBonus + talents.bonus + itemCrit + incomingCrit });
   }
 
   /**

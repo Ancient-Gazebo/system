@@ -64,7 +64,7 @@ import { registerAttackCardButtons } from "./helpers/attack-card-buttons.js";
 import Blast from "./helpers/blast.js";
 import IonRules from "./helpers/ion.js";
 import { registerChatFollow, registerChatFollowSettings } from "./helpers/chat-follow.js";
-import { registerGMBridge } from "./helpers/gm-bridge.js";
+import { registerGMBridge, applyToTargetActor } from "./helpers/gm-bridge.js";
 import { migrateLegacyScope, promptLegacyScopeMigration } from "./helpers/legacy-scope-migration.js";
 import { repairCriticalTables, setupCriticalTables } from "./helpers/crit-tables.js";
 import { registerGlitchSmithIntegration } from "./integrations/glitchsmith.js";
@@ -103,8 +103,10 @@ import ForcePoints from "./helpers/force-points.js";
 import FearCheck from "./apps/fear-check.js";
 import Hazards from "./helpers/hazards.js";
 import TalentUses from "./helpers/talent-uses.js";
+import ItemRules from "./helpers/item-rules.js";
+import ItemDamage from "./helpers/item-damage.js";
 import TalentAutomation from "./helpers/talent-automation.js";
-import TalentCombat from "./helpers/talent-combat.js";
+import TalentCombat, { payDestiny } from "./helpers/talent-combat.js";
 import TalentActions from "./helpers/talent-actions.js";
 import TalentReactions from "./helpers/talent-reactions.js";
 import TalentRerolls from "./helpers/talent-rerolls.js";
@@ -225,7 +227,9 @@ Hooks.once("init", async function () {
     qualityEntry: (name, rank, kind) => ImprovisedWeapons._qualityEntry(name, rank, kind),
     // The Active Effects an item built in code is missing for its qualities' and attachments' actor modifiers
     // (a shield's Defensive / Deflection): `await game.ffg.modifierEffects(item)`, as an attachment drop does.
-    modifierEffects: (item) => ItemHelpers.createMissingModifierEffects(item),
+    // `sources` (embedded quality / attachment entries) limits it to those, so rows the item had without an
+    // effect stay as they are (the Crafting Wizard's Update Crafted Items adds qualities to edited items).
+    modifierEffects: (item, sources) => ItemHelpers.createMissingModifierEffects(item, sources),
     // Recovery: `game.ffg.StrainRecovery.open(actor)`, `game.ffg.Medicine.open(healer)`, and
     // `game.ffg.EncounterRecovery.endEncounter()` to end a narrative encounter (GM).
     StrainRecovery,
@@ -244,6 +248,13 @@ Hooks.once("init", async function () {
     ImportReview,
     ForcePoints,
     TalentUses,
+    // item damage and repair, and the rules crafted items carry (helpers/item-damage.js, helpers/item-rules.js)
+    ItemDamage,
+    ItemRules,
+    // `await game.ffg.applyToTargetActor(actor, op)`: a write to an actor the user may not own, through the active GM
+    applyToTargetActor,
+    // `await game.ffg.payDestiny(actor)`: one Destiny Point for that actor (players ask the active GM)
+    payDestiny,
     AttackModifiers,
     // Ion house rules: `game.ffg.IonRules.repair(actor, item)`, `game.ffg.IonRules.state(actor)`.
     IonRules,
@@ -1334,6 +1345,11 @@ Hooks.once("init", async function () {
     try {
       const addedStatuses = $.parseJSON(game.settings.get("starwarsffg", "additionalStatuses"));
       for (const status of addedStatuses) {
+        // A second status under an id already taken makes toggling either of them unreliable.
+        if (status?.id && CONFIG.statusEffects.some((existing) => existing.id === status.id)) {
+          CONFIG.logger.warn(`Skipping the custom status "${status.name ?? status.id}": the id "${status.id}" is already in use`);
+          continue;
+        }
         // Spread last so a custom status may set its own `order` and place itself.
         CONFIG.statusEffects.push({ order: CUSTOM_STATUS_ORDER, ...status });
       }
@@ -2304,6 +2320,8 @@ Hooks.once("ready", async () => {
   IonRules.register();
   Hazards.register();
   TalentUses.register();
+  ItemRules.register();
+  ItemDamage.register();
   TalentAutomation.register();
   TalentCombat.register();
   TalentAttacks.register(TalentAutomation.enabled);

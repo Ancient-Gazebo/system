@@ -105,6 +105,27 @@ export const itemmodifier_resultmodifiers = {
 
 
 /**
+ * Modifier types that reach every skill of a characteristic, and the skill field each one adds to. The
+ * effect is written to `system.characteristics.<characteristic>.dice.<field>` and laid over the actor's own
+ * skills by ActorFFG#_applyCharacteristicDice, so it follows a skill whose characteristic was changed.
+ */
+export const characteristicDiceFields = {
+  "Characteristic Boost": "boost",
+  "Characteristic Setback": "setback",
+  "Characteristic Remove Setback": "remsetback",
+  "Characteristic Add Upgrade": "upgrades",
+  "Characteristic Add Downgrade": "downgradeAbility",
+  "Characteristic Add Advantage": "advantage",
+  "Characteristic Add Dark": "dark",
+  "Characteristic Add Despair": "despair",
+  "Characteristic Add Failure": "failure",
+  "Characteristic Add Light": "light",
+  "Characteristic Add Success": "success",
+  "Characteristic Add Threat": "threat",
+  "Characteristic Add Triumph": "triumph",
+};
+
+/**
  * Used for the "modifier type" selector for modifiers
  */
 export const allModifiersTypes = {
@@ -116,6 +137,10 @@ export const allModifiersTypes = {
     "value": "Characteristic",
     "label": "SWFFG.ModTypeCharacteristic",
   },
+  ...Object.fromEntries(Object.keys(characteristicDiceFields).map((type) => [type, {
+    "value": type,
+    "label": `SWFFG.ModType${type.replaceAll(" ", "")}`,
+  }])),
   "Result Modifiers": {
     "value": "Result Modifiers",
     "label": "SWFFG.ModTypeResultModifiers",
@@ -172,6 +197,10 @@ export const allModifiersTypes = {
     "value": "Skill Add Upgrade",
     "label": "SWFFG.ModTypeSkillAddUpgrade",
   },
+  "Skill Add Downgrade": {
+    "value": "Skill Add Downgrade",
+    "label": "SWFFG.ModTypeSkillAddDowngrade",
+  },
   "Skill Boost": {
     "value": "Skill Boost",
     "label": "SWFFG.ModTypeSkillBoost",
@@ -222,6 +251,7 @@ export const allModifiersMap = {
   "Dice Modifiers": foundry.utils.duplicate(itemmodifier_dicemodifiers),
   "Roll Modifiers": foundry.utils.duplicate(itemmodifier_rollmodifiers),
   "Characteristic": foundry.utils.duplicate(character_characteristics),
+  ...Object.fromEntries(Object.keys(characteristicDiceFields).map((type) => [type, foundry.utils.duplicate(character_characteristics)])),
   "Career Skill": foundry.utils.duplicate(skills),
   "Force Boost": foundry.utils.duplicate(skills),
   "Skill Add Advantage": foundry.utils.duplicate(skills),
@@ -233,6 +263,7 @@ export const allModifiersMap = {
   "Skill Add Threat": foundry.utils.duplicate(skills),
   "Skill Add Triumph": foundry.utils.duplicate(skills),
   "Skill Add Upgrade": foundry.utils.duplicate(skills),
+  "Skill Add Downgrade": foundry.utils.duplicate(skills),
   "Skill Boost": foundry.utils.duplicate(skills),
   "Skill Damage": foundry.utils.duplicate(skills),
   "Skill Decrease Difficulty": foundry.utils.duplicate(skills),
@@ -245,7 +276,7 @@ export const allModifiersMap = {
 export const skillModifierTypes = [
   "Career Skill", "Force Boost", "Skill Add Advantage", "Skill Add Dark",
   "Skill Add Despair", "Skill Add Failure", "Skill Add Light", "Skill Add Success",
-  "Skill Add Threat", "Skill Add Triumph", "Skill Add Upgrade", "Skill Boost",
+  "Skill Add Threat", "Skill Add Triumph", "Skill Add Upgrade", "Skill Add Downgrade", "Skill Boost",
   "Skill Damage", "Skill Decrease Difficulty",
   "Skill Rank", "Skill Remove Setback", "Skill Setback",
 ];

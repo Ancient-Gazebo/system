@@ -14,6 +14,7 @@ import IonRules from "../helpers/ion.js";
 import FirstStrike from "../helpers/first-strike.js";
 import FlynsEcho from "../helpers/flyns-echo.js";
 import PassedDice from "../helpers/passed-dice.js";
+import ItemRules from "../helpers/item-rules.js";
 import ImprovisedWeapons from "../helpers/improvised-weapons.js";
 import Caretaker from "../helpers/caretaker.js";
 import { actionStrainDue, adjustRollPool, chargeActionStrain } from "../helpers/crit-automation.js";
@@ -21,6 +22,7 @@ import { applyToTargetActor, forcePowerEffectIds, onceEffectIds } from "../helpe
 import { skillKeyIn } from "../helpers/skill-keys.js";
 import SpecialAmmo from "../integrations/special-ammo.js";
 import { rollSpeaker } from "../helpers/roll-speaker.js";
+import WeaponAmmo from "../helpers/weapon-ammo.js";
 
 /**
  * The per-skill dice fields Active Effects write (ActorFFG.SKILL_DICE_FIELDS, without damage), which
@@ -438,6 +440,8 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
     AttackBoosts.decorateRollBuilder(this, html);
     // a Called Shot (the Aim maneuver aimed at an item or component; helpers/ion.js)
     IonRules.decorateRollBuilder(this, html);
+    // what the items' rules add to this check (helpers/item-rules.js)
+    ItemRules.decorateRollBuilder(this, html);
 
     this._refreshAdversary(html);
     // a status put on the roller while the dialog is open reaches the pool
@@ -626,15 +630,15 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       }
 
       try {
-        if (this?.roll?.item && this.roll.item.type === "weapon") {
+        if (WeaponAmmo.TYPES.includes(this?.roll?.item?.type)) {
           const item = await foundry.utils.fromUuid(this.roll.item.uuid);
           if (item) {
-            const ammoEnabled = item.getFlag("starwarsffg", "config.enableAmmo");
-            // an NPC's weapon fired by a player it was sent to: the GM takes the round off
+            const ammoEnabled = WeaponAmmo.tracks(item);
+            // an NPC's weapon fired by a player it was sent to, or a ship the gunner does not own: the GM takes the round off
             if (ammoEnabled && !item.isOwner && item.parent instanceof Actor) {
               await applyToTargetActor(item.parent, { type: "roll-costs", ammoItemId: item.id });
             } else if (ammoEnabled) {
-              await item.update({"system.ammo.value": item.system.ammo.value - 1});
+              await WeaponAmmo.spend(item);
             }
           }
         }
@@ -659,7 +663,7 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
         // Killer Instincts' Pierce rides along with them (helpers/improvised-weapons.js)
         // and Martial Grace's damage / Merciful Shot's Stun Damage (helpers/talent-options.js)
         // and Finish the Fight's (helpers/talent-combat.js)
-        const boosts = await TalentCombat.withBoosts(this, await TalentOptions.withBoosts(this, await ImprovisedWeapons.withKillerInstincts(this, await AttackBoosts.forRoll(this))));
+        const boosts = await ItemRules.withMode(this, await TalentCombat.withBoosts(this, await TalentOptions.withBoosts(this, await ImprovisedWeapons.withKillerInstincts(this, await AttackBoosts.forRoll(this)))));
         if (boosts) roll.attackBoosts = boosts;
       } catch (error) {
         CONFIG.logger.warn("Could not read the attack boosts", error);
@@ -762,6 +766,12 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       } catch (error) {
         CONFIG.logger.warn("Checking the improvised weapon failed", error);
       }
+      // first checks used up, Jarring / Hot Grip / Back-Blast (helpers/item-rules.js)
+      try {
+        await ItemRules.afterRoll(this, message, roll);
+      } catch (error) {
+        CONFIG.logger.warn("Settling the items' rules failed", error);
+      }
 
       await this.close();
       return roll;
@@ -836,6 +846,8 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       data = { document: actor, actor, data: actor.system, token: token ?? actor.token ?? null };
     }
     const item = (sent.itemUuid ? await fromUuid(sent.itemUuid) : null) ?? sent.item ?? undefined;
+    // the card can be opened again, by when the last round may be gone
+    if (WeaponAmmo.isEmpty(item)) return ui.notifications.warn(game.i18n.localize("SWFFG.Pilot.Errors.NoAmmo"));
     return new RollBuilderFFG(data, new DicePoolFFG(flags.dicePool), flags.description, sent.skillName, item, sent.flavor ?? undefined, sent.sound ?? undefined, {
       attackBoosts: flags.attackBoosts,
       twoWeapon: flags.twoWeapon,
@@ -1017,6 +1029,8 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       pool = this._clonePool();
       pool.upgradeDifficulty(ranks);
     }
+    // the rules crafted items and droids carry: first checks, no skill ranks, a weapon's situations (helpers/item-rules.js)
+    if (echo) pool = ItemRules.layer(this, pool);
     // Flyn's Echo: a check with Force dice gets the roller's waiting pips, on a copy (helpers/flyns-echo.js)
     if (echo) pool = FlynsEcho.layer(this, pool);
     // dice passed on to the next character to roll, out of combat (helpers/passed-dice.js)

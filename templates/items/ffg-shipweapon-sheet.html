@@ -121,8 +121,11 @@
       {{> "systems/starwarsffg/templates/parts/shared/ffg-modifiers.html"}}
     </div>
     <div class="tab configuration" data-group="primary" data-tab="configuration">
-      <div class="container flex-group-center weapon-values">
+      <div class="container flex-group-center weapon-values{{#if (eq item.flags.starwarsffg.config.enableAmmo true) }} has-ammo{{/if}}">
         {{> "systems/starwarsffg/templates/parts/shared/ffg-block.html" (object blocktype="single" title="SWFFG.IsRestricted" type="Boolean" name="data.rarity.isrestricted" value=data.rarity.isrestricted)}}
+        {{#if (eq item.flags.starwarsffg.config.enableAmmo true) }}
+          {{> "systems/starwarsffg/templates/parts/shared/ffg-block.html" (object blocktype="split" title="SWFFG.Ammo" fields=(array (object name="flags.starwarsffg.ammo.max" value=item.flags.starwarsffg.ammo.max type="Number" label="SWFFG.Threshold" disabled=disabled) (object name="flags.starwarsffg.ammo.value" value=item.flags.starwarsffg.ammo.value type="Number" label="SWFFG.Current") ))}}
+        {{/if}}
       </div>
       <div class="container special">
         {{> "systems/starwarsffg/templates/parts/shared/ffg-block.html" (object blocktype="single" title="SWFFG.ItemWeaponSpecial" type="PopoutEditor" name="data.special.value" value=data.enrichedSpecial )}}

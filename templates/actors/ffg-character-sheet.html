@@ -115,8 +115,14 @@
 
           {{!-- Defence Box --}}
           {{> "systems/starwarsffg/templates/parts/shared/ffg-block.html" (object blocktype="split" title="SWFFG.Defense" fields=(array (object name="data.stats.defence.melee" value=data.stats.defence.melee type="Number" label="SWFFG.DefenseMelee" disabled=disabled) (object name="data.stats.defence.ranged" value=data.stats.defence.ranged type="Number" label="SWFFG.DefenseRanged" disabled=disabled) ))}}
+
         </div>
       </div>
+      {{#if creature.enabled}}
+      <div class="container flex-group-center ffg-mount-row"{{#if limited}} style="display:none;"{{/if}}>
+        {{> "systems/starwarsffg/templates/parts/actor/ffg-mount.html"}}
+      </div>
+      {{/if}}
     </div>
   </header>
 

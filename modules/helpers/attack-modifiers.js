@@ -46,6 +46,7 @@ import { escapeHTML } from "./html.js";
 import { QUICK_STRIKE, SHOOT_FIRST, SHOOT_FIRST_OPTION, SORRY_ABOUT_THE_MESS, allFresh } from "./first-strike.js";
 import TalentAutomation from "./talent-automation.js";
 import TalentReactions from "./talent-reactions.js";
+import CreatureSize from "./creature-size.js";
 
 /** Concealment's status; each stack is one setback die, at most three. */
 export const CONCEALED = "starwarsffg-concealed";
@@ -80,10 +81,12 @@ function skillKind(skill) {
   return null;
 }
 
-/** A token's silhouette: a vehicle's own, else its footprint (a 2x2 token counts as 2). */
+/** A token's silhouette: a vehicle's own, a creature's if one is on record (helpers/creature-size.js), else its footprint (a 2x2 token counts as 2). */
 export function silhouetteOf(actor, token = null) {
   const recorded = Number(actor?.system?.stats?.silhouette?.value);
   if (actor?.type === "vehicle" && Number.isFinite(recorded)) return recorded;
+  const creature = CreatureSize.recorded(actor);
+  if (creature !== null) return creature;
   const doc = token?.document ?? token ?? actor?.token ?? actor?.getActiveTokens?.(false, true)?.[0] ?? null;
   const footprint = Math.max(Number(doc?.width) || 1, Number(doc?.height) || 1);
   // a token under a full space is a small creature: silhouette 0

@@ -26,6 +26,7 @@
  * result is applied as soon as it is rolled. The patient is often someone else's character, so the
  * write goes through the GM bridge, as Spend Results' writes do.
  */
+import ItemRules from "./item-rules.js";
 import DiceHelpers from "./dice-helpers.js";
 import EncounterRecovery from "./encounter-recovery.js";
 import Caretaker from "./caretaker.js";
@@ -147,7 +148,8 @@ export default class Medicine {
     const value = n(wounds.value);
     const max = Math.max(1, n(wounds.max));
     const base = value > max ? 3 : value > max / 2 ? 2 : 1;
-    return Math.min(MAX_DIFFICULTY, base + this._modifiers(options));
+    // Neural Static on the patient (helpers/item-rules.js)
+    return Math.min(MAX_DIFFICULTY, base + this._modifiers(options) + ItemRules.healDifficulty(patient));
   }
 
   /**
@@ -195,7 +197,7 @@ export default class Medicine {
 
   /** @returns {number} the difficulty of treating a Critical Injury */
   static critDifficulty(crit, options = {}) {
-    return Math.min(MAX_DIFFICULTY, Math.max(1, this.severity(crit)) + this._modifiers(options));
+    return Math.min(MAX_DIFFICULTY, Math.max(1, this.severity(crit)) + this._modifiers(options) + ItemRules.healDifficulty(crit?.parent));
   }
 
   /** @returns {number} seconds in a day of the world's calendar */
@@ -437,6 +439,7 @@ export default class Medicine {
       let caretaker = false;
       if (patient && mode === "wounds") {
         difficulty = this.woundDifficulty(patient, { self, noKit });
+        if (ItemRules.healDifficulty(patient)) reasons.push(game.i18n.localize("SWFFG.ItemRules.NeuralStatic"));
         const wounds = patient.system.stats.wounds;
         const strain = strainTrack(patient, false) === "strain" ? n(patient.system.stats.strain?.value) : 0;
         reasons.push(game.i18n.localize(n(wounds.value) > n(wounds.max) ? "SWFFG.Medicine.Reason.Over" : n(wounds.value) > n(wounds.max) / 2 ? "SWFFG.Medicine.Reason.AboveHalf" : "SWFFG.Medicine.Reason.HalfOrLess"));
@@ -461,6 +464,7 @@ export default class Medicine {
           notes.push(game.i18n.format("SWFFG.Medicine.Errors.Untreatable", { name: crit.name }));
         } else {
           difficulty = this.critDifficulty(crit, { self, noKit });
+          if (ItemRules.healDifficulty(patient)) reasons.push(game.i18n.localize("SWFFG.ItemRules.NeuralStatic"));
           reasons.push(game.i18n.format("SWFFG.Medicine.Reason.Severity", { severity: this.severity(crit) }));
           const wait = this.retryIn(crit);
           if (wait > 0) {

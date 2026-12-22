@@ -5773,8 +5773,8 @@ img {
 
 /* === Actor sheet body auto-fill (Mandar theme) ============================
    The per-sheet `.sheet-body { height: calc(100% - <N>rem) }` rules reserve a
-   hardcoded amount of vertical space for the header above the body. Under
-   Foundry V13 the rendered header no longer measures those hand-tuned numbers,
+   hardcoded amount of vertical space for the header above the body. In
+   Foundry V13 and later the rendered header no longer measures those hand-tuned numbers,
    so the body comes up short and leaves dead space at the bottom of the sheet.
    Make the actor sheet's <form> a real flex column and let the body fill
    whatever space is actually left, instead of subtracting a guess. The

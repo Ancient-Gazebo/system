@@ -18,6 +18,7 @@ import { systemSkillKey } from "../helpers/skill-keys.js";
 import { normalizeOggDudeBreaks } from "../helpers/oggdude-markup.js";
 import ItemTypeSwitch from "../helpers/item-type-switch.js";
 import CreatureSize from "../helpers/creature-size.js";
+import CareerPowers from "../helpers/career-powers.js";
 
 /**
  * The system's Item sheet - native ApplicationV2 DocumentSheetV2 (via the
@@ -582,6 +583,8 @@ export class ItemSheetFFG extends FFGDocumentSheet {
       data.weaponSkill = { value: stored, options };
     }
 
+    data.careerPowers = CareerPowers.sheetContext(this.object);
+
     // prepare skills for career skill usage
     if (this?.actor?.system?.skills) {
       data.careerSkills = foundry.utils.mergeObject(
@@ -1003,6 +1006,8 @@ export class ItemSheetFFG extends FFGDocumentSheet {
     if (this.object.flags.readonly) this.options.editable = false;
     if (!this.options.editable) return;
 
+    CareerPowers.activateSheet(this, html);
+
     // Add or Remove Attribute
     html.find(".attributes").on("click", ".attribute-control", ModifierHelpers.onClickAttributeControl.bind(this));
 
@@ -1041,11 +1046,20 @@ export class ItemSheetFFG extends FFGDocumentSheet {
           permissions: { dragstart: this._canDragStart.bind(this), drop: this._canDragDrop.bind(this) },
           callbacks: { drop: this._onDropTalentToSpecialization.bind(this) },
         });
+        // a Force power dropped on the Career Skills tab joins the specialization's career powers
+        const powerDrop = new foundry.applications.ux.DragDrop({
+          dropSelector: ".tab[data-tab='skills']",
+          permissions: { drop: this._canDragDrop.bind(this) },
+          callbacks: { drop: this._onDragItemCareer.bind(this) },
+        });
 
         // Bind to THIS sheet's form. The document-wide selector always found the first open sheet of
         // this type, so with two open, drops onto the second landed on the first (or nowhere).
         // Still only while editable, as the old `form.editable` selector required.
-        if (html[0]?.classList.contains("editable")) dragDrop.bind(html[0]);
+        if (html[0]?.classList.contains("editable")) {
+          dragDrop.bind(html[0]);
+          powerDrop.bind(html[0]);
+        }
       } catch (err) {
         CONFIG.logger.debug(err);
       }
@@ -2535,10 +2549,15 @@ export class ItemSheetFFG extends FFGDocumentSheet {
 
     if (!itemObject) return;
 
+    // a specialization's sheet takes only Force powers here
+    if (this.object.type !== "career" && itemObject.type !== "forcepower") return;
+
     if (itemObject.type === "specialization") {
       await this.object.update({system: {specializations: {[itemObject.id]: {name: itemObject.name, source: itemObject.uuid, id: itemObject.id}}}});
     } else if (itemObject.type === "signatureability") {
       await this.object.update({system: {signatureabilities: {[itemObject.id]: {name: itemObject.name, source: itemObject.uuid, id: itemObject.id}}}});
+    } else if (itemObject.type === "forcepower" && CareerPowers.enabled) {
+      await CareerPowers.addPower(this.object, itemObject);
     }
   }
 

@@ -31,10 +31,9 @@ const FLAG = "destinyReroll";
 /** On the old roll: the id of the roll that replaced it. */
 const REPLACED_FLAG = "destinyRerolledAs";
 
-/** The chat message a context-menu entry was opened on (an HTMLElement on V14, jQuery on V13). */
+/** The chat message a context-menu entry was opened on. */
 function messageFrom(li) {
-  const element = li instanceof HTMLElement ? li : li?.[0];
-  return game.messages.get(element?.dataset?.messageId) ?? null;
+  return game.messages.get(li?.dataset?.messageId) ?? null;
 }
 
 export default class DestinyReroll {
@@ -240,8 +239,7 @@ export default class DestinyReroll {
 
   /**
    * The chat log collects its context-menu entries when it first renders, before `ready`, so this has
-   * to be registered during init. Both the V13 (name/condition/callback) and V14 (label/visible/
-   * onClick) entry keys are given.
+   * to be registered during init.
    */
   static registerContextMenu() {
     Hooks.on("getChatMessageContextOptions", (_app, options) => {
@@ -259,12 +257,9 @@ export default class DestinyReroll {
       };
       const label = game.i18n.localize("SWFFG.DestinyReroll.MenuEntry");
       options.push({
-        name: label,
         label,
         icon: '<i class="fa-solid fa-dharmachakra"></i>',
-        condition: visible,
         visible,
-        callback: (li) => open(li),
         onClick: (_event, li) => open(li),
       });
     });

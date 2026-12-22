@@ -1,0 +1,36 @@
+{{#if careerPowers}}
+<div class="ffg-career-power-list">
+  <h2>{{localize "SWFFG.CareerPowers.Sheet.Title"}}</h2>
+  <div class="ffg-career-power-pills">
+    {{#each careerPowers.powers as |power|}}
+    <div class="career-power-pill" data-power="{{power}}">{{power}}<i class="fas fa-times career-power-remove"></i></div>
+    {{/each}}
+  </div>
+  <p class="notes">{{localize "SWFFG.CareerPowers.Sheet.DropHint"}}</p>
+  <div class="ffg-career-power-row">
+    <label>{{localize "SWFFG.CareerPowers.Sheet.Any"}}
+      <input type="number" min="0" max="5" step="1" value="{{careerPowers.any}}" data-career-power="any" />
+    </label>
+    {{#if careerPowers.isSpecialization}}
+    <label title="{{localize "SWFFG.CareerPowers.Sheet.AlwaysHint"}}">
+      <input type="checkbox" data-career-power="always" {{checked careerPowers.always}} />
+      {{localize "SWFFG.CareerPowers.Sheet.Always"}}
+    </label>
+    {{/if}}
+  </div>
+  {{#if careerPowers.chosen}}
+  <p>{{localize "SWFFG.CareerPowers.Sheet.Chosen"}}
+    {{#each careerPowers.chosen as |entry|}}{{#unless @first}}, {{/unless}}{{entry.name}} ({{entry.note}}){{/each}}
+  </p>
+  {{/if}}
+  <div class="ffg-career-power-row">
+    {{#if careerPowers.custom}}
+    <button type="button" data-career-power="reset"><i class="fa-solid fa-rotate-left"></i> {{localize "SWFFG.CareerPowers.Sheet.Reset"}}</button>
+    {{/if}}
+    {{#if careerPowers.canPick}}
+    <button type="button" data-career-power="pick" title="{{localize "SWFFG.CareerPowers.Sheet.PickHint"}}"><i class="fa-solid fa-gift"></i>
+      {{#if careerPowers.isOpen}}{{localize "SWFFG.CareerPowers.Sheet.ClosePick"}}{{else}}{{localize "SWFFG.CareerPowers.Sheet.OpenPick"}}{{/if}}</button>
+    {{/if}}
+  </div>
+</div>
+{{/if}}

@@ -5,7 +5,6 @@ import ModifierHelpers from "../helpers/modifiers.js";
 import { skillKeyIn } from "../helpers/skill-keys.js";
 import ImprovisedWeapons from "../helpers/improvised-weapons.js";
 import TalentAutomation from "../helpers/talent-automation.js";
-import { AE_MODES } from "../config/ffg-active-effect-modes.js";
 import { legacyDeletionsToOperators } from "../helpers/update-operators.js";
 
 /**
@@ -1334,11 +1333,9 @@ export class ActorFFG extends Actor {
 
   /** @override **/
   applyActiveEffects(...args) {
-    // V14 made Actor#applyActiveEffects phase-based: core calls it with a string phase
-    // identifier and warns (removal in V16) when super is called without it. Forward
-    // whatever core passed (V13 passes nothing, V14 passes the phase). The pre-super
-    // mutations below are idempotent - they re-derive from live values each call - so
-    // V14 invoking this once per phase is safe.
+    // Core calls this once per phase, with the phase as its argument, and warns when super is called
+    // without it. The pre-super mutations below are idempotent - they re-derive from live values each
+    // call - so running them once per phase is safe.
     // collect force pool modifications since it appears the stat value is without AEs active
     // Only count effects that will actually be applied. allApplicableEffects() also yields
     // inactive (disabled/suppressed) effects, and core applyActiveEffects() skips those. If we
@@ -1363,9 +1360,8 @@ export class ActorFFG extends Actor {
         if (change.key.includes("system.skills") && change.key.includes(".force")) {
           change.value = Math.max(maxForceRating - parseInt(this.system?.stats?.forcePool?.value), 0);
           // A Force Boost adds the Force Rating once however many sources grant it to the same skill,
-          // so the value is set rather than added. V14's `mode` is a deprecated accessor; use `type`.
-          if (game.release.generation >= 14) change.type = "override";
-          else change.mode = AE_MODES.OVERRIDE;
+          // so the value is set rather than added.
+          change.type = "override";
         }
       }
     }

@@ -3322,3 +3322,65 @@ li.item.ffg-improvised-broken .ffg-improvised-badge {
 .starwarsffg .container.weapon-values.has-ammo {
   margin-bottom: 18px !important;
 }
+
+/* Career Powers (helpers/career-powers.js): an open pick beside the Force powers, the pick dialog and
+   the lists on career / specialization sheets */
+.starwarsffg.sheet.actor .career-power-claim {
+  display: block;
+  width: fit-content;
+  padding: 0.1rem 0.5rem;
+  border: 1px dashed currentColor;
+  border-radius: 1rem;
+  white-space: nowrap;
+}
+.ffg-career-power-options {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+.ffg-career-power-option {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.ffg-career-power-option .ffg-career-power-name {
+  font-weight: bold;
+}
+.ffg-career-power-option .ffg-career-power-note {
+  opacity: 0.8;
+}
+.ffg-career-power-option select {
+  flex: 1 1 100%;
+  margin-left: 24px;
+}
+.ffg-career-power-list .ffg-career-power-pills,
+.ffg-career-power-list .ffg-career-power-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+}
+.ffg-career-power-list .career-power-pill {
+  padding: 0.1rem 0.5rem;
+  background-color: rgba(255, 255, 255, 0.25);
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  border-radius: 1rem;
+  cursor: pointer;
+}
+.ffg-career-power-list .career-power-remove {
+  margin-left: 6px;
+}
+.ffg-career-power-list label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ffg-career-power-list input[type="number"] {
+  width: 48px;
+}
+.ffg-career-power-list button {
+  width: auto;
+}

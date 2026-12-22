@@ -578,18 +578,15 @@ export default class CriticalRollerFFG extends FFGFormApplication {
         ${body}
       </div>`;
 
-    // V14 replaced core.rollMode / ChatMessage.applyRollMode with core.messageMode
-    // and ChatMessage#applyMode; feature-detect so crit cards respect the user's
-    // chosen visibility on both generations.
-    const isV14 = game.release.generation >= 14;
-    const rollMode = game.settings.get("core", isV14 ? "messageMode" : "rollMode");
-    // Resolve rollMode into whisper/blind targets for both the dice animation and the card.
+    // Crit cards respect the user's chosen visibility (public/gm/blind/self).
+    const messageMode = game.settings.get("core", "messageMode");
+    // Resolve it into whisper/blind targets for the dice animation; the card's own are applyMode's.
     let whisper = null;
     let blind = false;
-    if (rollMode === "gmroll" || rollMode === "blindroll") {
+    if (messageMode === "gm" || messageMode === "blind") {
       whisper = ChatMessage.getWhisperRecipients("GM").map((u) => u.id);
-      blind = rollMode === "blindroll";
-    } else if (rollMode === "selfroll") {
+      blind = messageMode === "blind";
+    } else if (messageMode === "self") {
       whisper = [game.user.id];
     }
 
@@ -632,14 +629,9 @@ export default class CriticalRollerFFG extends FFGFormApplication {
         },
       },
     };
-    if (isV14) {
-      const msg = new ChatMessage(messageData);
-      if (rollMode) msg.applyMode(rollMode);
-      await ChatMessage.create(msg);
-    } else {
-      ChatMessage.applyRollMode(messageData, rollMode);
-      await ChatMessage.create(messageData);
-    }
+    const msg = new ChatMessage(messageData);
+    if (messageMode) msg.applyMode(messageMode);
+    await ChatMessage.create(msg);
   }
 
   /* -------------------------------------------- */
@@ -725,11 +717,8 @@ export default class CriticalRollerFFG extends FFGFormApplication {
         </div>
       </div>`;
 
-    // V14 replaced core.rollMode / ChatMessage.applyRollMode with core.messageMode
-    // and ChatMessage#applyMode; feature-detect so crit cards respect the user's
-    // chosen visibility on both generations.
-    const isV14 = game.release.generation >= 14;
-    const rollMode = game.settings.get("core", isV14 ? "messageMode" : "rollMode");
+    // Crit cards respect the user's chosen visibility (public/gm/blind/self).
+    const messageMode = game.settings.get("core", "messageMode");
     const messageData = {
       user: game.user.id,
       speaker: { alias: game.i18n.localize("SWFFG.CriticalRoller.Speaker") },
@@ -743,13 +732,8 @@ export default class CriticalRollerFFG extends FFGFormApplication {
         },
       };
     }
-    if (isV14) {
-      const msg = new ChatMessage(messageData);
-      if (rollMode) msg.applyMode(rollMode);
-      await ChatMessage.create(msg);
-    } else {
-      ChatMessage.applyRollMode(messageData, rollMode);
-      await ChatMessage.create(messageData);
-    }
+    const msg = new ChatMessage(messageData);
+    if (messageMode) msg.applyMode(messageMode);
+    await ChatMessage.create(msg);
   }
 }

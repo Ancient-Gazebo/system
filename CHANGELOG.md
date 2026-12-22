@@ -1,4 +1,4 @@
-`2.1.x` - Foundry V14 migration
+`2.1.x` - Foundry V14 migration (V13 support ended with `5.0.27`)
 * This build runs on **Foundry V14** (`compatibility.verified: 14`) while remaining
   compatible with V13 (`minimum: 13`). Version-dependent behaviour is feature-detected
   at runtime rather than branched at build time, so one build serves both.
@@ -31,6 +31,25 @@
   * Roll-simulation setback dice were being dropped (`setBackDice` vs `setbackDice`).
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
+
+`5.0.27`
+* New:
+  * Career Powers, from the reSpecialized Project (Configure Settings > Table Tools, on by default). Force-sensitive careers and specializations list Force powers:
+    * A Force career lets the character pick the basic power of one of its two powers for free, and so does the starting specialization. Picking a power the character already has gives one upgrade it could buy next instead.
+    * A character who was not a Force user and buys a Force specialization later gets that free pick too, and Force Rating 1 if they had none. Further Force specializations give no free power.
+    * Every listed power's basic power costs 5 XP less (never under 5), both in the sheet's purchase window and when dropped on the sheet. It does not stack with the Mentor discount, which stays for other powers.
+    * Padawan gives one power of the player's choice and Master two different ones, never a Mastery upgrade. Master's are free whenever it is taken; Padawan's, taken as an additional specialization, is discounted instead.
+    * A pick left for later waits beside the Force powers on the sheet. Free picks are in the XP log at 0 XP; refunding one opens the pick again, and a specialization cannot be refunded while its free power is still there.
+    * The powers are listed on the career sheet's Career tab and the specialization sheet's career skills tab, where they can be changed by dropping Force powers in. Existing characters get the discounts but no free picks; a GM can give one from the career or specialization on the character.
+  * Set Disposition is in the combat tab too, beside Roll All, Roll NPCs and Add Slot. It opens the same window as the Token controls button and, like them, shows for the GM once the encounter has combatants.
+* Changed:
+  * Foundry V14 is now required (`minimum: 14`). Support for V13 has been removed, with the code that only V13 used and the fix for Monk's Combat Details 13.x. A world still on V13 has to stay on 5.0.26.
+* Fixes:
+  * With the chat set to a private, blind or self message, a Critical Injury / Hit roll's Dice So Nice animation was still shown to everyone; only the card was private.
+  * Deleting a modifier from an attachment opened on its own (Items directory > the attachment's modifications editor) took its effect away but the row came back. It now stays deleted.
+  * Deleting a modifier in the editors for qualities, attachments, talents, Force powers and signature abilities no longer logs a Foundry deprecation warning.
+  * Changing a token's disposition during an encounter moved it to its new side in the combat tracker only for the GM who used Set Disposition. Players (and the token's own settings window) kept the old sides, so a player could not claim a slot that had just become Friendly. Every tracker now follows, and the initiative strip with it.
+  * Dropping a Force power, specialization, signature ability or Genesys talent on a character and pressing Purchase without enough XP warned, then added it for free anyway. Now nothing is added. Closing the Purchase / Grant window with its X also adds nothing (it used to grant the item); Grant is still the way to add one at no cost.
 
 `5.0.26`
 * New:

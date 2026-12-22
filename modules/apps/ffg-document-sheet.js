@@ -57,9 +57,9 @@ export class FFGDocumentSheet extends HandlebarsApplicationMixin(DocumentSheetV2
     // `app`/`window-app`/`sheet` are the V1-parity hooks; `application` is added
     // by ApplicationV2. `themed`/`theme-light` are hardcoded to match the compat
     // base (FFGDocumentSheetV2) exactly: the system has always shipped its sheets
-    // forced to V13 light theme. Letting DocumentSheetV2 derive the theme natively
+    // forced to the light theme. Letting DocumentSheetV2 derive the theme natively
     // dropped both classes (no per-document theme is configured), which changed the
-    // V13 CSS variables the skin/layout depend on — a visual regression (notably
+    // light-theme CSS variables the skin/layout depend on — a visual regression (notably
     // the character/rival/nemesis tab-strip height). Keep them for identical output.
     classes: ["app", "window-app", "sheet", "themed", "theme-light"],
     window: {
@@ -386,7 +386,7 @@ export class FFGDocumentSheet extends HandlebarsApplicationMixin(DocumentSheetV2
     // any change (selecting an upgrade, editing a field...). We only want the
     // window to resize via the resize handle or minimize. Once the LIVE position
     // has a numeric dimension (the per-type sizing sets it), copy it into
-    // `this.options.position` so the auto-forcing stops -- this mirrors what V13
+    // `this.options.position` so the auto-forcing stops -- this mirrors what core
     // itself does after a manual resize (#onResize writes options.position[dim]).
     // Skip while (un)minimizing so we don't freeze the collapsed-header height.
     if (!this.minimized && !this._minimizing && this.options?.position) {
@@ -419,9 +419,9 @@ export class FFGDocumentSheet extends HandlebarsApplicationMixin(DocumentSheetV2
   }
 
   /**
-   * Actions from V13's controls-dropdown that we mirror as inline,
+   * Actions from core's controls-dropdown that we mirror as inline,
    * V1-style labeled links in the window header. Empty by default: the
-   * V13 `×` icon already covers Close, and every other dropdown entry
+   * core `×` icon already covers Close, and every other dropdown entry
    * (Configure Sheet, Prototype Token, Copy Document ID, etc.) is fine
    * to stay inside the `⋮` menu. The only inline header link the user
    * actually wants is Sheet Options, which ActorOptions/ItemOptions
@@ -442,10 +442,10 @@ export class FFGDocumentSheet extends HandlebarsApplicationMixin(DocumentSheetV2
   }
 
   /**
-   * Restore V1's dblclick-header-to-minimize toggle. V13's ApplicationV2 only
+   * Restore V1's dblclick-header-to-minimize toggle. Core's ApplicationV2 only
    * exposes minimize via the controls-dropdown; dblclicking the header
    * otherwise just selects the title text (visible as a black highlight).
-   * Listen in the capture phase so we run before any V13 internal handler
+   * Listen in the capture phase so we run before any core internal handler
    * that might stop propagation, and dedupe via a dataset flag.
    */
   _bindHeaderMinimize() {
@@ -453,19 +453,19 @@ export class FFGDocumentSheet extends HandlebarsApplicationMixin(DocumentSheetV2
     if (!header || header.dataset.ffgMinimizeBound) return;
     header.dataset.ffgMinimizeBound = "1";
     header.addEventListener("dblclick", (event) => {
-      // V13's ApplicationV2 already binds its own #onWindowDoubleClick on
+      // Core's ApplicationV2 already binds its own #onWindowDoubleClick on
       // the same header in the bubble phase, and its filter only ignores
       // elements with a `data-action` attribute. So a dblclick on our
       // injected Sheet Options <a>, on legacy-header-action links, or on
-      // anything else without data-action would still minimize via V13's
+      // anything else without data-action would still minimize via core's
       // handler. Run in capture phase and, when the dblclick is on an
-      // interactive control, stopImmediatePropagation to prevent V13's
+      // interactive control, stopImmediatePropagation to prevent core's
       // handler from also firing.
       if (event.target.closest("button, a, [data-action], input, select, label, .ffg-sheet-options, .legacy-header-action")) {
         event.stopImmediatePropagation();
         return;
       }
-      // Title-area dblclick: V13 will handle the actual minimize itself,
+      // Title-area dblclick: core will handle the actual minimize itself,
       // we just need to not interfere. Clear the text selection the first
       // click leaves behind.
       window.getSelection?.()?.removeAllRanges?.();
@@ -473,15 +473,15 @@ export class FFGDocumentSheet extends HandlebarsApplicationMixin(DocumentSheetV2
   }
 
   setPosition(position = {}) {
-    // V13's _updatePosition reads `el.parentElement.offsetWidth` and only
+    // Core's _updatePosition reads `el.parentElement.offsetWidth` and only
     // guards against the element itself being null, not against the element
     // being detached. If setPosition fires before the element is inserted
     // into the DOM (race during initial render, especially when reopening a
     // sheet) it throws a "Cannot read properties of null (reading
-    // 'offsetWidth')". Skip the call in that case -- V13 will reapply the
+    // 'offsetWidth')". Skip the call in that case -- core will reapply the
     // position via its render flow once the element is attached.
     if (!this.element?.parentElement) return position;
-    // While the window is minimizing or already minimized, V13 calls
+    // While the window is minimizing or already minimized, core calls
     // setPosition with header-only dimensions (~30px height). Clamping those
     // up to the interactive-resize minimum prevents the collapse and leaves
     // the window stuck at an awkward in-between size.
@@ -836,7 +836,7 @@ export class FFGDocumentSheet extends HandlebarsApplicationMixin(DocumentSheetV2
 
   /**
    * Wire the V1 `{{editor}}` helper's Edit button to mount a ProseMirror
-   * editor inline. V13's HandlebarsApplicationMixin does not auto-bind this;
+   * editor inline. Core's HandlebarsApplicationMixin does not auto-bind this;
    * the V1 FormApplication did. The helper emits
    * `.editor-content[data-edit="<name>"]` with a sibling `.editor-edit`
    * anchor inside a `.editor` container.
@@ -1218,18 +1218,13 @@ export class FFGDocumentSheet extends HandlebarsApplicationMixin(DocumentSheetV2
   /**
    * Toggle a `<section class="secret">` block embedded in a legacy `{{editor}}` field.
    *
-   * V13 resolved the owning document field from the secret's nearest `[data-edit]`
-   * ancestor -- exactly what the `{{editor}}` helper emits
-   * (`.editor-content[data-edit="system.biography"]`), so the Reveal button worked
-   * out of the box. V14 rebuilt this path around the `<prose-mirror name="...">`
-   * custom element: `DocumentSheetV2#_onRevealSecret` reads
-   * `event.target.closest("prose-mirror")?.name` and returns silently when there is
-   * none. No FFG template uses `<prose-mirror>`, so on V14 every Reveal button
-   * rendered by `<secret-block>` (biography, notes, item descriptions) was inert --
-   * no error, just nothing.
+   * Core looks for the owning document field on a `<prose-mirror name="...">` ancestor
+   * (`DocumentSheetV2#_onRevealSecret`) and returns silently when there is none. The FFG
+   * templates use the `{{editor}}` helper instead, which names the field in `[data-edit]`
+   * (`.editor-content[data-edit="system.biography"]`), so without this every Reveal button
+   * (biography, notes, item descriptions) is inert - no error, just nothing.
    *
-   * Resolve the field name from `[data-edit]` first and fall back to core's
-   * `<prose-mirror>` lookup, so both markup styles work on either generation.
+   * Resolve the field name from `[data-edit]` first and fall back to core's lookup.
    */
   _onRevealSecret(event) {
     const block = event.target;
@@ -1385,7 +1380,7 @@ export class FFGDocumentSheet extends HandlebarsApplicationMixin(DocumentSheetV2
       // Release the lock on any close path (submit, cancel, X, Esc all fire close).
       addSource.addEventListener("close", releaseSourceLock, { once: true });
       addSource.render({ force: true });
-      // V13 dialogs sometimes render behind the parent sheet; force to front next paint.
+      // Dialogs sometimes render behind the parent sheet; force to front next paint.
       requestAnimationFrame(() => addSource.bringToFront?.());
     } else if (action === "remove") {
       const sources = foundry.utils.deepClone(this.object.system.metadata.sources);

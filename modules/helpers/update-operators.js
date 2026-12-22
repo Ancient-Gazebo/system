@@ -1,18 +1,15 @@
 /**
- * Mark one key of an object inside an update for deletion. V14 has an operator for it and
- * deprecates the old `-=key` form, which V13 still needs.
+ * Mark one key of an object inside an update for deletion.
  * @param {object} update - the object holding the key in the update, changed in place
  * @param {string} key
  */
 export function markDeleted(update, key) {
-  const ForcedDeletion = foundry.data?.operators?.ForcedDeletion;
-  if (game.release.generation >= 14 && ForcedDeletion) update[key] = ForcedDeletion.create();
-  else update[`-=${key}`] = null;
+  update[key] = foundry.data.operators.ForcedDeletion.create();
 }
 
 /**
- * Turn the legacy `{"-=key": null}` deletions in an update into V14's ForcedDeletion operator.
- * V14 still honours the old form but logs a deprecation for each one (removed in V16), and much of
+ * Turn the legacy `{"-=key": null}` deletions in an update into core's ForcedDeletion operator.
+ * Core still honours the old form but logs a deprecation for each one (removed in V16), and much of
  * the sheet / editor submit code finds deletions by their `-=` key while it builds the update, so
  * they are converted here, as the update enters Foundry (ActorFFG / ItemFFG `updateDocuments`).
  * Both shapes are handled: a nested `-=key` and the last segment of a dotted path
@@ -22,8 +19,7 @@ export function markDeleted(update, key) {
  * @returns {object} the update, or a copy with the deletions converted
  */
 export function legacyDeletionsToOperators(update) {
-  const ForcedDeletion = foundry.data?.operators?.ForcedDeletion;
-  if (!(game.release?.generation >= 14) || !ForcedDeletion) return update;
+  const { ForcedDeletion } = foundry.data.operators;
   const isPlain = (value) => value !== null && typeof value === "object" && [Object.prototype, null].includes(Object.getPrototypeOf(value));
   const walk = (data) => {
     if (!isPlain(data)) return data;

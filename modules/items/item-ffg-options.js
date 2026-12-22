@@ -38,7 +38,7 @@ export default class ItemOptions {
     if (root.classList.contains("application")) button.classList.add("legacy-header-action");
     button.innerHTML = `<i class="fas fa-wrench"></i>${game.i18n.localize("SWFFG.SheetOptions")}`;
     button.addEventListener("click", this.handler.bind(this));
-    // Stop the pointerdown from reaching V13's window-drag handler.
+    // Stop the pointerdown from reaching core's window-drag handler.
     //
     // The button lives in `.window-header`, which is ApplicationV2's drag
     // handle. Core's `#onWindowDragStart` (a bubble-phase pointerdown listener
@@ -49,7 +49,7 @@ export default class ItemOptions {
     // on the button -- so a press that includes ANY cursor movement (a normal,
     // slightly-jittery mouse click) is swallowed and Sheet Options appears to
     // need a second, stiller click. stopPropagation here keeps the header's
-    // drag-start from engaging for presses that begin on the button; V13's
+    // drag-start from engaging for presses that begin on the button; core's
     // bring-to-front still fires (it is bound on the app root in the capture
     // phase, before this bubble-phase listener), so clicking still raises the
     // window. Mirrors the destiny-tracker pointer-capture fix (commit 97025d85).
@@ -87,7 +87,7 @@ export default class ItemOptions {
   async handler(event) {
     // The injected button is an <a href="#">; without preventDefault the
     // browser navigates to the page URL with `#` appended and can scroll
-    // the page. stopPropagation keeps the click from bubbling into V13's
+    // the page. stopPropagation keeps the click from bubbling into core's
     // window header handling.
     event?.preventDefault?.();
     event?.stopPropagation?.();

@@ -1,6 +1,6 @@
 # Star Wars FFG — DataModel layer
 
-This folder adds faithful Foundry V13 DataModels for every Actor and Item subtype.
+This folder adds faithful Foundry DataModels for every Actor and Item subtype.
 
 ## Files
 - `actor-models.js` — `AnyField`, the shared `FFGTypeModel` base, and the 6 actor models.

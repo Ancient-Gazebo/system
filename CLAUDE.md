@@ -6,21 +6,22 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `5.0.26`, compatibility minimum 13 /
-verified `"14.371"` — it runs on **both V13 and V14**). Note `verified` is a full
+(`system.json`: id `starwarsffg`, version `5.0.27`, compatibility minimum 14 /
+verified `"14.371"` — **V14 only**; V13 support was dropped in 5.0.27). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
 or the launcher starts warning that the system is unverified. This is a maintained fork
 descended from Jaxxa's implementation; upstream lives at
 `StarWarsFoundryVTT/StarWarsFFG`.
 
-**Version-dependent behaviour is feature-detected at runtime**
-(`game.release.generation >= 14`), never branched at build time, so one build
-serves both generations. Follow that pattern for anything V14 renamed or removed
-(`messageMode`/`applyMode` vs `rollMode`/`applyRollMode`, `applyOperators` vs
-`performDeletions`, ActiveEffect change `type` vs `mode`, ...). Reading a
-deprecated accessor logs a warning even when you do not use the value, so prefer
-`_source` / short-circuits (`c.type ?? c.mode`) over touching it.
+**Write for V14 directly**: no `game.release.generation` branches and no fallbacks to
+the names V14 replaced. Use `messageMode` / `applyMode` (not `rollMode` / `applyRollMode`),
+`applyOperators` (not `performDeletions`), an ActiveEffect change's `type` (not `mode`),
+and `label` / `visible` / `onClick(event, target)` on context-menu entries (not `name` /
+`condition` / `callback`). Reading a deprecated accessor logs a warning even when you do
+not use the value. Two older vocabularies are still in use on purpose, because core
+converts them: change lists the system BUILDS carry the numeric `mode` (`AE_MODES`), and
+`RollFFG#toMessage` still takes a `rollMode` ("gmroll"), which it maps.
 
 The whole tree ships to end users as the installed system, so runtime assets
 (`lib/`, `images/`, `fonts/`, compiled `styles/*.css`) are all version-controlled
@@ -230,6 +231,14 @@ on purpose — they are not build output to be regenerated.
     back out of the base (`offsetQualityStats`). Every imported modifier gets its own "attr*" key
     (`ImportHelpers.attrKey`): one keyed any other way makes no Active Effect and does nothing; keys OggDude
     has no descriptor for are mapped in `extraModKey`),
+    `helpers/career-powers.js` (Career Powers, reSpec rules with table rulings: Force careers / specializations list
+    powers in tables by NAME (`nameKey` drops "(Respec)" and punctuation), overridden per item by
+    `flags.starwarsffg.careerPowers`. A createItem hook puts a free pick (`careerPowerPick`) on the owned career, and on a
+    specialization only when it is the first one or the character's first Force source; later ones only discount (Master's
+    `always` picks stay free).
+    `price()` is what both purchase paths charge, never stacked with Mentor. Deleting or refunding the choice reopens the
+    pick. Force Rating 0 + a Force specialization = an effect on that specialization (`careerPowerRating`), suppressed
+    beside a Force career),
     `apps/npc-generator.js` (builds a minion group / rival / nemesis in one window over an item
     browser read from compendium indexes, `getIndex({fields})`, never whole documents; World Items
     shadow compendium entries of the same type and name (`shadowKey`) or copied from them; its NPCs keep
@@ -416,7 +425,7 @@ npx eslint modules
   up by it; `data-source` is the item.
 - **V14 stores an ActiveEffect's changes at `_source.system.changes`**, and puts a
   non-enumerable getter `_source.changes` on top that returns the same array with
-  no warning. So `_source.changes` reads work on both versions, but
+  no warning. So `_source.changes` reads work, but
   `Object.keys(effect._source)` does not list `changes` on V14 - do not take that
   as "missing". Offline LevelDB scans see only `system.changes`.
 - **An import without Delete Existing updates entries in place, and updates

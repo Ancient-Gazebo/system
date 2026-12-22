@@ -1,18 +1,15 @@
 /**
- * Tiny HTML helpers for the windows that build their markup in code.
- *
- * `foundry.utils.escapeHTML` only exists on newer builds, and this system still loads on V13, so
- * the escape lives here. No imports, so it is safe to pull in from anywhere.
+ * Tiny HTML helpers for the windows that build their markup in code. No imports, so they are safe to
+ * pull in from anywhere.
  */
 
-const ENTITIES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" };
-
 /**
+ * Core's escapeHTML, with nothing for a missing value rather than "null" or "undefined".
  * @param {*} value
  * @returns {string} the value as text that is safe to interpolate into markup or an attribute
  */
 export function escapeHTML(value) {
-  return String(value ?? "").replace(/[&<>"']/g, (char) => ENTITIES[char]);
+  return foundry.utils.escapeHTML(value ?? "");
 }
 
 /**

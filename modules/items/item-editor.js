@@ -3,19 +3,7 @@ import ItemHelpers from "../helpers/item-helpers.js";
 import ModifierHelpers from "../helpers/modifiers.js";
 import { FFGFormApplication } from "../apps/ffg-form-application.js";
 import { normalizeOggDudeBreaks } from "../helpers/oggdude-markup.js";
-
-/**
- * mergeObject option that APPLIES `-=key` deletion markers. V12+ defaults it
- * off, and V14 renamed the option from `performDeletions` to `applyOperators`
- * (the old name warns, and is removed in V16).
- *
- * Evaluated lazily, per call: `game` is not populated while ES modules are
- * being imported, so reading `game.release` at module scope would throw during
- * system init.
- */
-function mergeApplyDeletions() {
-  return game.release?.generation >= 14 ? { applyOperators: true } : { performDeletions: true };
-}
+import { legacyDeletionsToOperators, markRemovedKeys } from "../helpers/update-operators.js";
 
 /**
  * The stored index each submitted modification row was rendered from, in the order
@@ -817,8 +805,8 @@ export class itemEditor extends FFGFormApplication {
           }
 
           // merge the existing data in so we end up with all fields present.
-          // performDeletions:true APPLIES the `-=key` deletion markers (v12+
-          // defaults this to false) — otherwise they linger in the merged
+          // applyOperators APPLIES the `-=key` deletion markers (off by
+          // default) — otherwise they linger in the merged
           // attributes as `{"-=attr...": null}`, and the next render iterates
           // that null entry into ffg-mod.html, throwing "Cannot convert
           // undefined or null to object" and closing the editor window.
@@ -826,16 +814,14 @@ export class itemEditor extends FFGFormApplication {
           // entries first; the bare rows would strip everything the form does not render.
           attachment = foundry.utils.mergeObject(
             attachment,
-            {
+            legacyDeletionsToOperators({
               ...formData,
               system: {
                 ...formData.system,
                 itemmodifier: mergeModificationRows(attachment.system.itemmodifier, formData.system.itemmodifier, modificationRows),
               },
-            },
-            // V14 renamed mergeObject's `performDeletions` to `applyOperators`;
-            // feature-detect so the `-=key` deletion markers are applied on both.
-            mergeApplyDeletions(),
+            }),
+            { applyOperators: true },
           );
           // pull the updated data back into our local record of what it should look like
           this.data.clickedObject = attachment;
@@ -843,7 +829,11 @@ export class itemEditor extends FFGFormApplication {
       }
       if (this.data.standalone) {
         const [self] = updateData;
-        await this.data.sourceObject.update({name: self.name, system: self.system});
+        // The update merges, so a deleted modifier has to be named: leaving its key out kept the row.
+        // On a copy, as `self` is also what the editor renders from.
+        const system = { ...self.system, attributes: foundry.utils.deepClone(self.system.attributes ?? {}) };
+        markRemovedKeys(this.data.sourceObject._source.system.attributes, system.attributes);
+        await this.data.sourceObject.update({name: self.name, system});
       } else {
         await this.data.sourceObject.update({system: {itemattachment: updateData}});
         // the effects above hold one rank's worth; scale those of ranked modifications
@@ -875,14 +865,12 @@ export class itemEditor extends FFGFormApplication {
             }
           }
           // merge the existing data in so we end up with all fields present
-          // (performDeletions:true applies `-=key` markers — see the attachment
+          // (applyOperators applies `-=key` markers — see the attachment
           // branch above; otherwise the lingering null entry crashes re-render).
           modifier = foundry.utils.mergeObject(
             modifier,
-            formData,
-            // V14 renamed mergeObject's `performDeletions` to `applyOperators`;
-            // feature-detect so the `-=key` deletion markers are applied on both.
-            mergeApplyDeletions(),
+            legacyDeletionsToOperators(formData),
+            { applyOperators: true },
           );
           // pull the updated data back into our local record of what it should look like
           this.data.clickedObject = modifier;
@@ -1123,7 +1111,7 @@ export class talentEditor extends itemEditor {
     // merge it into the existing talent data
     formData = foundry.utils.mergeObject(
       this.data.sourceObject.system.talents[this.data.talentId],
-      formData,
+      legacyDeletionsToOperators(formData),
     );
 
     CONFIG.logger.debug(formData);
@@ -1331,7 +1319,7 @@ export class forcePowerEditor extends itemEditor {
     // merge it into the existing upgrade data
     formData = foundry.utils.mergeObject(
       this.data.sourceObject.system.upgrades[this.data.upgradeId],
-      formData,
+      legacyDeletionsToOperators(formData),
     );
 
     CONFIG.logger.debug(formData);

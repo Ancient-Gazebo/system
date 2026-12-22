@@ -92,11 +92,6 @@ export async function setTokenDisposition({ tokens, disposition, updatePrototype
     actorCount = actorUpdates.length;
   }
 
-  // Slots are grouped by disposition, so anything already in the tracker has just moved sides.
-  if (updates.length && game.combat) {
-    ui.combat?.render(true);
-  }
-
   return { tokens: updates.length, actors: actorCount };
 }
 
@@ -226,8 +221,7 @@ export async function promptDispositionChange() {
 export function registerDispositionControls() {
   Hooks.on("getSceneControlButtons", (controls) => {
     if (!game.user.isGM) return;
-    // V13+ hands over a record keyed by control name; tolerate the legacy array shape as well.
-    const tokenControl = Array.isArray(controls) ? controls.find((c) => c.name === "tokens") : controls?.tokens;
+    const tokenControl = controls?.tokens;
     if (!tokenControl) return;
     const tool = {
       name: "ffgSetDisposition",
@@ -241,10 +235,7 @@ export function registerDispositionControls() {
         if (active) promptDispositionChange();
       },
     };
-    if (Array.isArray(tokenControl.tools)) tokenControl.tools.push(tool);
-    else {
-      tokenControl.tools ??= {};
-      tokenControl.tools[tool.name] = tool;
-    }
+    tokenControl.tools ??= {};
+    tokenControl.tools[tool.name] = tool;
   });
 }

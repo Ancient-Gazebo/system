@@ -121,8 +121,8 @@ async function buildCritTable({ tableName, folderName, itemType, entries, tableI
     for (const item of created) byName.set(item.name, item);
   }
 
-  // V13-native TableResult shape (name + documentUuid; the old text/documentId
-  // fields are deprecated shims since V13).
+  // Native TableResult shape (name + documentUuid; the old text/documentId
+  // fields are deprecated shims).
   const results = entries.map((e) => {
     const item = byName.get(e.name);
     return {

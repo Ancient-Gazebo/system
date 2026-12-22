@@ -144,8 +144,7 @@ function activationLabel(activation) {
  */
 function armourEffectStats(data) {
   const effect = data.effects?.find((e) => e.name === "(inherent)");
-  // V14 keeps the list at system.changes (with a `changes` alias on top); V13 at changes
-  const changes = effect?.system?.changes ?? effect?.changes;
+  const changes = effect?.system?.changes;
   if (!Array.isArray(changes)) return;
   const wanted = [
     ["Defence", int(data.system?.defence?.value)],

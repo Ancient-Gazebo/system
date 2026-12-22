@@ -62,7 +62,10 @@
                 aria-label="{{ localize "COMBAT.RollNPC" }}"></button>
         <button type="button" class="inline-control combat-control icon fas fa-user-plus" data-action="addInitiativeSlot"
                 {{#unless combat.turns.length}}disabled{{/unless}} data-tooltip="SWFFG.Combats.Slots.Add"
-                aria-label="{{ localize "COMBAT.RollNPC" }}"></button>
+                aria-label="{{ localize "SWFFG.Combats.Slots.Add" }}"></button>
+        <button type="button" class="inline-control combat-control icon fa-solid fa-people-arrows" data-action="setDisposition"
+                {{#unless combat.turns.length}}disabled{{/unless}} data-tooltip="SWFFG.Tokens.Disposition.Tool.Title"
+                aria-label="{{ localize "SWFFG.Tokens.Disposition.Tool.Title" }}"></button>
       {{else}}
         <div class="spacer"></div>
         <div class="spacer"></div>

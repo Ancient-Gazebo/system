@@ -13,7 +13,6 @@
  * Works with and without generic slots; without them every card is simply its combatant.
  */
 import PopoutEditor from "../popout-editor.js";
-import { CombatTrackerFFG } from "../combat-ffg.js";
 import { activeCombat, combatantDisposition, combatantHidden, slotClaimant, usesSlots } from "../helpers/combat-turns.js";
 import { escapeHTML, loc } from "../helpers/html.js";
 
@@ -191,20 +190,20 @@ function attachSlotMenu(root, combat) {
   const releasable = (card) => !!slotIdOf(card) && combat.mayReleaseClaim(combat.round, slotIdOf(card));
   const { ContextMenu } = foundry.applications.ux;
   new (ContextMenu.implementation ?? ContextMenu)(root, ".ffg-cc-slot[data-slot-id]", [
-    CombatTrackerFFG._makeEntry({
+    {
       label: "SWFFG.Notifications.Combat.Claim.UnClaim",
       icon: '<i class="fa-regular fa-xmark"></i>',
-      condition: releasable,
-      callback: async (card) => {
+      visible: releasable,
+      onClick: async (_event, card) => {
         if (releasable(card)) await combat.releaseClaim(slotIdOf(card));
       },
-    }),
-    CombatTrackerFFG._makeEntry({
+    },
+    {
       label: "SWFFG.Notifications.Combat.Claim.RemoveSlot",
       icon: '<i class="fa-regular fa-trash-alt"></i>',
-      condition: () => game.user.isGM,
-      callback: (card) => combat.removeInitiativeSlot(slotIdOf(card)),
-    }),
+      visible: () => game.user.isGM,
+      onClick: (_event, card) => combat.removeInitiativeSlot(slotIdOf(card)),
+    },
   ], { jQuery: false, fixed: true });
 }
 

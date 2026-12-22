@@ -69,10 +69,9 @@ const NATURAL = {
 const normalize = (value) => String(value ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
 const t = (key, data) => (data ? game.i18n.format(`SWFFG.TalentRerolls.${key}`, data) : game.i18n.localize(`SWFFG.TalentRerolls.${key}`));
 
-/** The chat message a context-menu entry was opened on (an HTMLElement on V14, jQuery on V13). */
+/** The chat message a context-menu entry was opened on. */
 function messageFrom(li) {
-  const element = li instanceof HTMLElement ? li : li?.[0];
-  return game.messages.get(element?.dataset?.messageId) ?? null;
+  return game.messages.get(li?.dataset?.messageId) ?? null;
 }
 
 export default class TalentRerolls {
@@ -370,7 +369,7 @@ export default class TalentRerolls {
         if (message) this.prompt(message);
       };
       const label = game.i18n.localize("SWFFG.TalentRerolls.MenuEntry");
-      options.push({ name: label, label, icon: '<i class="fa-solid fa-rotate"></i>', condition: visible, visible, callback: (li) => open(li), onClick: (_event, li) => open(li) });
+      options.push({ label, icon: '<i class="fa-solid fa-rotate"></i>', visible, onClick: (_event, li) => open(li) });
     });
   }
 

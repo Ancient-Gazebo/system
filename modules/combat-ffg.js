@@ -8,6 +8,7 @@ import { slotRestriction } from "./helpers/crit-automation.js";
 import TalentAutomation from "./helpers/talent-automation.js";
 import TalentReactions from "./helpers/talent-reactions.js";
 import { strainTrack } from "./helpers/status-effects.js";
+import { promptDispositionChange } from "./helpers/token-disposition.js";
 import { applyToTargetActor } from "./helpers/gm-bridge.js";
 
 /**
@@ -172,6 +173,15 @@ export class CombatFFG extends Combat {
         if (current > 0 || ALLOW_NEGATIVE.has(type)) input.value = String(current - 1);
       });
     }
+  }
+
+  /**
+   * The tracker header's Set Disposition button (core calls the method named by the button's
+   * data-action). Not awaited: core disables the button until this resolves, and a disabled tracker
+   * button is hidden, so it would vanish for as long as the dialog is open.
+   */
+  async setDisposition() {
+    promptDispositionChange();
   }
 
   async addInitiativeSlot() {
@@ -501,7 +511,7 @@ export class CombatFFG extends Combat {
               const [updates, messages] = await ids.reduce(
                 async (results, id, i) => {
                   let [updates, messages] = await results;
-                  // Get Combatant data. See _resolveCombatantForRoll for the V14 deprecation handling
+                  // Get Combatant data. See _resolveCombatantForRoll
                   // (this loop is why a group roll used to produce one warning per combatant).
                   const c = _resolveCombatantForRoll(initiative, id);
                   // Skip combatants the current user can't roll for, but keep processing the rest
@@ -561,28 +571,17 @@ export class CombatFFG extends Combat {
                   // Roll initiative
                   updates.push({ _id: id, initiative: roll.total });
 
-                  // Determine the roll mode. V14 replaced the legacy rollMode
-                  // vocabulary with messageMode (public/gm/blind/self) applied via
-                  // ChatMessage#applyMode; feature-detect so hidden combatants still
-                  // roll privately on both V13 and V14, mapping any legacy
-                  // caller-supplied rollMode.
-                  const isV14 = game.release.generation >= 14;
-                  const modeKey = isV14 ? "messageMode" : "rollMode";
+                  // Determine the message mode (public/gm/blind/self): a hidden combatant rolls
+                  // privately. A legacy caller-supplied rollMode is mapped.
                   // Token-less combatants have no token, and without a drawn canvas (the core
                   // "Disable Game Canvas" setting, or a scene not being viewed) canvas.scene is null -
                   // both used to throw here, inside the dialog callback, so the roll silently did
                   // nothing. Fall back to the combatant's own name and scene.
                   const hidden = c.token?.hidden || c.hidden;
                   const speakerName = c.token?.name ?? c.name;
-                  let rollMode;
-                  if (isV14) {
-                    rollMode = messageOptions.messageMode
-                      ?? (messageOptions.rollMode ? Roll._mapLegacyRollMode(messageOptions.rollMode) : game.settings.get("core", "messageMode"));
-                    if (hidden && (rollMode === "public" || rollMode === "ic")) rollMode = "gm";
-                  } else {
-                    rollMode = messageOptions.rollMode || game.settings.get("core", "rollMode");
-                    if (hidden && rollMode === "roll") rollMode = "gmroll";
-                  }
+                  let messageMode = messageOptions.messageMode
+                    ?? (messageOptions.rollMode ? Roll._mapLegacyRollMode(messageOptions.rollMode) : game.settings.get("core", "messageMode"));
+                  if (hidden && (messageMode === "public" || messageMode === "ic")) messageMode = "gm";
 
                   // Construct chat message data
                   let messageData = foundry.utils.mergeObject(
@@ -598,7 +597,7 @@ export class CombatFFG extends Combat {
                     },
                     messageOptions
                   );
-                  const chatData = await roll.toMessage(messageData, { create: false, [modeKey]: rollMode });
+                  const chatData = await roll.toMessage(messageData, { create: false, messageMode });
                   if (rapidHere) {
                     const track = strainTrack(c.actor, true);
                     await applyToTargetActor(c.actor, { type: "damage", path: `system.stats.${track}.value`, delta: rapidHere });
@@ -1426,22 +1425,16 @@ export class CombatFFG extends Combat {
         let defeated = claimant.isDefeated;
 
         const effects = new Set();
-        // The legacy TokenDocument#effects icon array and #overlayEffect are NOT read
-        // here. They were deprecated in V12 and removed in V14, and merely touching
-        // them logs a compatibility warning on V13 (optional chaining does not help -
-        // the getter still runs). Since V12 every token status is an ActiveEffect on
-        // the token's actor, so the `claimant.actor.temporaryEffects` loop below is
-        // the complete, forward-compatible source for these icons.
+        // Every token status is an ActiveEffect on the token's actor, so the
+        // `claimant.actor.temporaryEffects` loop below is the complete source for these icons.
 
         if (claimant.actor) {
           if (claimant.isDefeated) {
             defeated = true;
           }
           for (const effect of claimant.actor.temporaryEffects) {
-            // V14: ActiveEffect#icon was replaced by #img
-            const effectImg = effect?.img ?? effect?.icon;
-            if (effectImg) {
-              effects.add(effectImg);
+            if (effect?.img) {
+              effects.add(effect.img);
             }
           }
         }
@@ -1633,12 +1626,8 @@ function _getInitiativeFormula(skill, ability) {
  *
  * Looks the id up in the tracker to get its token, then resolves the combatant that owns that token.
  *
- * V14 deprecated `Combat#getCombatantByToken` in favour of `#getCombatantsByToken`, which returns
- * EVERY combatant sharing the token rather than just the first. Both callers want a single
- * combatant, so take the head to preserve the previous behaviour. The check is on the presence of
- * the new method rather than a version number, so V13 (where only the old name exists) still
- * resolves - and reading the deprecated name at all logs a warning, so the new one has to be tried
- * first.
+ * `Combat#getCombatantsByToken` returns EVERY combatant sharing the token; both callers want a single
+ * one, so take the head.
  *
  * @param {Combat} combat the combat to search
  * @param {string} combatantId the Combatant's _id
@@ -1650,9 +1639,7 @@ function _resolveCombatantForRoll(combat, combatantId) {
   // A combatant added without a token (an actor dropped into the tracker, a module's placeholder)
   // is still rollable through its actor; it used to resolve to nothing and silently not roll.
   if (!tokenId) return combatant?.actor ? combatant : undefined;
-  return combat.getCombatantsByToken
-    ? combat.getCombatantsByToken(tokenId)?.[0]
-    : combat.getCombatantByToken(tokenId);
+  return combat.getCombatantsByToken(tokenId)?.[0];
 }
 
 /**
@@ -1847,145 +1834,69 @@ export class CombatTrackerFFG extends foundry.applications.sidebar.tabs.CombatTr
     return combat.combatants.filter(i => i.disposition === disposition).length;
   }
 
-  /**
-   * Context-menu entry keys were renamed in V14: #name -> #label, #condition -> #visible and
-   * #callback -> #onClick, with the old names kept as deprecated aliases until V16. Core's own
-   * entries use whichever set matches the running generation, so read through both and author ours
-   * in the generation's own shape (which also keeps them out of the deprecation log).
-   * @param {object} entry a context menu entry from core or from us
-   * @returns {string|undefined} the entry's label, whichever key holds it
-   */
-  static _entryLabel(entry) {
-    return entry?.label ?? entry?.name;
-  }
-
-  /**
-   * Build a context menu entry using the key names the running Foundry generation expects.
-   * @param {{label: string, icon: string, callback: Function, condition?: Function}} spec
-   */
-  static _makeEntry({ label, icon, callback, condition }) {
-    const entry = { icon };
-    const handler = callback ? this._normalizeHandler(callback) : undefined;
-    if (game.release.generation >= 14) {
-      entry.label = label;
-      if (handler) entry.onClick = handler;
-      if (condition) entry.visible = condition;
-    } else {
-      entry.name = label;
-      if (handler) entry.callback = handler;
-      if (condition) entry.condition = condition;
-    }
-    return entry;
-  }
-
-  /**
-   * Wrap a context-menu callback so it receives the clicked ELEMENT whichever way the framework
-   * calls it. V13 invoked `callback(target)`; V14's `onClick` does not pass the element in the same
-   * position, so a handler written for V13 received an Event instead. That fails quietly for code
-   * like `$(el).data("slot-index")` -- jQuery happily wraps the event, `.data()` returns undefined,
-   * the index is NaN and the guard skips the work with no error. That is how Unclaim Initiative
-   * Slot became a no-op.
-   * @param {Function} callback handler expecting the clicked element
-   */
-  static _normalizeHandler(callback) {
-    return function (...args) {
-      const el = args.find((a) => a instanceof HTMLElement)
-        ?? args.find((a) => a?.currentTarget instanceof HTMLElement)?.currentTarget
-        ?? args.find((a) => a?.[0] instanceof HTMLElement)?.[0]
-        ?? args[0];
-      return callback.call(this, el);
-    };
-  }
-
-  /**
-   * Rewrite an existing core entry's label and handler, setting whichever keys that entry already
-   * uses so a V13 entry keeps working and a V14 one is not given a deprecated alias.
-   */
-  static _rewireEntry(entry, label, callback) {
-    const handler = this._normalizeHandler(callback);
-    if ("label" in entry || game.release.generation >= 14) {
-      entry.label = label;
-      entry.onClick = handler;
-      delete entry.name;
-      delete entry.callback;
-    } else {
-      entry.name = label;
-      entry.callback = handler;
-    }
-    return entry;
-  }
-
   /** @override */
   _getEntryContextOptions() {
     const baseEntries = super._getEntryContextOptions();
-    const labelOf = (e) => this.constructor._entryLabel(e);
 
     // Point core's "Update Combatant" at the system's handler, which understands initiative slots.
-    // Matched on the trailing verb rather than the full key: V14 relabelled the tracker from
-    // "Combatant" to "Participant", so an exact "COMBAT.CombatantUpdate" comparison silently stops
-    // matching and the entry is left wired to core's own handler (which does nothing useful here).
-    // Match core's entries by their verb, not by an exact key. V14 relabelled "Combatant" to
-    // "Participant", and an exact comparison had already broken once on that rename; anything
-    // authored by this system is namespaced SWFFG.* and is excluded so we never match ourselves.
+    // Core's entries are matched by their verb, not by an exact key: core has relabelled "Combatant"
+    // to "Participant" before, and an exact comparison silently stopped matching, which left the
+    // entry wired to core's own handler (it does nothing useful here). Anything authored by this
+    // system is namespaced SWFFG.* and is excluded so we never match ourselves.
     const isCoreEntry = (e, verb) => {
-      const label = labelOf(e) ?? "";
+      const label = e?.label ?? "";
       return !label.startsWith("SWFFG.") && new RegExp(verb, "i").test(label);
     };
     const updateCombatantEntry = baseEntries.find(i => isCoreEntry(i, "Update"));
     if (updateCombatantEntry) {
-      this.constructor._rewireEntry(
-        updateCombatantEntry,
-        "SWFFG.Notifications.Combat.Initiative.Update",
-        async (el) => { await this.viewed.updateCombatant(el); }
-      );
+      updateCombatantEntry.label = "SWFFG.Notifications.Combat.Initiative.Update";
+      updateCombatantEntry.onClick = (_event, el) => this.viewed.updateCombatant(el);
     }
 
-    const removeSlot = this.constructor._makeEntry({
+    const removeSlot = {
       label: 'SWFFG.Notifications.Combat.Claim.RemoveSlot',
       icon: '<i class="fa-regular fa-trash-alt"></i>',
-      callback: async (el) => {
+      onClick: async (_event, el) => {
         const index = +el.getAttribute("data-slot-index");
         if (!isNaN(index)) {
           await this._removeSlot(this.viewed.round, el);
         }
       },
-      condition: () => game.user.isGM,
-    });
+      visible: () => game.user.isGM,
+    };
 
     // Revoke an initiative slot claim: a GM any claim, a player a claim their own character holds.
     // Shown only on a claimed slot the user may release (CombatFFG#mayReleaseClaim).
     const slotIdOf = (el) => {
-      // V14 hands conditions the element; a jQuery-mode menu (V13) a wrapper of it
-      const node = el instanceof HTMLElement ? el : el?.[0];
-      const index = +node?.getAttribute?.("data-slot-index");
+      const index = +el?.getAttribute("data-slot-index");
       return isNaN(index) ? undefined : this.viewed?.turns[index]?.id;
     };
-    const unClaimSlot = this.constructor._makeEntry({
+    const unClaimSlot = {
       label: 'SWFFG.Notifications.Combat.Claim.UnClaim',
       icon: '<i class="fa-regular fa-xmark"></i>',
-      callback: async (el) => {
+      onClick: async (_event, el) => {
         const slotId = slotIdOf(el);
         if (slotId) {
           await this.viewed.releaseClaim(slotId);
         }
       },
-      condition: (el) => {
+      visible: (el) => {
         const slotId = slotIdOf(el);
         return !!slotId && !!this.viewed?.mayReleaseClaim(this.viewed.round, slotId);
       },
-    });
+    };
 
     // Grant a combatant a second (third, ...) activation this encounter - see CombatFFG#addExtraTurn.
     // This is reachable from the portrait rows at the top of the tracker as well as from the slot
     // rows: core binds this menu to ".combatant", a class those <img> elements also carry, and their
     // data-combatant-id names the actor directly. That matters because a slot row only identifies an
     // actor once it has been claimed, while turns are usually handed out before initiative is rolled.
-    const addExtraTurn = this.constructor._makeEntry({
+    const addExtraTurn = {
       label: 'SWFFG.Combats.Slots.ExtraTurn.Add',
       icon: '<i class="fa-solid fa-clock-rotate-left"></i>',
-      callback: async (el) => { await this._addExtraTurn(el); },
-      condition: () => game.user.isGM,
-    });
+      onClick: async (_event, el) => { await this._addExtraTurn(el); },
+      visible: () => game.user.isGM,
+    };
 
     // Drop entries that do not apply to slot-based initiative:
     //   Reroll  - initiative is rolled for the whole order, not per combatant;

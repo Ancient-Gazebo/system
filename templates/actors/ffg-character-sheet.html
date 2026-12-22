@@ -69,6 +69,9 @@
                   {{else}}
                   <div class="drag-note">{{localize "SWFFG.DragNotes"}}</div>
                   {{/each_when}}
+                  {{#each careerPowerPicks as |pick|}}
+                  <a class="career-power-claim" data-source-id="{{pick.id}}" title="{{pick.title}}"><i class="fa-solid fa-gift"></i> {{pick.label}}</a>
+                  {{/each}}
                   {{/if}}
                 </td>
               </tr>

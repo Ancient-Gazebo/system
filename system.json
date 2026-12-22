@@ -2,9 +2,9 @@
   "id": "starwarsffg",
   "title": "Star Wars FFG",
   "description": "A system for playing Star Wars FFG games.",
-  "version": "5.0.26",
+  "version": "5.0.27",
   "compatibility": {
-    "minimum": 13,
+    "minimum": 14,
     "verified": "14.371"
   },
   "authors": [

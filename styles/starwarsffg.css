@@ -4147,7 +4147,7 @@ button.ffg-critical-roller-launch {
 /* V14: the token-HUD status palette (core-rendered) sizes grid-template-rows to fill
    the HUD column height (~51px/row vs our 24px icons), leaving dead space that reads
    as empty rows. Force rows to hug the icons and top-align. Unlayered, so it beats
-   core's @layer rule without !important. Harmless on V13. */
+   core's @layer rule without !important. */
 #token-hud .status-effects.palette {
   grid-template-rows: none;
   grid-auto-rows: 24px;
@@ -4437,7 +4437,7 @@ body.game .starwarsffg.application.sheet.item > form.window-content > .sheet-bod
        if ( theme ) menu.classList.add("themed", theme);
 
    Our sheets are pinned to `themed theme-light` in ffg-document-sheet.js (the
-   V13 skin depends on those variables), so every menu opened from one inherits
+   skin depends on those variables), so every menu opened from one inherits
    theme-light and resolves `--background` to core's parchment texture -- tan
    panel, pale text -- no matter how the user sets Applications/Interface.
 

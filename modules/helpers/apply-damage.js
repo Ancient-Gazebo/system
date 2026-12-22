@@ -168,22 +168,11 @@ export class ApplyDamage {
    * The applied-damage card carries the rendered breakdown in its flags; this
    * whispers it to the GMs only when asked, so the arithmetic no longer clutters
    * the log on every hit.
-   *
-   * Registered against both the V14 hook name and the V13 one; the guard keeps a
-   * generation that fires both from inserting the entry twice. Likewise each
-   * entry carries both the modern (`visible`/`onClick`) and legacy
-   * (`condition`/`callback`) keys, since V14 prefers the former and V13 only
-   * knows the latter.
    */
   static registerContextMenu() {
-    const addEntry = (options) => {
-      if (!Array.isArray(options)) return;
-      if (options.some((o) => o?.__ffgDamageBreakdown)) return;
-
-      // V14 hands the entry an HTMLElement, V13 a jQuery wrapper.
-      const messageIdOf = (li) => (li?.[0] ?? li)?.dataset?.messageId;
+    Hooks.on("getChatMessageContextOptions", (_app, options) => {
       const breakdownOf = (li) => {
-        const message = game.messages.get(messageIdOf(li));
+        const message = game.messages.get(li?.dataset?.messageId);
         return message?.getFlag(game.system.id, "damageBreakdown") || null;
       };
 
@@ -199,19 +188,12 @@ export class ApplyDamage {
       };
 
       options.push({
-        __ffgDamageBreakdown: true,
-        name: game.i18n.localize("SWFFG.ApplyDamage.ShowBreakdown"),
         label: game.i18n.localize("SWFFG.ApplyDamage.ShowBreakdown"),
         icon: '<i class="fas fa-calculator"></i>',
         visible,
-        condition: visible,
-        onClick: (event, li) => run(li),
-        callback: (li) => run(li),
+        onClick: (_event, li) => run(li),
       });
-    };
-
-    Hooks.on("getChatMessageContextOptions", (app, options) => addEntry(options));
-    Hooks.on("getChatLogEntryContext", (html, options) => addEntry(options));
+    });
   }
 
   /**

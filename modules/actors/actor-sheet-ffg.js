@@ -53,6 +53,7 @@ import { rollSpeaker } from "../helpers/roll-speaker.js";
 import WeaponAmmo from "../helpers/weapon-ammo.js";
 import CreatureSize from "../helpers/creature-size.js";
 import { skillKeyIn } from "../helpers/skill-keys.js";
+import CareerPowers from "../helpers/career-powers.js";
 
 export class ActorSheetFFG extends FFGActorSheet {
   constructor(...args) {
@@ -238,6 +239,11 @@ export class ActorSheetFFG extends FFGActorSheet {
 
       if (this.actor.type === "character" && ["talent", "specialization", "signatureability", "forcepower"].includes(itemData.type)) {
         const cost = await this.calcPurchasePrice(itemData);
+        // One of the character's career powers costs 5 XP less, in place of the Mentor discount.
+        const careerPrice = itemData.type === "forcepower" ? CareerPowers.price(this.actor, itemData) : null;
+        let freePick = null;
+        // Nothing is added unless the purchase went through or Grant was pressed.
+        let proceed = false;
         // Always ask the player to Purchase or Grant whenever the item has a cost. Previously this
         // was gated on `cost < availableXP`, which silently granted the item for free whenever the
         // character could not currently afford it (e.g. before a species had added starting XP).
@@ -245,7 +251,7 @@ export class ActorSheetFFG extends FFGActorSheet {
           // Shared purchase routine so the standard and mentor-discounted buttons don't duplicate
           // the XP-deduction/logging logic. `effectiveCost` is what actually gets charged.
           const performPurchase = async (effectiveCost, noteSuffix = "") => {
-            if (!this.actor.verifyEditModeIsNotEnabled()) return false;
+            if (!this.actor.verifyEditModeIsNotEnabled()) return;
             if (effectiveCost <= 0) return;
             // The value shown on the sheet is the EFFECTIVE available XP: the stored base minus the
             // "purchased-*" active effects created by skill/characteristic purchases. Use it for the
@@ -290,22 +296,38 @@ export class ActorSheetFFG extends FFGActorSheet {
                 undefined,
                 refundMeta
             );
+            proceed = true;
           };
 
           const buttons = [
             {
               action: "purchase",
               icon: "fas fa-hourglass",
-              label: game.i18n.localize("SWFFG.DragDrop.PurchaseItem"),
+              label: careerPrice?.discounted
+                ? game.i18n.format("SWFFG.CareerPowers.PurchaseDiscounted", { cost: careerPrice.cost })
+                : game.i18n.localize("SWFFG.DragDrop.PurchaseItem"),
               default: true,
-              callback: async () => await performPurchase(cost),
+              callback: async () => careerPrice?.discounted
+                ? await performPurchase(careerPrice.cost, ` (${game.i18n.localize("SWFFG.CareerPowers.DiscountLog")})`)
+                : await performPurchase(cost),
             },
           ];
+
+          // An open Career Powers pick covers this power: take it with that.
+          const pickSource = itemData.type === "forcepower" ? CareerPowers.openPickFor(this.actor, itemData.name) : null;
+          if (pickSource) {
+            buttons.push({
+              action: "careerPick",
+              icon: "fa-solid fa-gift",
+              label: game.i18n.format("SWFFG.CareerPowers.TakeFree", { source: pickSource.name }),
+              callback: () => { freePick = pickSource; proceed = true; },
+            });
+          }
 
           // Force and Destiny mentor rule: the basic form of a Force power can be learned for a
           // 5 XP discount (to a minimum cost of 5 XP) when the character has a mentor. Offer it as
           // an explicit choice; it only applies to the base power purchased here, not upgrades.
-          if (itemData.type === "forcepower") {
+          if (itemData.type === "forcepower" && !careerPrice?.discounted) {
             const mentorCost = Math.max(cost - 5, 5);
             if (mentorCost < cost) {
               buttons.push({
@@ -321,10 +343,13 @@ export class ActorSheetFFG extends FFGActorSheet {
             action: "grant",
             icon: "fas fa-recycle",
             label: game.i18n.localize("SWFFG.DragDrop.GrantItem"),
+            callback: () => { proceed = true; },
           });
 
           // Awaited so the XP spend resolves before the item is created below
           // (V1 rendered without awaiting and relied on the callback landing later).
+          // An item the character could not afford, or a dialog closed with its X, used to be added
+          // for free: the outcome was never looked at.
           await DialogV2.wait({
             window: { title: game.i18n.localize("SWFFG.DragDrop.Title") },
             classes: ["dialog", "starwarsffg"],
@@ -332,6 +357,13 @@ export class ActorSheetFFG extends FFGActorSheet {
             buttons,
             rejectClose: false,
           });
+
+          if (!proceed) return false;
+          if (freePick) {
+            const created = await this._onDropItemCreate(itemData);
+            if (created?.[0]) await CareerPowers.recordBasic(freePick, created[0]);
+            return created;
+          }
         }
       }
 
@@ -607,6 +639,8 @@ export class ActorSheetFFG extends FFGActorSheet {
       });
     }
 
+    data.careerPowerPicks = this.actor.isOwner ? CareerPowers.openPicks(this.actor) : [];
+
     data.actor.items = ActorSheetFFG.sortForActorSheet(data.actor.items);
     const editModeEnabled = this.object.getFlag("starwarsffg", "config.enableEditMode");
     const editModeActor = this.object.getFlag("starwarsffg", "config.editModeActor");
@@ -823,23 +857,23 @@ export class ActorSheetFFG extends FFGActorSheet {
 
     let contextMenuOptions = [
       {
-        name: game.i18n.localize("SWFFG.SkillChangeCharacteristicContextItem"),
+        label: game.i18n.localize("SWFFG.SkillChangeCharacteristicContextItem"),
         icon: '<i class="fas fa-wrench"></i>',
-        callback: (li) => {
+        onClick: (_event, li) => {
           this._onChangeSkillCharacteristic(li);
         },
       },
       {
-        name: game.i18n.localize("SWFFG.SkillAddAsInitiative"),
+        label: game.i18n.localize("SWFFG.SkillAddAsInitiative"),
         icon: '<i class="fas fa-cog"></i>',
-        callback: (li) => {
+        onClick: (_event, li) => {
           this._onInitiativeSkill(li);
         },
       },
       {
-        name: game.i18n.localize("SWFFG.SkillRemoveContextItem"),
+        label: game.i18n.localize("SWFFG.SkillRemoveContextItem"),
         icon: '<i class="fas fa-times"></i>',
-        callback: async (li) => {
+        onClick: async (_event, li) => {
           await this._onRemoveSkill(li);
         },
       },
@@ -848,9 +882,9 @@ export class ActorSheetFFG extends FFGActorSheet {
     if (this.actor.type === "character") {
       contextMenuOptions.push(
         {
-          name: game.i18n.localize("SWFFG.Actors.Sheets.Purchase.SkillRank.ContextMenuText"),
+          label: game.i18n.localize("SWFFG.Actors.Sheets.Purchase.SkillRank.ContextMenuText"),
           icon: '<i class="fa-regular fa-circle-up"></i>',
-          callback: (li) => {
+          onClick: (_event, li) => {
             if(!this.actor.verifyEditModeIsNotEnabled()) return false;
             this._buySkillRank(li);
           },
@@ -909,9 +943,9 @@ export class ActorSheetFFG extends FFGActorSheet {
 
     this._bindContextMenuOnce(htmlElement, "div.skillsHeader", [
       {
-        name: game.i18n.localize("SWFFG.SkillAddContextItem"),
+        label: game.i18n.localize("SWFFG.SkillAddContextItem"),
         icon: '<i class="fas fa-plus-circle"></i>',
-        callback: (li) => {
+        onClick: (_event, li) => {
           this._onCreateSkill(li);
         },
       },
@@ -919,6 +953,12 @@ export class ActorSheetFFG extends FFGActorSheet {
 
     html.find(".ffg-purchase").click(async (ev) => {
       await this._buyCore(ev)
+    });
+
+    html.find(".career-power-claim").click((ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      CareerPowers.claim(this.actor.items.get(ev.currentTarget.dataset.sourceId));
     });
 
     // Refund from the XP log. Bind the refund link itself (not the whole row) so clicking a
@@ -964,18 +1004,18 @@ export class ActorSheetFFG extends FFGActorSheet {
     // Send Item Details to chat.
 
     const sendToChatContextItem = {
-      name: game.i18n.localize("SWFFG.SendToChat"),
+      label: game.i18n.localize("SWFFG.SendToChat"),
       icon: '<i class="far fa-comment"></i>',
-      callback: (el) => {
+      onClick: (_event, el) => {
         let itemId = el.getAttribute("data-item-id");
         this._itemDetailsToChat(itemId, el.getAttribute("data-item-name"), el.classList.contains("specialization-talent-item"));
       },
     };
 
     const rollForceToChatContextItem = {
-      name: game.i18n.localize("SWFFG.SendForceRollToChat"),
+      label: game.i18n.localize("SWFFG.SendForceRollToChat"),
       icon: '<i class="fas fa-dice-d20"></i>',
-      callback: async (el) => {
+      onClick: async (_event, el) => {
         let itemId = el.getAttribute("data-item-id");
         let item = this.actor.items.get(itemId);
         if (!item) {
@@ -999,13 +1039,13 @@ export class ActorSheetFFG extends FFGActorSheet {
 
     // Duplicate an inventory item (weapons, armour, gear only).
     const duplicateItemContextItem = {
-      name: game.i18n.localize("SWFFG.DuplicateItem"),
+      label: game.i18n.localize("SWFFG.DuplicateItem"),
       icon: '<i class="far fa-copy"></i>',
-      condition: (el) => {
+      visible: (el) => {
         const item = this.actor.items.get(el.getAttribute("data-item-id"));
         return !!item && ["weapon", "armour", "gear", "itemattachment"].includes(item.type) && this.actor.isOwner;
       },
-      callback: async (el) => {
+      onClick: async (_event, el) => {
         if (!this.actor.verifyEditModeIsNotEnabled()) return;
         const item = this.actor.items.get(el.getAttribute("data-item-id"));
         if (!item) return;
@@ -1020,21 +1060,21 @@ export class ActorSheetFFG extends FFGActorSheet {
     // (StackHelpers.promptTrade); it is offered here as well because the right-click menu is where
     // players look for "what can I do with this item".
     const giveItemContextItem = {
-      name: game.i18n.localize("SWFFG.Stacks.GiveTo"),
+      label: game.i18n.localize("SWFFG.Stacks.GiveTo"),
       icon: '<i class="fas fa-handshake"></i>',
-      condition: (el) => {
+      visible: (el) => {
         const item = this.actor.items.get(el.getAttribute("data-item-id"));
         return !!item && StackHelpers.TRADEABLE_TYPES.includes(item.type) && this.actor.isOwner;
       },
-      callback: (el) => StackHelpers.promptTrade(this.actor, el.getAttribute("data-item-id")),
+      onClick: (_event, el) => StackHelpers.promptTrade(this.actor, el.getAttribute("data-item-id")),
     };
 
     // Open the explosive builder from any of the Improvised Detonation talents' rows.
     const improvisedDetonationContextItem = {
-      name: game.i18n.localize("SWFFG.ImprovisedDetonation.MenuEntry"),
+      label: game.i18n.localize("SWFFG.ImprovisedDetonation.MenuEntry"),
       icon: '<i class="fa-solid fa-bomb"></i>',
-      condition: (el) => ImprovisedDetonation.enabled && this.actor.isOwner && !!talentTier(el.getAttribute("data-item-name")),
-      callback: () => ImprovisedDetonation.open(this.actor),
+      visible: (el) => ImprovisedDetonation.enabled && this.actor.isOwner && !!talentTier(el.getAttribute("data-item-name")),
+      onClick: () => ImprovisedDetonation.open(this.actor),
     };
 
     this._bindContextMenuOnce(htmlElement, "li.item:not(.forcepower)", [sendToChatContextItem, improvisedDetonationContextItem, giveItemContextItem, duplicateItemContextItem], {jQuery: false});
@@ -1274,7 +1314,7 @@ export class ActorSheetFFG extends FFGActorSheet {
         const choice = await DialogV2.wait({
           window: { title: game.i18n.localize("SWFFG.RestWounds.Title"), icon: "fas fa-bed" },
           classes: ["dialog", "starwarsffg"],
-          content: `<p>${game.i18n.format("SWFFG.RestWounds.Prompt", { name: foundry.utils.escapeHTML?.(actor.name) ?? actor.name })}</p>`,
+          content: `<p>${game.i18n.format("SWFFG.RestWounds.Prompt", { name: foundry.utils.escapeHTML(actor.name) })}</p>`,
           buttons: [
             { action: "one", icon: "fas fa-bed", label: game.i18n.localize("SWFFG.RestWounds.One"), callback: () => "one" },
             { action: "roll", icon: "fas fa-dice-d20", label: game.i18n.format("SWFFG.RestWounds.Roll", { ranks }), default: true, callback: () => "roll" },
@@ -3110,16 +3150,6 @@ export class ActorSheetFFG extends FFGActorSheet {
     }
     if (this._ffgContextMenuSelectors.has(selector)) return null;
     this._ffgContextMenuSelectors.add(selector);
-    // V14 renamed the entry keys to label / visible / onClick; the old ones still work there but
-    // warn until V16. These menus pass jQuery:false, so onClick's target is the element callback got.
-    if (game.release.generation >= 14) {
-      menuItems = menuItems.map(({ name, condition, callback, ...entry }) => ({
-        ...entry,
-        label: entry.label ?? name,
-        ...(condition !== undefined && !("visible" in entry) ? { visible: condition } : {}),
-        ...(callback && !entry.onClick ? { onClick: (_event, target) => callback(target) } : {}),
-      }));
-    }
     return new foundry.applications.ux.ContextMenu(root, selector, menuItems, options);
   }
 
@@ -3850,6 +3880,13 @@ export class ActorSheetFFG extends FFGActorSheet {
       return;
     }
 
+    // What its Career Powers pick gave free goes back first, or a refund would leave it behind.
+    const freePowers = CareerPowers.heldChoices(item);
+    if (freePowers.length) {
+      ui.notifications.warn(game.i18n.format("SWFFG.CareerPowers.RefundFirst", { source: item.name, powers: freePowers.join(", ") }));
+      return;
+    }
+
     // The purchase entry ends with the name (`new specialization <name>` or `<drag-and-drop>
     // specialization <name>`). Match the END: a talent bought in this tree is logged as
     // `specialization <name> upgrade <talent>`, which a plain substring test would also hit.
@@ -4577,7 +4614,8 @@ export class ActorSheetFFG extends FFGActorSheet {
           name: worldItem.name,
           id: worldItem.id,
           source: worldItem.uuid,
-          cost: worldItem.system.base_cost,
+          cost: CareerPowers.price(this.actor, worldItem).cost,
+          careerPower: CareerPowers.isCareerPower(this.actor, worldItem.name),
           requiredForceRating: parseInt(worldItem.system.required_force_rating),
         });
         addIfNotExist(groups, parseInt(worldItem.system.required_force_rating));
@@ -4595,7 +4633,8 @@ export class ActorSheetFFG extends FFGActorSheet {
             name: item.name,
             id: item.id,
             source: item.uuid,
-            cost: item.system.base_cost,
+            cost: CareerPowers.price(this.actor, item).cost,
+            careerPower: CareerPowers.isCareerPower(this.actor, item.name),
             requiredForceRating: parseInt(item.system.required_force_rating),
           });
           addIfNotExist(groups, parseInt(item.system.required_force_rating));
@@ -4715,7 +4754,9 @@ export class ActorSheetFFG extends FFGActorSheet {
               // Carry the same refund data drag-and-drop purchases do, so the XP log offers a refund
               // for a base power, ability or specialization bought here too.
               const refundKind = ActorSheetFFG.BASE_REFUND_KINDS[purchasedItem.type];
-              await xpLogSpend(game.actors.get(this.object.id), `new ${action} ${purchasedItem.name}`, cost, availableXP - cost, totalXP, undefined,
+              const discounted = purchasedItem.type === "forcepower" && CareerPowers.price(this.actor, purchasedItem).discounted;
+              const note = discounted ? ` (${game.i18n.localize("SWFFG.CareerPowers.DiscountLog")})` : "";
+              await xpLogSpend(game.actors.get(this.object.id), `new ${action} ${purchasedItem.name}${note}`, cost, availableXP - cost, totalXP, undefined,
                 refundKind ? { kind: refundKind, name: purchasedItem.name } : undefined);
             },
           },

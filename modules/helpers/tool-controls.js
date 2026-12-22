@@ -20,15 +20,11 @@ import NpcGenerator from "../apps/npc-generator.js";
  */
 export function registerToolControls() {
   Hooks.on("getSceneControlButtons", (controls) => {
-    // V13+ hands over a record keyed by control name; tolerate the legacy array shape as well.
-    const tokenControl = Array.isArray(controls) ? controls.find((c) => c.name === "tokens") : controls?.tokens;
+    const tokenControl = controls?.tokens;
     if (!tokenControl) return;
     const add = (tool) => {
-      if (Array.isArray(tokenControl.tools)) tokenControl.tools.push(tool);
-      else {
-        tokenControl.tools ??= {};
-        tokenControl.tools[tool.name] = tool;
-      }
+      tokenControl.tools ??= {};
+      tokenControl.tools[tool.name] = tool;
     };
 
     // The system's settings are registered partway through an async init hook. On a slow load the

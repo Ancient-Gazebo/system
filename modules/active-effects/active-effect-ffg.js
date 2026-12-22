@@ -1,6 +1,6 @@
-import { AE_MODES } from "../config/ffg-active-effect-modes.js";
 import TalentTree from "../helpers/talent-tree.js";
 import ItemDamage from "../helpers/item-damage.js";
+import CareerPowers from "../helpers/career-powers.js";
 
 function disablePushOnItem(options){
   // don't show push/animation if that's an effect from item
@@ -126,7 +126,7 @@ export class ActiveEffectFFG extends ActiveEffect {
    * migrateData runs on every construction, before validation, for every path, so
    * stripping the malformed core duration here fixes them all centrally: Foundry then
    * applies a valid default. Real integer durations are untouched, and the system never
-   * uses core duration for its own lifetimes (it tracks those in flags). Safe on V13.
+   * uses core duration for its own lifetimes (it tracks those in flags).
    * @override
    */
   static migrateData(source) {
@@ -174,6 +174,8 @@ export class ActiveEffectFFG extends ActiveEffect {
     if (isSpecialAmmoGearEffect(this)) return true;
     // armour or gear damaged past use (helpers/item-damage.js)
     if (item instanceof Item && ItemDamage.suppresses(item)) return true;
+    // a specialization's Force Rating 1, beside a career that brings its own
+    if (item instanceof Item && CareerPowers.suppresses(this)) return true;
     return super.isSuppressed;
   }
 
@@ -301,10 +303,8 @@ export class ActiveEffectFFG extends ActiveEffect {
     // practice at most one of them is ever above 1.
     const multiplier = this.getStackCount() * this.getTalentRankMultiplier() * this.getTreeTalentRankMultiplier();
     if (multiplier <= 1) return change?.value;
-    // Only additive numeric changes scale. Read the V14 string `type` first so the deprecated
-    // numeric `mode` accessor (removed in V16) is only touched on V13, where `type` is absent.
-    const mode = change?.type ?? change?.mode;
-    if (mode !== "add" && mode !== AE_MODES.ADD) return change?.value;
+    // Only additive numeric changes scale.
+    if (change?.type !== "add") return change?.value;
     // Career Skill / Force Boost modifiers store a boolean; Number(true) is 1, so without this
     // guard a rank-2 talent would turn `careerskill: true` into `2`.
     if (typeof change.value === "boolean") return change.value;
@@ -317,36 +317,19 @@ export class ActiveEffectFFG extends ActiveEffect {
 
   /**
    * Multiply additive changes by the Status Icon Counters stack count and the ranked-talent rank at
-   * application time. This is the V13 entry point - Foundry calls apply() once per change while
-   * deriving the actor's data (see the static applyChange below for V14) - so scaling at this point
-   * flows straight into the derived skill dice (system.skills.<skill>.boost, .setback,
-   * .remsetback, .upgrades, .success, .light, .dark, ...) that the dice pool is built from - 2 stacks
-   * of "Boost Next Check" become +2 boost on the next check, and a rank-2 talent that removes a
-   * setback removes two, with no per-effect configuration required.
+   * application time. Actor#applyActiveEffects calls this once per change while deriving the actor's
+   * data, so scaling here flows straight into the derived skill dice (system.skills.<skill>.boost,
+   * .setback, .remsetback, .upgrades, .success, .light, .dark, ...) that the dice pool is built from -
+   * 2 stacks of "Boost Next Check" become +2 boost on the next check, and a rank-2 talent that removes
+   * a setback removes two, with no per-effect configuration required.
    *
    * The scaling is re-derived on every data preparation from the live counter flag / rank value, so
    * it stays correct as either is raised, lowered, or removed, and the effect's stored changes keep
    * their base per-rank values. Leave the statuscounter module's own "multiply effect" option OFF for
    * these statuses, or the value would be scaled twice.
    *
-   * @override
-   */
-  apply(actor, change, ...rest) {
-    // On V14 this method is only a deprecated shim that forwards to the static applyChange, which
-    // does the scaling itself - doing it here as well would square the multiplier.
-    if (game.release?.generation >= 14) return super.apply(actor, change, ...rest);
-    const scaled = this.scaleChangeValue(change);
-    if (scaled !== change?.value) change = { ...change, value: scaled };
-    return super.apply(actor, change, ...rest);
-  }
-
-  /**
-   * V14 moved change application off the ActiveEffect instance: Actor#applyActiveEffects now calls
-   * the STATIC ActiveEffect.applyChange(targetDoc, change) once per change, and the instance
-   * `apply()` survives only as a deprecated shim that nothing internal calls. Overriding `apply()`
-   * alone therefore did nothing on V14 - the ranked-talent scaling never ran, and neither did the
-   * Status Icon Counters stack scaling. Scale here so both work on V14; `apply()` above still
-   * covers V13, where this static does not exist.
+   * Do not override the instance `apply()` as well: it is a deprecated shim that forwards here, so
+   * the multiplier would be squared.
    *
    * The effect that owns the change is attached by the caller as `change.effect`, which is how we
    * get back to the instance (and therefore to the parent talent Item) from a static context.
@@ -357,7 +340,7 @@ export class ActiveEffectFFG extends ActiveEffect {
     const effect = change?.effect;
     if (typeof effect?.scaleChangeValue === "function") {
       const scaled = effect.scaleChangeValue(change);
-      // Spread keeps `effect`, `key`, `type`, `priority` and `phase`; V14's deprecated numeric
+      // Spread keeps `effect`, `key`, `type`, `priority` and `phase`; the deprecated numeric
       // `mode` shim is non-enumerable, so it is intentionally not carried onto the copy.
       if (scaled !== change.value) change = { ...change, value: scaled };
     }

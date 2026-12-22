@@ -547,7 +547,7 @@ export async function migrateSpeciesInherentEffects() {
     if (a.length !== b.length) return false;
     // `c.type ?? c.mode`: V14 stores the change kind as the string `type` and keeps
     // `mode` only as a deprecated getter (removed in V16). Short-circuiting means
-    // `mode` is never read when `type` exists, so this warns on neither generation.
+    // `mode` is never read when `type` exists, so this does not warn.
     // The desired list is built with the numeric `mode`, so fold that onto the V14 name as well:
     // compared raw, "add" never equalled 2 and every species was rewritten on every run.
     const MODE_TYPES = ["custom", "multiply", "add", "downgrade", "upgrade", "override"];

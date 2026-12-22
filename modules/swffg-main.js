@@ -68,7 +68,6 @@ import { registerGMBridge, applyToTargetActor } from "./helpers/gm-bridge.js";
 import { migrateLegacyScope, promptLegacyScopeMigration } from "./helpers/legacy-scope-migration.js";
 import { repairCriticalTables, setupCriticalTables } from "./helpers/crit-tables.js";
 import { registerGlitchSmithIntegration } from "./integrations/glitchsmith.js";
-import { registerMonksCombatDetailsShim } from "./integrations/monks-combat-details.js";
 import { registerAutoAnimationsShim } from "./integrations/autoanimations.js";
 import { registerCinematicCutInsShim } from "./integrations/cinematic-cut-ins.js";
 import { registerChromiumAudioFix } from "./helpers/chromium-audio-fix.js";
@@ -89,6 +88,7 @@ import ImprovisedDetonation from "./apps/improvised-detonation.js";
 import ImprovisedWeapons from "./helpers/improvised-weapons.js";
 import DestinySession from "./helpers/destiny-session.js";
 import FlynsEcho from "./helpers/flyns-echo.js";
+import CareerPowers from "./helpers/career-powers.js";
 import { buildReroll, carriedFlags } from "./dice/reroll.js";
 import { registerCombatCarousel, registerCombatCarouselSettings } from "./apps/combat-carousel.js";
 import { registerDefenseSkillSettings } from "./settings/defense-skills-settings.js";
@@ -161,15 +161,11 @@ Hooks.once("init", async function () {
   // the listeners exist before GlitchSmith fires its registration hooks during its own init.
   registerGlitchSmithIntegration();
 
-  // Register the Monk's Combat Details V13 popout repositioning shim (runs at ready; no-op if
-  // the module is absent or already fixed upstream).
-  registerMonksCombatDetailsShim();
-
   // Stop Automated Animations from throwing on every roll made without a source item
   // (skill checks, initiative, Destiny). No-op when AA is not installed.
   registerAutoAnimationsShim();
 
-  // Stop Cinematic Cut-ins replaying Turn Start cut-ins on every combat update under V14 (runs at
+  // Stop Cinematic Cut-ins replaying Turn Start cut-ins on every combat update (runs at
   // ready; no-op if the module is absent).
   registerCinematicCutInsShim();
 
@@ -217,6 +213,7 @@ Hooks.once("init", async function () {
     DestinySession,
     // `game.ffg.FlynsEcho.rollSession()` rolls the session's Flyn's Echo (GM).
     FlynsEcho,
+    CareerPowers,
     // `game.ffg.ImprovisedDetonation.open(actor)` opens the explosive builder for a character with the talent.
     ImprovisedDetonation,
     // `game.ffg.ImprovisedWeapons.openAddDialog(actor)` adds an improvised weapon (Table 6-5) to a sheet.
@@ -780,6 +777,11 @@ Hooks.once("init", async function () {
       if (Object.keys(options).includes('hidden')) {
         updateCombatTracker();
       }
+      // The tracker groups its slots by side, on every client. Debounced: Set Disposition changes many
+      // tokens at once, and this hook runs for each.
+      if ("disposition" in options && tokenDocument.combatant) {
+        game.combat.debounceRender();
+      }
     });
 
     Hooks.on("preCreateCombatant", (combatant, context, options, combatantId) => {
@@ -1336,7 +1338,7 @@ Hooks.once("init", async function () {
     // DEFEATED must be repointed too. Foundry defaults it to the core "dead" status, but we emptied
     // CONFIG.statusEffects above, so that id no longer exists in this system. Core's combat tracker
     // toggle calls actor.toggleStatusEffect(CONFIG.specialStatusEffects.DEFEATED), which THROWS on an
-    // unregistered id (since V13) - so marking a combatant defeated blew up mid-handler, and anything
+    // unregistered id - so marking a combatant defeated blew up mid-handler, and anything
     // reading Combatant#isDefeated (our own initiative-slot accounting below, plus modules such as
     // Monk's Bloodsplats) could never see a defeated unit. Point it at the status we actually ship.
     CONFIG.specialStatusEffects.DEFEATED = "starwarsffg-defeated";
@@ -1360,29 +1362,6 @@ Hooks.once("init", async function () {
       // the whole system down. Skip the custom statuses, log now, and warn once the world is up.
       CONFIG.logger.warn("Failed to load custom statuses, likely bad JSON", e);
       Hooks.once("ready", () => ui.notifications.warn(game.i18n.localize("SWFFG.Settings.AdditionalStatuses.BadJson")));
-    }
-
-    // `order` on a status effect is only honoured by the V14 Token HUD; V13 sorts the
-    // icons purely by localized title, which is exactly what interleaved the FFG
-    // statuses with the generic markers. Re-apply the same grouping there by re-sorting
-    // the HUD's own choices, so both generations show one ordering. Feature-detected at
-    // runtime (never at build time) so a single build serves V13 and V14.
-    if (game.release.generation < 14) {
-      const TokenHUDClass = foundry.applications?.hud?.TokenHUD;
-      const getChoices = TokenHUDClass?.prototype?._getStatusEffectChoices;
-      if (getChoices) {
-        TokenHUDClass.prototype._getStatusEffectChoices = function (...args) {
-          const choices = getChoices.apply(this, args);
-          const orders = new Map(CONFIG.statusEffects.map((status) => [status.id, status.order ?? 0]));
-          const compare = (a, b) =>
-            ((orders.get(a?.id) ?? 0) - (orders.get(b?.id) ?? 0)) ||
-            String(a?.title ?? "").localeCompare(String(b?.title ?? ""), game.i18n.lang);
-          // Core returns an id-keyed object (Handlebars renders it in insertion order);
-          // tolerate an array shape too rather than corrupting the keys if that changes.
-          if (Array.isArray(choices)) return choices.sort(compare);
-          return Object.fromEntries(Object.entries(choices).sort(([, a], [, b]) => compare(a, b)));
-        };
-      }
     }
 
   // Register sheet application classes
@@ -1566,15 +1545,10 @@ Hooks.on("renderChatInput", (app, html, data) => {
       rollButton.type = "button";
       rollButton.classList.add("ui-control", "icon", "fa-light", "fa-dice-d20");
 
-      // V14 renamed/relocated the chat roll-mode controls (formerly "#roll-privacy"),
-      // so a global querySelector returns null and appendChild throws - which aborts
-      // the renderChatInput hook and drops the button. Scope the lookup to the
-      // chat-input element the hook hands us and fall back gracefully so a further
-      // DOM change can never throw here again.
+      // Fall back gracefully, so that a change to core's chat controls cannot throw here and drop
+      // the button.
       const root = html instanceof HTMLElement ? html : (html?.[0] ?? document);
       const anchor =
-        root.querySelector("#roll-privacy") ||
-        document.querySelector("#roll-privacy") ||
         root.querySelector(".control-buttons") ||
         root.querySelector(".chat-controls") ||
         root;
@@ -1599,7 +1573,6 @@ Hooks.on("renderChatInput", (app, html, data) => {
 Hooks.on("renderCompendiumDirectory", (app, html, data) => {
   if (game.user.isGM) {
     let div;
-    // Native DOM (V13+)
     div = document.createElement("div");
     div.className = "og-character-import";
     div.innerHTML = `<hr><h4>Importers</h4>
@@ -1619,10 +1592,9 @@ Hooks.on("renderCompendiumDirectory", (app, html, data) => {
 });
 
 // Update chat messages with dice images
-// (renderChatMessage was deprecated in V13 and no longer fires reliably on V14;
-// renderChatMessageHTML passes a raw HTMLElement, so wrap it for the jQuery code below.)
+// (renderChatMessageHTML passes a raw HTMLElement, so wrap it for the jQuery code below.)
 Hooks.on("renderChatMessageHTML", async (app, html, messageData) => {
-  html = html instanceof jQuery ? html : $(html);
+  html = $(html);
   const content = html.find(".message-content");
   // Only re-render content that has something to render: a dice/symbol code ([SU], :boost:) or a
   // roll tag. Core has already enriched the message, so for everything else this was a second
@@ -1700,8 +1672,7 @@ Hooks.on("renderChatMessageHTML", async (app, html, messageData) => {
 // dice pool ("Reroll") or with the check and the difficulty each upgraded once
 // ("Escalate").
 function getMessageRollFFG(li) {
-  const element = li instanceof HTMLElement ? li : li[0];
-  const message = game.messages.get(element?.dataset?.messageId);
+  const message = game.messages.get(li?.dataset?.messageId);
   if (!message || !(game.user.isGM || message.isAuthor)) return {};
   try {
     return { message, original: message.rolls.find((r) => r instanceof RollFFG) };
@@ -1738,8 +1709,6 @@ async function rerollMessage(li, { escalate = false } = {}) {
 }
 
 Hooks.on("getChatMessageContextOptions", (application, options) => {
-  // both key sets: V13 reads name / condition / callback, V14 label / visible / onClick (the old
-  // ones warn there until V16), as the Destiny Reroll entry does
   const reroll = game.i18n.localize("SWFFG.ChatReroll");
   const canReroll = (li) => !!getMessageRollFFG(li).original;
   const escalate = game.i18n.localize("SWFFG.ChatEscalate");
@@ -1747,21 +1716,15 @@ Hooks.on("getChatMessageContextOptions", (application, options) => {
   const canEscalate = (li) => !!getMessageRollFFG(li).original?.hasFFG;
   options.push(
     {
-      name: reroll,
       label: reroll,
       icon: '<i class="fas fa-redo"></i>',
-      condition: canReroll,
       visible: canReroll,
-      callback: (li) => rerollMessage(li),
       onClick: (_event, li) => rerollMessage(li),
     },
     {
-      name: escalate,
       label: escalate,
       icon: '<i class="fas fa-angle-double-up"></i>',
-      condition: canEscalate,
       visible: canEscalate,
-      callback: (li) => rerollMessage(li, { escalate: true }),
       onClick: (_event, li) => rerollMessage(li, { escalate: true }),
     }
   );
@@ -2075,6 +2038,8 @@ Hooks.once("ready", async () => {
     args[0] = await updateMacro(args[0]);
     return args;
   });
+
+  CareerPowers.registerHooks();
 
   Hooks.on("closeItemSheetFFG", (item) => {
     Hooks.call(`closeAssociatedTalent_${item.object._id}`, item);

@@ -778,7 +778,7 @@ export function statusSkillUpgrades(actor, skillKey) {
   for (const effect of actor.effects) {
     if (!effect.statuses?.size || !effect.active) continue;
     let sum = 0;
-    // `_source.changes` reads the stored list on V13 and V14 alike (V14 keeps it at system.changes)
+    // `_source.changes` reads the stored list (core keeps it at system.changes)
     for (const change of effect._source?.changes ?? []) {
       const value = Number(change?.value) || 0;
       if (change?.key === up) sum += value;

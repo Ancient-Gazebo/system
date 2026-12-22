@@ -316,17 +316,9 @@ export async function removeStackedStatusLocal(actor, statusId, amount = 1) {
   return { count: await writeStackCount(existing, Math.max(0, previous - amount)), previous };
 }
 
-/**
- * Core's duration model for "N rounds", in whichever shape the running generation stores.
- */
+/** Core's duration model for "N rounds". */
 function roundsDuration(rounds) {
-  if (game.release.generation >= 14) return { value: rounds, units: "rounds" };
-  return {
-    rounds,
-    startRound: game.combat?.round ?? null,
-    startTurn: game.combat?.turn ?? null,
-    combat: game.combat?.id ?? null,
-  };
+  return { value: rounds, units: "rounds" };
 }
 
 /**

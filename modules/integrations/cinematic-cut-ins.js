@@ -1,11 +1,11 @@
 /**
- * Cinematic Cut-ins compatibility shim (Foundry V14).
+ * Cinematic Cut-ins compatibility shim.
  *
  * Cinematic Cut-ins plays an actor's Turn Start and Turn End cut-ins from an `updateCombat` hook. Two
  * things go wrong with it here:
  *
  *  1. It decides that the turn has moved on by comparing `combat.previous.combatantId` with the
- *     current combatant. Through V13 core rewrote `previous` on every update to a Combat, so an update
+ *     current combatant. Before V14 core rewrote `previous` on every update to a Combat, so an update
  *     that left the turn alone compared equal. V14 only moves `previous` when the round, turn or
  *     combatant actually changes (Combat#_onUpdate, `#recordStateChange`); for the rest of the turn it
  *     keeps pointing at the turn before. So once an encounter was under way the module saw "a new
@@ -30,7 +30,7 @@
  * A combat without slots (generic slots switched off) has the turn's combatant acting, as the
  * module assumed. Round Start / Combat Start scene cut-ins still see the real update.
  *
- * Soft dependency: no-op on V13, when the module is absent or inactive, or when its handler cannot be
+ * Soft dependency: no-op when the module is absent or inactive, or when its handler cannot be
  * recognised (a release that restructured it).
  */
 
@@ -148,7 +148,6 @@ function viewOf(combat, { starts, endsId, at }) {
 export function registerCinematicCutInsShim() {
   Hooks.once("ready", () => {
     try {
-      if (game.release.generation < 14) return;
       if (!game.modules.get(MODULE_ID)?.active) return;
       const entry = (Hooks.events.updateCombat ?? []).find(
         (hooked) => typeof hooked?.fn === "function" && isTurnTriggerHandler(hooked.fn)

@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `5.0.25`, compatibility minimum 13 /
+(`system.json`: id `starwarsffg`, version `5.0.26`, compatibility minimum 13 /
 verified `"14.371"` — it runs on **both V13 and V14**). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -67,6 +67,11 @@ on purpose — they are not build output to be regenerated.
     carries its own ammo as `twoWeapon.specialAmmo` (damage / crit / qualities on its hits only, no
     dice in the combined check); the module spends and shows both. Module flags are read directly
     (`flags["ffg-star-wars-enhancements"]`), never through `getFlag`.
+  - `helpers/item-rules.js` — rules an item carries in `flags.starwarsffg` (5.0.26), written by modules (the
+    Crafting Wizard): `critRollModifier` (Apply Crit), `spendCosts` / `incomingSpendCosts` (weapon-qualities.js'
+    activation costs and Spend Results' table options, by quality key or option id; the incoming ones from the
+    target's equipped items) and `fallReduction` (Hazards). Loaded ammo's ride its `specialAmmo` record (`critRoll`,
+    `spendCosts`), copied in `SpecialAmmo.forRoll`.
   - **Table tools** (each behind its own toggle in Configure Settings → Table
     Tools): `apps/roll-request.js` (GM roll requests, sent as a whispered chat
     card), `helpers/spend-results.js` (spending advantage/threat/triumph/despair

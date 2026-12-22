@@ -19,6 +19,7 @@ import IonRules from "./ion.js";
 import Ramming from "./ramming.js";
 import TalentCombat from "./talent-combat.js";
 import TalentAttacks from "./talent-attacks.js";
+import ItemRules from "./item-rules.js";
 
 export class ApplyCrit {
   /**
@@ -193,7 +194,12 @@ export class ApplyCrit {
     const talents = type === "vehicle" || !TalentCombat.enabled ? { bonus: 0, lines: [] } : TalentAttacks.critBonus(message, SpendResults.rollerActor(message), realActor);
     if (talents.lines.length) ui.notifications.info(talents.lines.join(" "));
 
-    await ApplyCrit.openRoller(realActor, { viciousRanks, lethalRanks, extraActivations, sourceMessageId: message.id, isLinked, bonus: ionBonus + (ramCrit?.bonus ?? 0) + fightBonus + talents.bonus });
+    // the weapon's and its ammo's own modifier to the Critical Injury roll (helpers/item-rules.js)
+    const ammo = weapon === "second" ? TwoWeapon.of(message)?.specialAmmo : message.rolls?.[0]?.specialAmmo;
+    const itemCrit = type === "vehicle" ? 0 : ItemRules.critRoll(itemData, ammo);
+    if (itemCrit) ui.notifications.info(game.i18n.format("SWFFG.ItemRules.CritRoll", { name: itemData.name ?? "", mod: itemCrit > 0 ? `+${itemCrit}` : String(itemCrit) }));
+
+    await ApplyCrit.openRoller(realActor, { viciousRanks, lethalRanks, extraActivations, sourceMessageId: message.id, isLinked, bonus: ionBonus + (ramCrit?.bonus ?? 0) + fightBonus + talents.bonus + itemCrit });
   }
 
   /**

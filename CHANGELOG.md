@@ -32,6 +32,14 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`5.0.26`
+* New:
+  * Item rules in flags (`helpers/item-rules.js`), for modules such as the Crafting Wizard to give an item its own rules:
+    * `flags.starwarsffg.critRollModifier` on a weapon, or on the ammo loaded in it: added to the Critical Injury roll of the crits it scores (Apply Crit's Additional Modifier, with a notice). A crafted weapon's Blunted Edge or Undercalibrated is -10.
+    * `flags.starwarsffg.spendCosts` (`{ key: change }`) on a weapon or its loaded ammo: what its attack's spends cost in advantage, by quality key (`blast`, `guided`, `knockdown`, ...) or Spend Results option id (`dropWeapon` is Disarm). Never below 1; the triumph price stays.
+    * `flags.starwarsffg.incomingSpendCosts` on an equipped item: the same for attacks against its owner (Top-Heavy armour makes Knockdown cheaper against the wearer, a Knuckle Guard makes Disarm dearer).
+    * `flags.starwarsffg.fallReduction` (`{ damage, strain }`) on an equipped item: less damage and strain from a fall (Hazards), said on the card.
+
 `5.0.25`
 * Fixes:
   * Qualities built in code (`game.ffg.qualityEntry`, which the Crafting Wizard uses for every quality it puts on a crafted item) now carry the quality's own modifiers from the world's quality item, so they work like imported ones and stack by rank with the weapon's own: an attachment's Accurate 2 on a weapon with Accurate 1 rolls three boost dice, Inaccurate adds its setback die, Superior adds its damage and advantage. They used to carry none, so such a quality showed on the sheet but changed no roll.

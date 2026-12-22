@@ -28,6 +28,7 @@ import { STATUS, strainTrack } from "./status-effects.js";
 import { escapeHTML } from "./html.js";
 import TalentAutomation from "./talent-automation.js";
 import TalentTactics from "./talent-tactics.js";
+import ItemRules from "./item-rules.js";
 
 /**
  * Canonical quality keys and the names they are recognised by.
@@ -287,6 +288,8 @@ export default class WeaponQualities {
     const successes = Number(roll.ffg.success) || 0;
     return {
       item,
+      // the loaded ammo's record (integrations/special-ammo.js), whose rules count with the weapon's (item-rules.js)
+      ammo: (second ? roll?.twoWeapon?.specialAmmo : roll?.specialAmmo) ?? null,
       name: item.name ?? "",
       baseDamage: shown(system.damage),
       crit: shown(system.crit),
@@ -348,6 +351,12 @@ export default class WeaponQualities {
         advantage += silhouette - 1;
         // say where the higher price came from, since nothing on the sheet shows it
         if (silhouette > 1) description += ` ${game.i18n.format("SWFFG.Spend.Quality.Silhouette", { silhouette })}`;
+      }
+      // the weapon's (or its ammo's) own cheaper or dearer activation, and the target's gear (helpers/item-rules.js)
+      const itemDelta = ItemRules.costDelta(context.item, context.ammo, targetActor, key);
+      if (itemDelta) {
+        advantage = Math.max(1, advantage + itemDelta);
+        description += ` ${game.i18n.format("SWFFG.ItemRules.Cost", { delta: itemDelta > 0 ? `+${itemDelta}` : String(itemDelta) })}`;
       }
 
       const ranked = quality.rank > 1 || ["blast", "burn", "concussive", "disorient", "ensnare", "linked", "stun", "guided"].includes(key);

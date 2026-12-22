@@ -37,6 +37,7 @@ import TalentAttacks from "./talent-attacks.js";
 import PassedDice, { NEXT_CHARACTER } from "./passed-dice.js";
 import { FFGFormApplication } from "../apps/ffg-form-application.js";
 import TalentReactions from "./talent-reactions.js";
+import ItemRules from "./item-rules.js";
 
 const { ApplicationV2 } = foundry.applications.api;
 
@@ -408,6 +409,8 @@ export default class SpendResults {
     }
 
     const rollerIsVehicle = this.rollerActor(message)?.type === "vehicle";
+    // an attack's weapon, ammo and target may change what a table spend costs (helpers/item-rules.js: Disarm)
+    const tableTarget = attack ? this.targetChoices(message, "target")[0]?.actor ?? null : null;
     for (const id of TABLES[context] ?? TABLES.general) {
       const definition = OPTIONS[id];
       // Running out of ammunition only means something for an attack.
@@ -419,7 +422,7 @@ export default class SpendResults {
         group: "table",
         title: game.i18n.localize(`SWFFG.Spend.Options.${id}.Title`),
         description: game.i18n.localize(`SWFFG.Spend.Options.${id}.Description`),
-        costs: definition.costs,
+        costs: attack ? ItemRules.adjustCosts(definition.costs, ItemRules.costDelta(attack.item, attack.ammo, tableTarget, id)) : definition.costs,
         target: definition.target ?? null,
         limit: definition.limit ?? null,
         automation: definition.automation ?? null,

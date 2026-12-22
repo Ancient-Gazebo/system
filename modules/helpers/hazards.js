@@ -22,6 +22,7 @@ import DiceHelpers from "./dice-helpers.js";
 import { strainTrack } from "./status-effects.js";
 import { currentCombatant, turnKey } from "./combat-turns.js";
 import { escapeHTML, loc } from "./html.js";
+import ItemRules from "./item-rules.js";
 
 const { ApplicationV2 } = foundry.applications.api;
 
@@ -266,14 +267,17 @@ export default class Hazards extends ApplicationV2 {
     const wounds = n(stats.wounds?.value);
     const threshold = n(stats.wounds?.max);
     const strainKey = strainTrack(actor, true);
-    const strain = Math.max(0, row.strain - softStrain);
+    // equipped gear that softens a fall (helpers/item-rules.js: armour's Impact Padding)
+    const pad = ItemRules.fallReduction(actor);
+    if (pad.names.length) lines.push(game.i18n.format("SWFFG.ItemRules.FallPadding", { items: pad.names.join(", "), damage: pad.damage, strain: pad.strain }));
+    const strain = Math.max(0, row.strain - softStrain - pad.strain);
     let damage = 0;
     if (row.crit) {
       // incapacitated: past the wound threshold
       if (wounds <= threshold) update["system.stats.wounds.value"] = threshold + 1;
       lines.push(game.i18n.format("SWFFG.Hazards.FallIncapacitated", { name: actor.name, bonus: row.crit }));
     } else {
-      damage = Math.max(0, row.damage - softDamage - soakOf(actor));
+      damage = Math.max(0, row.damage - softDamage - pad.damage - soakOf(actor));
       if (damage) update["system.stats.wounds.value"] = wounds + damage;
       lines.push(game.i18n.format("SWFFG.Hazards.FallDamage", { name: actor.name, damage, soak: soakOf(actor), softened: softDamage }));
     }

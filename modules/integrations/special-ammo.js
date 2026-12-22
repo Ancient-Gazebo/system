@@ -35,6 +35,7 @@
 import ModifierHelpers from "../helpers/modifiers.js";
 import AttackBoosts from "../helpers/attack-boosts.js";
 import { bareQualityName } from "../helpers/weapon-qualities.js";
+import ItemRules from "../helpers/item-rules.js";
 
 export const MODULE_ID = "ffg-star-wars-enhancements";
 
@@ -269,7 +270,8 @@ export default class SpecialAmmo {
         img: quality.img ?? null,
       }))
       .filter((quality) => quality.name);
-    const result = { ammoId: ammo.id, name: ammo.name, img: ammo.img, damage, crit, qualities, note: ammo.name };
+    // the ammo's own rules for the attack: its Critical roll modifier and spend costs (helpers/item-rules.js)
+    const result = { ammoId: ammo.id, name: ammo.name, img: ammo.img, damage, crit, qualities, note: ammo.name, ...ItemRules.ammoRecord(ammo) };
     if (profile) result.profile = { damage: profile.damage, crit: profile.crit };
     return result;
   }

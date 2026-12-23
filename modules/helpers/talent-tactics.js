@@ -278,7 +278,8 @@ export async function rollTalentCheck(actor, { key, talent, skills, difficulty =
   const assemble = async (overrides) => {
     const assembled = await DiceHelpers.assemblePool({ actorData: actor.system, baseSkillKey: chosen, baseDifficulty: base, overrides: overrides?.skill || overrides?.characteristic ? overrides : characteristic ? { characteristic } : null, talentExtras });
     if (upgrades) assembled.dicePool.upgradeDifficulty(upgrades);
-    if (force) assembled.dicePool.force = (Number(assembled.dicePool.force) || 0) + force;
+    // the same dice a talent of the data set may have put on the skill already
+    if (force) assembled.dicePool.force = Math.max(Number(assembled.dicePool.force) || 0, force);
     return assembled;
   };
   const rolled = await assemble(null);

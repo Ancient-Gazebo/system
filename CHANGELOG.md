@@ -32,6 +32,33 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.8`
+* Signature abilities on the Talents tab are cards like the Force powers': each folds open to its text, shows what using it takes with the
+  learned upgrades counted in (action, Destiny Points, check, uses per session), and has its upgrades as chips that open their text and can
+  be sent to chat one by one.
+* New: Force powers do what they say, from their roll card (part of Use Force Points in Table Tools).
+  * Once upgrades are activated, the card offers their effects on the targeted tokens: buffs, debuffs, healing, wounds, strain, conditions, Critical Injuries and more, for all 24 powers. With no target selected, area effects offer everybody in range.
+  * Unleash and Move's Push / Propel open an attack with the right skill, difficulty, damage, Critical and qualities for the character and the upgrades activated. The card has Apply Damage and Apply Crit like any other attack.
+  * Protect reduces the damage of the next hit in Apply Damage (or every hit, with Duration), and its Mastery reflects an attack it stops completely.
+  * Conjure puts a weapon or tool with the chosen qualities on the sheet, and takes it away when the power ends.
+  * Battle Meditation, Imbue / Exhaust, Suppress, Sense, Seek, Insight, Foresee, Misdirect, Valor and the others add their dice, symbols, ranks or upgrades to the checks they affect.
+  * Effects last as long as the text says, or as long as the dice committed to them. End on the card takes one off early.
+  * Checks a power is combined with (Protect, Unleash, Mind Trick, Rally, Mend, Mutilate and so on) can be rolled from the Force tab.
+  * Buoy and Bane count on every fear check rolled near their owner.
+  * Animations set up in Automated Animations play for powers and for the attacks made with them.
+* New, with Talent Automation on (talents that use the Force):
+  * Roll dialog, Talents panel: talents that add Force dice to a check or change the Force Rating for it (Intuitive Shot, Essential Kill, Enhanced Leader, Makashi Finish, Saber Throw, Quick Movement, Knowledge is Power and others), Harmonious Being, Alchemical Arts, and allies' Invigorate and The Stars Align.
+  * Always on: Empty Soul, Calming Aura, Font of Power and Acklay's Scything Strike.
+  * Roll cards: Channel Agony, Coven, Overwhelm Emotions and One With The Universe (Supreme), and what each talent spends Force points on. Spend Results: Force Assault and Unity Assault.
+  * Character Pilot: the talents that commit Force dice (Force Protection, Dread Presence, Marked for Death, Reinforce Item, Healing Trance and others), those with a check of their own (Condemnation, Fog of War, Stabilize, Purification and others), and Ichor Reserve, Forewarning, Once A Learner, Living Holocron, Inspiring Kill, Terrifying Kill and more.
+  * Transmogrify (Improved) adds its Triumph (without the extra success) when the roll shows only one side's pips, and is not used up otherwise.
+* Review Updates, after an OggDude import:
+  * New list, Replaced by a New Version: specializations, signature abilities and Force powers in the Items directory that the data set has replaced with a new entry (Advisor by Advisor (Respec)). Ticked rows are deleted and the new one takes their place, in the same folder with the same permissions. Characters who have the old one keep it. If the careers still offer the old one, because Careers was not imported, the row is left unticked and says so.
+  * New talents, specializations, signature abilities and Force powers are set to be copied to the Items directory where it holds the rest of them, into the same folder (Talents, Specializations) instead of a dated one. Ones an earlier import added and that never made it there are listed too; choosing Keep stops that.
+* Fixes:
+  * Two changes a player makes to the same character of somebody else at once no longer get in each other's way.
+  * Strain recovery and talent checks no longer roll more Force dice than the character's Force Rating.
+
 `6.0.7`
 * Changed: Flyn's Echo now always gives an echo. The 1d10 is still compared to the points of the character's majority side:
   * Points higher than the roll: a pip of the other side (dark for a light side majority, light for a dark side one).

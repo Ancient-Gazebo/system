@@ -48,6 +48,7 @@ import TalentUses from "../helpers/talent-uses.js";
 import TalentActions from "../helpers/talent-actions.js";
 import TalentTactics from "../helpers/talent-tactics.js";
 import TalentMystic from "../helpers/talent-mystic.js";
+import ForceEffects from "../helpers/force-effects.js";
 import TalentAttacks from "../helpers/talent-attacks.js";
 import CharacteristicAbilities from "../helpers/characteristic-abilities.js";
 import PcForms from "../helpers/pc-forms.js";
@@ -335,6 +336,7 @@ export default class CharacterPilot extends ApplicationV2 {
     await this.saveTurn(actor, state);
     await chargeActionStrain(actor);
     await TalentMystic.onAction(actor);
+    await ForceEffects.onAction(actor);
   }
 
   /**

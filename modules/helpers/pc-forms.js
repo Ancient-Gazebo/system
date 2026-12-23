@@ -184,9 +184,11 @@ export default class PcForms {
     await postLines([t("Done.LargeStrain", { name: actor.name })], { speaker: ChatMessage.getSpeaker({ actor }), icon: "fa-solid fa-tree" });
   }
 
-  /** What the second maneuver costs: 1 less under the blood drug. */
+  /** What the second maneuver costs: 1 less under the blood drug, and under Ebb / Flow's Wax (which leaves at least 1). */
   static extraManeuverStrain(actor, base) {
-    return this.drugged(actor) ? Math.max(0, base - 1) : base;
+    const waxing = (actor?.effects ?? []).some((effect) => !effect.disabled && !effect.isSuppressed && effect.flags?.starwarsffg?.cheapManeuver);
+    const cost = waxing ? Math.max(1, base - 1) : base;
+    return this.drugged(actor) ? Math.max(0, cost - 1) : cost;
   }
 
   /* -------------------------------------------- */

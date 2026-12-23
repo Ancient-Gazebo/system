@@ -21,6 +21,8 @@ import ImprovisedWeapons from "../helpers/improvised-weapons.js";
 import Caretaker from "../helpers/caretaker.js";
 import { actionStrainDue, adjustRollPool, chargeActionStrain } from "../helpers/crit-automation.js";
 import TalentMystic from "../helpers/talent-mystic.js";
+import ForceEffects from "../helpers/force-effects.js";
+import ForceTalents from "../helpers/force-talents.js";
 import { applyToTargetActor, forcePowerEffectIds, onceEffectIds } from "../helpers/gm-bridge.js";
 import { skillKeyIn } from "../helpers/skill-keys.js";
 import SpecialAmmo from "../integrations/special-ammo.js";
@@ -487,6 +489,8 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
     IonRules.decorateRollBuilder(this, html);
     // what the items' rules add to this check (helpers/item-rules.js)
     ItemRules.decorateRollBuilder(this, html);
+    // what Force powers and talents put on a check with Force dice (helpers/force-effects.js)
+    ForceEffects.decorateRollBuilder(this, html);
 
     this._refreshAdversary(html);
     // a status put on the roller while the dialog is open reaches the pool
@@ -648,6 +652,7 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
 
       // Doomed To Fail on this check, read before the one-time statuses are used up (helpers/talent-mystic.js)
       const mystic = TalentMystic.beforeRoll(this);
+      const force = ForceEffects.beforeRoll(this);
 
       // Caretaker's reroll (helpers/caretaker.js), read before the one-time statuses are used up below
       let caretakerFlags = {};
@@ -778,6 +783,8 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
             ...SharedMemories.messageFlags(this),
             // Caretaker: the roller may reroll two positive dice of this check
             ...caretakerFlags,
+            // what the targets of a Force power take off its points (helpers/force-talents.js)
+            ...ForceTalents.calm(this.roll.data?.document, this, rollPool),
             attack: {
               targets: Array.from(game.user.targets ?? []).map((token) => token.document?.uuid).filter(Boolean),
               autofire: this._autoFire,
@@ -841,6 +848,12 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
         await TalentMystic.afterAnyRoll(mystic, this, message, roll);
       } catch (error) {
         CONFIG.logger.warn("Settling the Mystic talents failed", error);
+      }
+      // one-time Force effects used up, what the ticked Force talents do after the roll
+      try {
+        await ForceEffects.afterAnyRoll(force, message);
+      } catch (error) {
+        CONFIG.logger.warn("Settling the Force effects failed", error);
       }
 
       await this.close();
@@ -1119,6 +1132,8 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
     if (echo) pool = PcAbilities.forceLayer(this, pool);
     // Flyn's Echo: a check with Force dice gets the roller's waiting pips, on a copy (helpers/flyns-echo.js)
     if (echo) pool = FlynsEcho.layer(this, pool);
+    // pips and symbols Force powers and talents bring to a check with Force dice (helpers/force-effects.js)
+    if (echo) pool = ForceEffects.layer(this, pool);
     // dice passed on to the next character to roll, out of combat (helpers/passed-dice.js)
     return passed ? PassedDice.layer(this, pool) : pool;
   }

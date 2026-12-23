@@ -17,6 +17,7 @@ import Ramming from "./ramming.js";
 import TalentAutomation from "./talent-automation.js";
 import TalentAttacks from "./talent-attacks.js";
 import TalentReactions from "./talent-reactions.js";
+import ForceEffects from "./force-effects.js";
 import { escapeHTML } from "./html.js";
 import PcAbilities from "./pc-abilities.js";
 import Sunder from "./sunder.js";
@@ -380,6 +381,8 @@ export class ApplyDamage {
     const damageTalents = attacker ? TalentAttacks.damageTalents(message, attacker, itemData) : [];
     // the defender's side: Heroic Resilience, Stronger Than Flesh (Supreme), Hold Together (helpers/talent-reactions.js)
     const defenceTalents = TalentAutomation.enabled ? TalentReactions.damageTalents(a) : [];
+    // Protect on the target, and what its committed dice take off every hit (helpers/force-effects.js)
+    const protections = ForceEffects.protections(a);
 
     // Get Away From da Boss!: the one guarding the target may Block or Deflect for it (helpers/pc-abilities.js)
     const guard = PcAbilities.blocker(a);
@@ -408,10 +411,11 @@ export class ApplyDamage {
         <select name="strainPerUse" style="width:100%;">${strainOptions}</select>
         ${guardRow}
         <label>${reductionLabel}:</label>
-        <input type="number" name="reduction" value="0" min="0" style="width:100%;"/>
+        <input type="number" name="reduction" value="${ForceEffects.reduction(a)}" min="0" style="width:100%;"/>
       </div>
       ${TalentAttacks.damageTalentsHTML(damageTalents)}
       ${TalentReactions.damageTalentsHTML(defenceTalents)}
+      ${ForceEffects.protectHTML(protections)}
     `;
 
     const weaponName = itemData.name || itemSystem.name || "weapon";
@@ -514,6 +518,15 @@ export class ApplyDamage {
               applied += talentHit.applied - (plainHits > 0 ? plainHit.applied : blockedHit.applied);
             }
 
+            // Protect takes its damage off one hit, the talents' one when there is one
+            const protect = ForceEffects.readProtect(root, protections);
+            const hitDamage = talentHit ? scaleHit(damage + talentDamage.total, profile) : scaledDamage;
+            if (protect) {
+              const mitigation = plainHits > 0 ? 0 : blockValue;
+              const before = talentHit ?? (plainHits > 0 ? plainHit : blockedHit);
+              applied += resolveHit(mitigation + protect.amount, hitDamage).applied - before.applied;
+            }
+
             const speaker = ChatMessage.getSpeaker({ token: target });
 
             // Strain paid for Block / Deflect lands on the defender's strain track regardless of
@@ -613,6 +626,7 @@ export class ApplyDamage {
                 })}</p>`
               );
             }
+            if (protect) lines.push(`<p>${escapeHTML(game.i18n.format("SWFFG.ForceEffects.Damage.Reduced", { name: protect.name, count: protect.amount }))}</p>`);
             if (talentHit) lines.push(`<p>${escapeHTML(game.i18n.format("SWFFG.TalentAttacks.Damage.Breakdown", { talents: talentDamage.chosen.map((entry) => `${entry.talent} +${entry.damage}`).join(", "), perHit: talentHit.applied }))}</p>`);
             const breakdown = { speaker, content: lines.join("") };
 
@@ -641,6 +655,11 @@ export class ApplyDamage {
             if (pool === "strain" && applied > 0) {
               const mark = await ItemRules.trainersMark(message, itemData).catch(() => null);
               if (mark) ruleLines.push(mark);
+            }
+            // Protect used up, or its hit sent back (helpers/force-effects.js)
+            if (protect) {
+              const shooter = attacker ?? TalentAutomation.attacker(message);
+              ruleLines.push(...(await ForceEffects.useProtect(a, protect, { incoming: hitDamage, attacker: shooter }).catch((err) => CONFIG.logger?.warn?.("ApplyDamage: Protect failed", err) ?? [])));
             }
             // Swing 'Em Right Round: the body swung is hurt as well
             const swung = await PcAbilities.swungDamage(itemData, damage, hits).catch(() => null);

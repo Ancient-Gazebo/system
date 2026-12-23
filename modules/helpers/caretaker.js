@@ -290,8 +290,28 @@ export default class Caretaker {
     if (!changes.length) return;
     this._recount(data);
 
+    const created = await this.repost(message, data, TALENT);
+    if (!created) return;
+
+    const roller = SpendResults.rollerActor(message);
+    const line = t("Done", { name: roller?.name ?? message.speaker?.alias ?? "", changes: changes.join("; ") });
+    const card = { speaker: message.speaker, content: `<div class="ffg-spend-card"><div class="ffg-spend-card-auto"><i class="fa-solid fa-hand-holding-medical"></i> ${escapeHTML(line)}</div></div>` };
+    const whisper = (message.whisper ?? []).map((user) => user?.id ?? user).filter(Boolean);
+    if (whisper.length) card.whisper = whisper;
+    await ChatMessage.create(card);
+  }
+
+  /**
+   * Post a check again with the dice changed in its stored roll, the old card marked as replaced (also for
+   * helpers/signature-dice.js).
+   * @param {ChatMessage} message
+   * @param {object} data    the changed roll, its totals recounted
+   * @param {string} talent  what changed it
+   * @returns {Promise<?ChatMessage>}
+   */
+  static async repost(message, data, talent) {
     const roll = game.ffg.RollFFG.fromData(data);
-    const tag = game.i18n.format("SWFFG.TalentRerolls.Tag", { talent: TALENT });
+    const tag = game.i18n.format("SWFFG.TalentRerolls.Tag", { talent });
     // a reroll of a reroll replaces the earlier tag rather than stacking a second one
     const tagStart = game.i18n.format("SWFFG.TalentRerolls.Tag", { talent: "\u0000" }).split("\u0000")[0];
     const escaped = tagStart.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -301,7 +321,7 @@ export default class Caretaker {
     const flags = {
       starwarsffg: {
         // marked as a Talent Reroll, so the old card is replaced through talent-rerolls' GM query
-        talentReroll: { of: message.id, talent: TALENT, by: roller?.uuid ?? null, userId: game.user.id },
+        talentReroll: { of: message.id, talent, by: roller?.uuid ?? null, userId: game.user.id },
         // the attack and talent details of the card (dice/reroll.js)
         ...carriedFlags(message),
       },
@@ -309,14 +329,9 @@ export default class Caretaker {
     const draft = await roll.toMessage({ user: game.user.id, author: game.user.id, speaker: message.speaker, flavor, flags }, { create: false });
     draft.updateSource({ whisper: (message.whisper ?? []).map((user) => user?.id ?? user).filter(Boolean), blind: Boolean(message.blind) });
     const created = await ChatMessage.implementation.create(draft.toObject());
-    if (!created) return;
+    if (!created) return null;
     await TalentRerolls._markReplaced(message, created);
-
-    const line = t("Done", { name: roller?.name ?? message.speaker?.alias ?? "", changes: changes.join("; ") });
-    const card = { speaker: message.speaker, content: `<div class="ffg-spend-card"><div class="ffg-spend-card-auto"><i class="fa-solid fa-hand-holding-medical"></i> ${escapeHTML(line)}</div></div>` };
-    const whisper = (message.whisper ?? []).map((user) => user?.id ?? user).filter(Boolean);
-    if (whisper.length) card.whisper = whisper;
-    await ChatMessage.create(card);
+    return created;
   }
 
   /**

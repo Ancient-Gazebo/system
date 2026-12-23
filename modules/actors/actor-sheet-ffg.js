@@ -49,13 +49,13 @@ import { AE_MODES } from "../config/ffg-active-effect-modes.js";
 
 import { GuardedDialogV2 as DialogV2 } from "../helpers/dialog-helpers.js";
 import { toggleSuppressed } from "../helpers/crit-automation.js";
-import { normalizeOggDudeBreaks } from "../helpers/oggdude-markup.js";
 import SpecialAmmo from "../integrations/special-ammo.js";
 import { rollSpeaker } from "../helpers/roll-speaker.js";
 import CreatureSize from "../helpers/creature-size.js";
 import { skillKeyIn } from "../helpers/skill-keys.js";
 import CareerPowers from "../helpers/career-powers.js";
 import ForcePowers from "../helpers/force-powers.js";
+import SignatureAbilities from "../helpers/signature-abilities.js";
 
 export class ActorSheetFFG extends FFGActorSheet {
   constructor(...args) {
@@ -716,6 +716,7 @@ export class ActorSheetFFG extends FFGActorSheet {
     data.forcePoolEnabled = forcePoolFlag === undefined || forcePoolFlag === true;
     // the Force tab, drawn with a Force Rating of 1 or more (helpers/force-powers.js)
     data.forceTab = ForcePowers.sheetData(this, data.forcePoolEnabled);
+    data.signatures = SignatureAbilities.sheetData(this);
 
     // Silhouette, and a ridden creature's speed and handling (helpers/creature-size.js)
     data.creature = CreatureSize.sheetData(this.actor);
@@ -747,6 +748,7 @@ export class ActorSheetFFG extends FFGActorSheet {
     // the ammo loaded in each weapon, under its name (integrations/special-ammo.js)
     SpecialAmmo.decorateActorSheet(this, htmlElement);
     ForcePowers.activateSheet(this, htmlElement);
+    SignatureAbilities.activateSheet(this, htmlElement);
 
     // Tabs are bound by FFGDocumentSheet._activateCoreListeners using the
     // DEFAULT_OPTIONS.tabs config and the per-document _activeTabCache. Do not
@@ -1086,7 +1088,8 @@ export class ActorSheetFFG extends FFGActorSheet {
 
     this._bindContextMenuOnce(htmlElement, "li.item", [sendToChatContextItem, improvisedDetonationContextItem, giveItemContextItem, duplicateItemContextItem], {jQuery: false});
     // drawn over the page: inside a power's card the menu would be cut off or covered by the next row
-    this._bindContextMenuOnce(htmlElement, ".ffg-force-head", [sendToChatContextItem, rollForceToChatContextItem], {jQuery: false, fixed: true});
+    this._bindContextMenuOnce(htmlElement, ".ffg-force-tab .ffg-force-head", [sendToChatContextItem, rollForceToChatContextItem], {jQuery: false, fixed: true});
+    this._bindContextMenuOnce(htmlElement, ".ffg-signatures .ffg-force-head", [sendToChatContextItem], {jQuery: false, fixed: true});
     this._bindContextMenuOnce(htmlElement, ".ffg-force-upgrade", [{
       label: game.i18n.localize("SWFFG.SendToChat"),
       icon: '<i class="far fa-comment"></i>',
@@ -1635,23 +1638,6 @@ export class ActorSheetFFG extends FFGActorSheet {
             await EmbeddedItemHelpers.displayOwnedItemItemModifiersAsJournal(itemId, modifierType, modifierId, this.actor.id, this.actor.compendium);
           }
         };
-      }
-    });
-
-    // Toggle Signature Ability details
-    html.find(".signature-ability").click(async (ev) => {
-      ev.stopPropagation();
-      if (!$(ev.target).hasClass("fa-trash") && !$(ev.target).hasClass("fas") && !$(ev.target).hasClass("rollable")) {
-        const li = $(ev.currentTarget);
-        const itemId = li.data("itemId");
-        const item = this.actor.items.get(itemId);
-        const desc = li.data("desc");
-
-        if (item?.sheet) {
-          if (item?.type === "signatureability") {
-            await this._forcePowerDisplayDetails(desc, ev);
-          }
-        }
       }
     });
 
@@ -3002,26 +2988,6 @@ export class ActorSheetFFG extends FFGActorSheet {
       const word = (suffix ?? "").trim();
       return word ? `${rankCount} ${word}` : `${rankCount}`;
     });
-  }
-
-  /**
-   * Display details of a Force Power.
-   * @private
-   */
-  async _forcePowerDisplayDetails(desc, event) {
-    event.preventDefault();
-    let li = $(event.currentTarget);
-
-    // Toggle summary
-    if (li.hasClass("expanded")) {
-      let details = li.children(".item-details");
-      details.slideUp(200, () => details.remove());
-    } else {
-      let div = $(`<div class="item-details">${await foundry.applications.ux.TextEditor.enrichHTML(normalizeOggDudeBreaks(desc))}</div>`);
-      li.append(div.hide());
-      div.slideDown(200);
-    }
-    li.toggleClass("expanded");
   }
 
   /**

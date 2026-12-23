@@ -22,12 +22,14 @@
  * and the record through the active GM when the player does not own the message.
  */
 import ForcePowers from "./force-powers.js";
+import ForceTalents from "./force-talents.js";
 import PcAbilities from "./pc-abilities.js";
 import PopoutEditor from "../popout-editor.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { strainTrack } from "./status-effects.js";
 import { escapeHTML, loc } from "./html.js";
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
+import { powerKind } from "./force-effects.js";
 
 const SOCKET = "system.starwarsffg";
 const REQUEST_EVENT = "ffgForcePointsRequest";
@@ -73,7 +75,8 @@ export default class ForcePoints {
   static remaining(message) {
     const rolled = this.rolled(message);
     const { used } = this.state(message);
-    return { light: rolled.light - used.light, dark: rolled.dark - used.dark };
+    // pips a target's Total Suppression or Calming Aura takes away
+    return ForceTalents.calmed(message, { light: rolled.light - used.light, dark: rolled.dark - used.dark });
   }
 
   /** The actor that made the roll (an unlinked token's own actor). */
@@ -113,8 +116,8 @@ export default class ForcePoints {
 
   static canUse(user, message) {
     if (!user || !message) return false;
-    // an initiative roll has no Force points to use; a roll a Destiny Reroll replaced has none left
-    if (message.flags?.core?.initiativeRoll || message.flags?.starwarsffg?.destinyRerolledAs) return false;
+    // a roll a Destiny Reroll replaced has none left
+    if (message.flags?.starwarsffg?.destinyRerolledAs || !this._initiativeAllowed(message)) return false;
     if (user.isGM) return true;
     const actor = this.rollerActor(message);
     return !!actor?.testUserPermission?.(user, "OWNER");
@@ -124,9 +127,15 @@ export default class ForcePoints {
   /*  Chat card strip                             */
   /* -------------------------------------------- */
 
+  /** An initiative roll has no Force points to use, except for a power made for it (Insight, Foresee). */
+  static _initiativeAllowed(message) {
+    if (!message.flags?.core?.initiativeRoll) return true;
+    return ForcePowers.powers(this.rollerActor(message)).some((item) => ["insight", "foresee"].includes(powerKind(item.name)));
+  }
+
   static bindChatMessage(message, html) {
     if (!this.enabled || message?.isContentVisible === false) return;
-    if (message.flags?.core?.initiativeRoll) return;
+    if (!this._initiativeAllowed(message)) return;
     // Balance's Force dice in Recover Strain count their light side pips as strain, not Force points
     if (message.flags?.starwarsffg?.strainRecovery) return;
     const rolled = this.rolled(message);
@@ -250,7 +259,7 @@ export default class ForcePoints {
     if (this._locks.has(message.id)) return;
     this._locks.add(message.id);
     try {
-      if (request.activation || request.undo || request.note) return await ForcePowers.process(request, message, actor, user);
+      if (request.activation || request.undo || request.note || request.applied || request.ended || request.choice) return await ForcePowers.process(request, message, actor, user);
       const remaining = this.remaining(message);
       const light = Math.min(n(request.light), remaining.light);
       const dark = Math.min(n(request.dark), remaining.dark);
@@ -279,6 +288,7 @@ export default class ForcePoints {
       state.used.dark += dark;
       state.history.push({ user: user.id, light, dark, strain: cost.strain, conflict: cost.conflict, time: Date.now() });
       await message.update({ [`flags.starwarsffg.${FLAG}`]: state });
+      await ForceTalents.constrain(message, actor, dark);
 
       const parts = [];
       if (free) parts.push(game.i18n.localize("SWFFG.UniqueAbilities.Done.FreeDark"));

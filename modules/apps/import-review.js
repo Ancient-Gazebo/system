@@ -2,14 +2,17 @@
  * Review Updates (5.0.3): the GM's approval step after an OggDude import.
  *
  * Opens on its own once an import finishes (unless unticked in the importer), from the importer's
- * Review Copies button, or with `game.ffg.ImportReview.open()`. Four lists:
+ * Review Copies button, or with `game.ffg.ImportReview.open()`. Five lists:
+ *   - replaced entries (6.0.8): Items directory copies of a specialization (or power, or signature ability)
+ *     the data set has replaced with a new entry. Ticked rows are deleted and the new one takes their place;
  *   - out-of-date copies: copies in the Items directory and on each character, NPC and vehicle that still
  *     hold what an earlier version of their compendium entry held. Ticked by default; each row names what
  *     changes (rename, wording, connections and costs, modifiers, stats), what customized fields it keeps,
  *     and any bought tree box that now holds a different talent;
  *   - copies that differ with no earlier version recorded (customized, or copied before 5.0.3): unticked;
  *   - entries the last import added: keep, copy to the Items directory, or delete (later imports then
- *     leave a deleted entry out);
+ *     leave a deleted entry out). New talents, specializations, signature abilities and Force powers are
+ *     set to be copied where the Items directory holds the rest of them, into the same folder;
  *   - entries left out because they were deleted, which can be forgotten so the next import adds them back.
  *
  * Nothing changes until Apply. The comparing, updating and checking is done by helpers/copy-sync.js; this
@@ -20,10 +23,12 @@ import {
   FIELD_GROUPS,
   applyCopyUpdates,
   copyAddedToWorld,
+  declineAdded,
   deleteAddedEntries,
   forgetDeleted,
   lastImportRun,
   readLedger,
+  replaceCopies,
   scanCopies,
 } from "../helpers/copy-sync.js";
 
@@ -44,7 +49,7 @@ const BOX_PART_LABEL = {
 };
 const ADDED_ACTIONS = ["keep", "copy", "delete"];
 /** Sections whose groups start open (the others open on a click). */
-const OPEN_SECTIONS = new Set(["updates", "added"]);
+const OPEN_SECTIONS = new Set(["replaced", "updates", "added"]);
 
 export default class ImportReview extends ApplicationV2 {
   constructor(options = {}) {
@@ -71,7 +76,7 @@ export default class ImportReview extends ApplicationV2 {
 
   static emptySelection() {
     // `fields`: per row, the changes picked by hand (absent = the defaults, see _defaultChoices)
-    return { updates: new Set(), fields: new Map(), differs: new Set(), added: new Map(), forget: new Set() };
+    return { replaced: new Set(), updates: new Set(), fields: new Map(), differs: new Set(), added: new Map(), forget: new Set() };
   }
 
   /** Macro entry point: `game.ffg.ImportReview.open()`. GM only. */
@@ -121,7 +126,10 @@ export default class ImportReview extends ApplicationV2 {
       for (const row of scan.rows) {
         if (row.outdated.length) sel.updates.add(row.uuid);
       }
-      for (const row of scan.added) sel.added.set(row.uuid, "keep");
+      for (const row of scan.replaced) {
+        if (!row.awaitsCareers) sel.replaced.add(row.uuid);
+      }
+      for (const row of scan.added) sel.added.set(row.uuid, row.suggested ? "copy" : "keep");
       this._sel = sel;
       this._setStatus("");
     } catch (err) {
@@ -238,7 +246,9 @@ export default class ImportReview extends ApplicationV2 {
     const updates = this.updateRows;
     const differs = this.differRows;
     const added = this._scan.added;
+    const replaced = this._scan.replaced;
     return [
+      replaced.length ? this._sectionHTML("replaced", replaced.length, `${L}.Section.Replaced`, `${L}.Section.ReplacedHint`, this._replacedHTML(replaced)) : "",
       this._sectionHTML("updates", updates.length, `${L}.Section.Updates`, `${L}.Section.UpdatesHint`, this._groupsHTML("updates", updates)),
       this._sectionHTML("added", added.length, `${L}.Section.Added`, `${L}.Section.AddedHint`, this._addedGroupsHTML(added)),
       this._sectionHTML("differs", differs.length, `${L}.Section.Differs`, `${L}.Section.DiffersHint`, this._groupsHTML("differs", differs)),
@@ -248,7 +258,7 @@ export default class ImportReview extends ApplicationV2 {
 
   _sectionHTML(kind, count, title, hint, body) {
     const open = count && OPEN_SECTIONS.has(kind) ? "open" : "";
-    const selectable = ["updates", "differs", "ledger"].includes(kind) && count;
+    const selectable = ["replaced", "updates", "differs", "ledger"].includes(kind) && count;
     const tools = selectable
       ? `<span class="ffg-review-tools">
           <a data-review="select-all" data-kind="${kind}">${loc(`${L}.SelectAll`)}</a>
@@ -397,6 +407,28 @@ export default class ImportReview extends ApplicationV2 {
     </div>`;
   }
 
+  _replacedHTML(rows) {
+    return `<div class="ffg-review-rows">${rows.map((row) => {
+      const notes = [];
+      if (row.awaitsCareers) notes.push(`<span class="ffg-review-note ffg-review-warn"><i class="fa-solid fa-triangle-exclamation"></i> ${loc(`${L}.Replaced.AwaitsCareers`)}</span>`);
+      if (row.differs.length) {
+        const fields = [...new Set(row.differs.map((entry) => this._fieldLabel(entry)))].join(", ");
+        notes.push(`<span class="ffg-review-note ffg-review-warn"><i class="fa-solid fa-triangle-exclamation"></i> ${loc(`${L}.Replaced.Differs`, { fields })}</span>`);
+      }
+      if (row.byInWorld) notes.push(`<span class="ffg-review-note ffg-review-dim">${loc(`${L}.Replaced.InWorld`)}</span>`);
+      else if (row.folder) notes.push(`<span class="ffg-review-note ffg-review-dim">${loc(`${L}.GoesTo`, { folder: escapeHTML(row.folder) })}</span>`);
+      if (row.holders.length) notes.push(`<span class="ffg-review-note">${loc(`${L}.Replaced.Holders`, { names: escapeHTML(row.holders.join(", ")) })}</span>`);
+      return `<div class="ffg-review-row" data-uuid="${escapeHTML(row.uuid)}">
+        <input type="checkbox" data-review="row" data-kind="replaced" data-uuid="${escapeHTML(row.uuid)}" ${this._sel.replaced.has(row.uuid) ? "checked" : ""} />
+        <img src="${escapeHTML(row.img)}" alt="" />
+        <a class="ffg-review-name" data-review="open" data-uuid="${escapeHTML(row.uuid)}" data-tooltip="${loc(`${L}.Link.OldHint`)}">${escapeHTML(row.name)}</a>
+        <i class="fa-solid fa-arrow-right"></i>
+        <a class="ffg-review-name" data-review="open-source" data-uuid="${escapeHTML(row.byUuid)}" data-tooltip="${loc(`${L}.Link.AddedHint`)}">${escapeHTML(row.byName)}</a>
+        ${notes.length ? `<div class="ffg-review-notes">${notes.join("")}</div>` : ""}
+      </div>`;
+    }).join("")}</div>`;
+  }
+
   _addedGroupsHTML(added) {
     const packs = new Map();
     for (const row of added) {
@@ -422,6 +454,8 @@ export default class ImportReview extends ApplicationV2 {
       <img src="${escapeHTML(row.img)}" alt="" />
       <a class="ffg-review-name" data-review="open-source" data-uuid="${escapeHTML(row.uuid)}" data-tooltip="${loc(`${L}.Link.AddedHint`)}">${escapeHTML(row.name)}</a>
       ${row.inWorld ? `<span class="ffg-review-note ffg-review-dim">${loc(`${L}.Added.InWorld`)}</span>` : ""}
+      ${row.unlisted && !row.inWorld ? `<span class="ffg-review-note ffg-review-dim">${loc(`${L}.Added.Unlisted`)}</span>` : ""}
+      ${choice === "copy" && row.home ? `<span class="ffg-review-note ffg-review-dim">${loc(`${L}.GoesTo`, { folder: escapeHTML(row.home.path) })}</span>` : ""}
       <select data-review="added" data-uuid="${escapeHTML(row.uuid)}">${options}</select>
     </div>`;
   }
@@ -451,7 +485,7 @@ export default class ImportReview extends ApplicationV2 {
 
   _footerHTML() {
     const counts = this._selectionCounts();
-    const total = counts.updates + counts.deletes + counts.copies;
+    const total = counts.replaced + counts.updates + counts.deletes + counts.copies + this._declined().length;
     return `<span class="ffg-review-status" data-status>${this._scan ? this._status : ""}</span>
       <span class="ffg-review-dim">${loc(`${L}.Selected`, counts)}</span>
       <button type="button" data-review="apply" ${this._busy || !total ? "disabled" : ""}><i class="fa-solid fa-check"></i> ${loc(`${L}.Apply`)}</button>`;
@@ -464,7 +498,18 @@ export default class ImportReview extends ApplicationV2 {
       if (action === "delete") deletes += 1;
       else if (action === "copy") copies += 1;
     }
-    return { updates: this._sel.updates.size + this._sel.differs.size, deletes, copies };
+    return { replaced: this._sel.replaced.size, updates: this._sel.updates.size + this._sel.differs.size, deletes, copies };
+  }
+
+  /** The rows of a section and the set holding which of them are ticked. */
+  _rowsOf(kind) {
+    if (kind === "replaced") return { rows: this._scan?.replaced ?? [], set: this._sel.replaced };
+    return kind === "updates" ? { rows: this.updateRows, set: this._sel.updates } : { rows: this.differRows, set: this._sel.differs };
+  }
+
+  /** Suggested new entries the GM set back to Keep. */
+  _declined() {
+    return (this._scan?.added ?? []).filter((row) => row.suggested && this._sel.added.get(row.uuid) === "keep");
   }
 
   /* -------------------------------------------- */
@@ -585,7 +630,7 @@ export default class ImportReview extends ApplicationV2 {
     if (!target) return;
     const { review: action, uuid, kind } = target.dataset;
     if (action === "row") {
-      const set = kind === "updates" ? this._sel.updates : this._sel.differs;
+      const { set } = this._rowsOf(kind);
       if (target.checked) {
         set.add(uuid);
         // a row ticked again after every change on it was left out goes back to its defaults
@@ -607,6 +652,8 @@ export default class ImportReview extends ApplicationV2 {
       this._redrawGroup(kind, target.dataset.group);
     } else if (action === "added") {
       this._sel.added.set(uuid, target.value);
+      const row = this._scan?.added.find((entry) => entry.uuid === uuid);
+      if (row) this._redrawGroup("added", row.pack);
     } else if (action === "ledger") {
       if (target.checked) this._sel.forget.add(target.dataset.key);
       else this._sel.forget.delete(target.dataset.key);
@@ -650,13 +697,16 @@ export default class ImportReview extends ApplicationV2 {
     if (kind === "ledger") {
       this._sel.forget = on ? new Set(this._ledger.map((entry) => entry.key)) : new Set();
     } else {
-      const set = kind === "updates" ? this._sel.updates : this._sel.differs;
-      for (const row of kind === "updates" ? this.updateRows : this.differRows) {
+      const { rows, set } = this._rowsOf(kind);
+      for (const row of rows) {
         if (on) set.add(row.uuid);
         else set.delete(row.uuid);
       }
     }
     const section = this._root?.querySelector(`details.ffg-review-section[data-kind="${kind}"]`);
+    if (kind === "replaced") {
+      for (const box of section?.querySelectorAll('input[data-review="row"]') ?? []) box.checked = on;
+    }
     for (const details of section?.querySelectorAll("details.ffg-review-group") ?? []) this._redrawGroup(kind, details.dataset.group);
     this._paint("footer");
   }
@@ -711,12 +761,19 @@ export default class ImportReview extends ApplicationV2 {
     const added = this._scan.added;
     const deletes = added.filter((row) => this._sel.added.get(row.uuid) === "delete");
     const copies = added.filter((row) => this._sel.added.get(row.uuid) === "copy");
-    if (!requests.length && !deletes.length && !copies.length) {
+    const replacements = this._scan.replaced.filter((row) => this._sel.replaced.has(row.uuid));
+    const declined = this._declined();
+    if (!requests.length && !deletes.length && !copies.length && !replacements.length) {
+      if (declined.length) return this._run({ declined });
       ui.notifications.info(game.i18n.localize(`${L}.ApplyNothing`));
       return;
     }
     const sheets = new Set(requests.map((request) => this._scan.rows.find((row) => row.uuid === request.uuid)?.groupKey));
     const lines = [];
+    if (replacements.length) {
+      const names = escapeHTML(replacements.map((row) => row.name).join(", "));
+      lines.push(`<li>${loc(`${L}.Confirm.Replace`, { count: replacements.length, names })}</li>`);
+    }
     if (requests.length) lines.push(`<li>${loc(`${L}.Confirm.Updates`, { count: requests.length, groups: sheets.size })}</li>`);
     if (deletes.length) lines.push(`<li>${loc(`${L}.Confirm.Delete`, { count: deletes.length })}</li>`);
     if (copies.length) lines.push(`<li>${loc(`${L}.Confirm.Copy`, { count: copies.length })}</li>`);
@@ -726,32 +783,38 @@ export default class ImportReview extends ApplicationV2 {
       rejectClose: false,
     });
     if (!confirmed) return;
-    await this._run(requests, deletes, copies);
+    await this._run({ requests, deletes, copies, replacements, declined });
   }
 
   async _retry() {
     const requests = (this._report?.failed ?? []).map((fail) => fail.request).filter(Boolean);
     if (!requests.length) return;
-    await this._run(requests, [], []);
+    await this._run({ requests });
   }
 
-  async _run(requests, deletes, copies) {
+  async _run({ requests = [], deletes = [], copies = [], replacements = [], declined = [] }) {
     this._busy = true;
     this._paint("head", "footer");
-    const report = { updated: 0, deleted: 0, copied: 0, failed: [] };
+    const report = { replaced: 0, updated: 0, deleted: 0, copied: 0, failed: [] };
     try {
+      if (replacements.length) {
+        const result = await replaceCopies(replacements);
+        report.replaced = result.replaced;
+        report.failed.push(...result.failed);
+      }
       if (requests.length) {
         const result = await applyCopyUpdates(requests, {
           onProgress: ({ done, total }) => this._setStatus(loc(`${L}.Progress`, { done, total })),
         });
         report.updated = result.updated;
-        report.failed = result.failed;
+        report.failed.push(...result.failed);
       }
       if (copies.length) {
         const date = new Date().toISOString().slice(0, 10);
         report.copied = await copyAddedToWorld(copies, game.i18n.format(`${L}.Folder`, { date }));
       }
       if (deletes.length) report.deleted = await deleteAddedEntries(deletes);
+      if (declined.length) await declineAdded(declined);
     } catch (err) {
       CONFIG.logger?.error?.("Import review: applying failed", err);
       ui.notifications.error(game.i18n.format(`${L}.Errors.Apply`, { error: err.message ?? String(err) }));

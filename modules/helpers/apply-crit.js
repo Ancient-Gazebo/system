@@ -259,7 +259,8 @@ export class ApplyCrit {
 
     // Existing Critical on Target: count of embedded crit items (+10 each in the roller).
     const existingCrits = realActor.items.filter(
-      (i) => i.type === "criticalinjury" || i.type === "criticaldamage"
+      // one Endure ignores does not count (helpers/force-rules.js)
+      (i) => (i.type === "criticalinjury" || i.type === "criticaldamage") && !i.flags?.starwarsffg?.forceIgnored
     ).length;
 
     const durableRanks = ApplyCrit.durableRanks(realActor, linked);

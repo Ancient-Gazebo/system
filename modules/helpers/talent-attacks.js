@@ -41,6 +41,7 @@ import { skillKeyIn } from "./skill-keys.js";
 import { escapeHTML } from "./html.js";
 import TalentReactions from "./talent-reactions.js";
 import TalentMystic from "./talent-mystic.js";
+import ForceTalents from "./force-talents.js";
 
 const { DialogV2 } = foundry.applications.api;
 
@@ -482,6 +483,9 @@ export default class TalentAttacks {
     }
     const recorded = Math.max(0, Number(message?.flags?.starwarsffg?.talentCritBonus?.amount) || 0);
     if (recorded) add(recorded, t("Crit.Recorded", { count: recorded, from: message.flags.starwarsffg.talentCritBonus.from ?? "" }));
+    // Makashi Finish: +10 for each Force point spent on the card (helpers/force-talents.js)
+    const finish = ForceTalents.critBonus(message);
+    if (finish) add(finish, t("Crit.Recorded", { count: finish, from: "Makashi Finish" }));
     const dealt = Math.max(0, Number(marker(attacker, MARK_B.toTheDeath)?.flags?.starwarsffg?.crit) || 0);
     if (dealt) add(dealt, t("Crit.ToTheDeath", { name: attacker.name, count: dealt }));
     const suffered = Math.max(0, Number(marker(target, MARK_B.toTheDeath)?.flags?.starwarsffg?.crit) || 0);

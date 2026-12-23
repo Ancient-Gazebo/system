@@ -28,6 +28,7 @@ import Ramming from "./ramming.js";
 import { escapeHTML } from "./html.js";
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
 import TalentAutomation from "./talent-automation.js";
+import ForceEffects from "./force-effects.js";
 
 const OPTION_IDS = { primary: "quality-blast", second: "quality2-blast" };
 const SUPPORTED = ["character", "nemesis", "rival", "minion", "vehicle"];
@@ -222,6 +223,8 @@ export default class Blast {
       ui.notifications.warn(t("NoTargets"));
       return;
     }
+    // Protect, and what committed dice take off every hit (helpers/force-effects.js)
+    for (const row of rows) Object.assign(row, { protect: ForceEffects.protections(row.actor)[0] ?? null, reduction: ForceEffects.reduction(row.actor) });
     const personal = scaleProfile(itemData, false);
     const applied = message.flags?.starwarsffg?.blastApplied?.[weapon];
 
@@ -233,7 +236,7 @@ export default class Blast {
           : "";
         return `<tr data-row="${index}">
           <td><input type="checkbox" name="use-${index}" checked /></td>
-          <td>${escapeHTML(row.token.name)}<br><small>${escapeHTML(tags)}</small></td>
+          <td>${escapeHTML(row.token.name)}<br><small>${escapeHTML(tags)}</small>${row.protect ? `<br><label><input type="checkbox" name="protect-${index}" checked /> <small>${escapeHTML(game.i18n.format("SWFFG.ForceEffects.Damage.Protect", { name: row.protect.name, count: row.protect.amount }))}</small></label>` : ""}</td>
           <td>${count}</td>
           <td><input type="number" name="soak-${index}" value="${row.soak}" min="0" style="width:3.5em;" title="${escapeHTML(row.vehicle ? t("ArmourHint") : t("SoakHint"))}" /></td>
           <td class="ffg-blast-takes" style="text-align:right;"></td>
@@ -271,8 +274,9 @@ export default class Blast {
         const profile = scaleProfile(itemData, row.vehicle);
         // against a vehicle only Breach cuts Armour; otherwise Breach is worth 10 soak per rank
         const cut = row.vehicle ? breach : pierce + 10 * breach;
-        const each = resolveHitDamage(damage, soak, cut, profile);
-        return { ...row, use, count, soakUsed: soak, each, total: each.applied * count, damage, track: this._track(row.actor, itemData) };
+        const protect = row.protect && root.querySelector(`[name="protect-${index}"]`)?.checked ? row.protect : null;
+        const each = resolveHitDamage(damage, soak, cut, profile, row.reduction + (protect ? protect.amount : 0));
+        return { ...row, protect, use, count, soakUsed: soak, each, total: each.applied * count, damage, track: this._track(row.actor, itemData) };
       });
     };
     const paint = (root) => {
@@ -332,6 +336,10 @@ export default class Blast {
         continue;
       }
       const data = { target: row.token.name, total: row.total, track: row.track.label, each: row.each.applied, count: row.count };
+      if (row.protect) {
+        const used = await ForceEffects.useProtect(row.actor, row.protect, { incoming: row.each.scaledDamage, attacker: null }).catch(() => []);
+        publicLines.push(...used.map((line) => `<p><i class="fa-solid fa-shield-halved"></i> ${escapeHTML(line)}</p>`));
+      }
       publicLines.push(`<p>${game.i18n.format(row.group ? "SWFFG.Blast.PublicGroup" : "SWFFG.Blast.Public", Object.fromEntries(Object.entries(data).map(([k, v]) => [k, escapeHTML(String(v))])))}</p>`);
       details.push(
         `<p>${escapeHTML(

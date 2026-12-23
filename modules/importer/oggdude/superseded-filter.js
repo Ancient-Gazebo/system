@@ -1,4 +1,5 @@
 import ImportHelpers from "../import-helpers.js";
+import { RENAMED_REPLACEMENTS } from "./superseded-keys.js";
 
 /**
  * Works out which specialization and Force power files in an OggDude export have been superseded
@@ -39,10 +40,7 @@ export default class SupersededFilter {
    * Keys dropped regardless of the rules above, for replacements that were renamed rather than
    * suffixed, so no name match can find them.
    */
-  static ALWAYS_DROP = [
-    "WARFOR", // Warde's Foresight -> replaced by Insight (Respec)
-    "IMBUE",  // Imbue -> merged into Imbue/Exhaust (Respec), so the names no longer match
-  ];
+  static ALWAYS_DROP = RENAMED_REPLACEMENTS;
 
   /**
    * Collapse a record name so a replacement matches the record it replaces:

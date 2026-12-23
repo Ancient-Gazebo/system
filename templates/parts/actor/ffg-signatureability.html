@@ -1,41 +1,44 @@
-{{#contains items "type" "signatureability"}}
-<ul class="talent-list">
-  <li class="talents-header flexrow">
-    <div class="header-name">{{localize "SWFFG.SignatureAbility"}}</div>
-    <div></div>
-    <div></div>
-  </li>
-
-  <ul class="talent-list">
-    {{#each items as |item id|}} {{#iff item.type '==' 'signatureability'}}
-    <li class="item flexrow" data-item-id="{{item._id}}">
-      <div class="item-name">
-        {{item.name}}
-      </div>
-      <div class="force-powers">
-        <ul>
-          <li class="talents-header flexrow">
-            <div class="header-name">{{localize "SWFFG.SkillsName"}}</div>
-            <div>{{localize "SWFFG.SkillsRank"}}</div>
-          </li>
-          <ul class="items-list">
-            {{#each item.powerUpgrades as |upgrade name|}}
-            <li class="signature-ability flexrow" data-item-id="{{item._id}}" data-desc="{{upgrade.description}}" data-upgrade-name="{{upgrade.name}}">
-              <div class="item-name">{{upgrade.name}}</div>
-              <div>{{upgrade.rank}}</div>
-            </li>
-            {{/each}}
-          </ul>
-        </ul>
-        </div>
-      <div class="item-controls">
-        <a class="item-control item-edit" title="Edit Item"><i class="fas fa-edit"></i></a>
+{{!-- Signature abilities as cards. Data: SignatureAbilities.sheetData (helpers/signature-abilities.js). --}}
+{{#if signatures}}
+<div class="ffg-signatures">
+  <div class="talents-header"><div class="header-name">{{localize "SWFFG.SignatureAbilities"}}</div></div>
+  {{#each signatures}}
+  <section class="item ffg-force-power{{#if open}} open{{/if}}" data-item-id="{{id}}">
+    <header class="ffg-force-head" data-item-id="{{id}}" data-item-name="{{name}}" role="button" tabindex="0" aria-expanded="{{#if open}}true{{else}}false{{/if}}">
+      <i class="fa-solid fa-chevron-right ffg-force-caret"></i>
+      <span class="ffg-force-name">{{name}}</span>
+      <span class="ffg-force-count">{{count}}</span>
+      <span class="ffg-force-controls">
+        <a class="item-control ffg-force-send" data-upgrade-key="basic" title="{{localize 'SWFFG.Signature.SendBase'}}"><i class="far fa-comment"></i></a>
+        <a class="item-control item-edit" title="{{localize 'SWFFG.Signature.Open'}}"><i class="fas fa-edit"></i></a>
         <a class="item-control item-refund-sa" title="{{localize 'SWFFG.Actors.Sheets.Refund.Tooltip'}}"><i class="fa-regular fa-circle-down"></i></a>
-        <a class="item-control item-delete" title="Delete Item"><i class="fas fa-trash"></i></a>
+        <a class="item-control item-delete" title="{{localize 'SWFFG.Signature.Delete'}}"><i class="fas fa-trash"></i></a>
+      </span>
+    </header>
+    <div class="ffg-force-body">
+      <div class="ffg-signature-facts">{{#each facts}}<span><i class="fa-solid fa-{{icon}}"></i> {{text}}</span>{{/each}}</div>
+      <div class="ffg-force-basic">{{{html}}}</div>
+      {{#each groups}}
+      <div class="ffg-force-group">
+        <span class="ffg-force-group-label">{{label}}</span>
+        <span class="ffg-force-group-chips">
+          {{#each chips}}
+          <button type="button" class="ffg-force-upgrade{{#if open}} open{{/if}}" data-item-id="{{../../id}}" data-upgrade-key="{{key}}" aria-expanded="{{#if open}}true{{else}}false{{/if}}">{{name}}{{#if rank}} ×{{rank}}{{/if}}</button>
+          {{/each}}
+        </span>
       </div>
-
-    </li>
-    {{/iff}} {{/each}}
-  </ul>
-</ul>
-{{/contains}}
+      {{#each chips}}
+      <div class="ffg-force-text{{#if open}} open{{/if}}" data-upgrade-key="{{key}}">
+        <div class="ffg-force-text-head">
+          <strong>{{name}}</strong>
+          <a class="ffg-force-send" title="{{localize 'SWFFG.SendToChat'}}"><i class="far fa-comment"></i> {{localize "SWFFG.SendToChat"}}</a>
+        </div>
+        <div>{{{html}}}</div>
+      </div>
+      {{/each}}
+      {{/each}}
+    </div>
+  </section>
+  {{/each}}
+</div>
+{{/if}}

@@ -26,7 +26,7 @@
  *                          (Improved), allies within short range of the character get it too
  *   Multiple Opponents     Brawl / Melee while engaged with two or more enemies: a boost
  *
- * Raise the Stakes and Showboat change the result once it is rolled ({@link TalentChecks.afterEffects}):
+ * Raise the Stakes, Showboat and Transmogrify (Improved) change the result once it is rolled ({@link TalentChecks.afterEffects}):
  * the stored roll is rewritten, as Eye for Detail does, and the added symbols are marked so a reroll
  * does not carry them.
  */
@@ -314,8 +314,15 @@ export default class TalentChecks {
   /*  Results changed after the roll              */
   /* -------------------------------------------- */
 
+  /** Whether a roll shows no light side or no dark side pips (Transmogrify (Improved)). */
+  static oneSided(message) {
+    const ffg = message?.rolls?.find?.((roll) => roll?.hasFFG)?.ffg ?? {};
+    return !(Number(ffg.light) > 0) || !(Number(ffg.dark) > 0);
+  }
+
   /**
-   * Raise the Stakes and Showboat, once the dice are known: their symbols written into the stored roll.
+   * Raise the Stakes, Showboat and Transmogrify (Improved), once the dice are known: their symbols written
+   * into the stored roll.
    * @param {ChatMessage} message
    * @param {object[]} chosen  TalentOptions.chosen
    * @returns {Promise<string[]>} lines for the talent card
@@ -380,6 +387,14 @@ export default class TalentChecks {
       } else if (choice.after === "showboat") {
         add(success ? "Triumph" : "Despair", 1);
         lines.push(t(success ? "Done.ShowboatTriumph" : "Done.ShowboatDespair"));
+      } else if (choice.after === "transmogrify") {
+        // "only adds the special effects of the triumph, but not the additional success"
+        const triumph = this.oneSided(message);
+        if (triumph) {
+          ffg.triumph = (Math.trunc(Number(ffg.triumph)) || 0) + 1;
+          added.push({ type: "Triumph", symbol: "[TR]", value: 1, negative: false, source: "talent", postRoll: true });
+        }
+        lines.push(t(triumph ? "Done.Transmogrify" : "Done.TransmogrifyBoth"));
       }
     }
     if (!added.length) return lines;

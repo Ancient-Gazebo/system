@@ -28,7 +28,7 @@ const CONFLICT = /(?:^|[.;] )the user (?:gains|suffers) (\d+) conflict\s*(?:\.|$
 const DESTINY = /\bspend(?:s|ing)? (?:a|one|1) destiny point\b/i;
 
 // failure and threat go on a foe's check, never on the user's own roll
-const SYMBOL = String.raw`\[(?:SU|AD)\]`;
+const SYMBOL = String.raw`\[(?:SU|AD|TR)\]`;
 const ADDS = new RegExp(
   String.raw`\b(?:add|gain)s? (?:an additional )?((?:${SYMBOL})+)(?: (or|and\/or|and) ((?:${SYMBOL})+))?,? (?:to|on) (?:the (?!next|first|target|foe|ally)|their |a combined |an? (?!next)|this )[^.;]*?\b(?:check|results?|roll)\b`,
   "i"
@@ -62,7 +62,7 @@ const amount = (text) => {
 
 const tokensOf = (text) => {
   const out = {};
-  for (const [, code] of String(text ?? "").matchAll(/\[(SU|AD)\]/gi)) out[code.toUpperCase()] = (out[code.toUpperCase()] ?? 0) + 1;
+  for (const [, code] of String(text ?? "").matchAll(/\[(SU|AD|TR)\]/gi)) out[code.toUpperCase()] = (out[code.toUpperCase()] ?? 0) + 1;
   return out;
 };
 
@@ -151,6 +151,18 @@ export function parsePower(html) {
         eachOnce: EACH_SYMBOL_ONCE.test(whole),
         effects: targetEffects(option.text),
       });
+    }
+  }
+  // "choose Heal or Harm, then commit one or more [FO]:" above a line for each: one use per line
+  if (options.length === 1 && !options[0].label) {
+    const lead = lines.findIndex((line) => /:$/.test(line) && line.includes(options[0].text));
+    const halves = lead < 0 ? [] : lines.slice(lead + 1).map((line) => /^([A-Z][^:.[\]]{1,34}):\s*(\S.*)$/.exec(line)).filter((named) => named && !NOT_A_LABEL.test(named[1]));
+    if (halves.length > 1) {
+      const [option] = options.splice(0);
+      for (const [, name, text] of halves) {
+        const conflict = new RegExp(`\\b${name.trim()}, (?:they|the user) (?:suffers?|gains?) (\\d+) conflict`, "i").exec(whole);
+        options.push({ ...option, label: name.trim(), text, card: text, conflict: Number(conflict?.[1]) || option.conflict });
+      }
     }
   }
   // one use only: its card shows everything the upgrade says

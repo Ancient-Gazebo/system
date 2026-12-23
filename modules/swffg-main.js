@@ -119,6 +119,9 @@ import TalentActions from "./helpers/talent-actions.js";
 import TalentReactions from "./helpers/talent-reactions.js";
 import TalentMystic from "./helpers/talent-mystic.js";
 import TalentSpy from "./helpers/talent-spy.js";
+import ForceEffects from "./helpers/force-effects.js";
+import ForceTalents from "./helpers/force-talents.js";
+import { connectRules } from "./helpers/force-rules.js";
 import CharacteristicAbilities from "./helpers/characteristic-abilities.js";
 import PcAbilities from "./helpers/pc-abilities.js";
 import PcForms from "./helpers/pc-forms.js";
@@ -165,6 +168,7 @@ Hooks.once("init", async function () {
   // before the chat log draws its first cards: their buttons read what a roll has left to spend
   TalentMystic.connect(SpendResults);
   TalentSpy.connect(SpendResults);
+  connectRules();
   console.log(`Initializing SWFFG System`);
 
   // "Damage Breakdown" in the chat-message context menu: the applied-damage card carries the
@@ -273,6 +277,7 @@ Hooks.once("init", async function () {
     // `game.ffg.ImportReview.open()` lists the copies an OggDude import left out of date (GM).
     ImportReview,
     ForcePoints,
+    ForceEffects,
     TalentUses,
     // item damage and repair, and the rules crafted items carry (helpers/item-damage.js, helpers/item-rules.js)
     ItemDamage,
@@ -2327,6 +2332,8 @@ Hooks.once("ready", async () => {
   TalentReactions.register();
   TalentMystic.register();
   TalentSpy.register();
+  ForceEffects.register();
+  ForceTalents.register();
   CharacteristicAbilities.register();
   PcForms.register();
   ForceDuel.register();

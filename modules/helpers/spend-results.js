@@ -40,6 +40,7 @@ import { FFGFormApplication } from "../apps/ffg-form-application.js";
 import TalentReactions from "./talent-reactions.js";
 import TalentMystic from "./talent-mystic.js";
 import TalentSpy from "./talent-spy.js";
+import ForceTalents from "./force-talents.js";
 import PcAbilities from "./pc-abilities.js";
 import ItemRules from "./item-rules.js";
 import ItemDamage from "./item-damage.js";
@@ -482,7 +483,9 @@ export default class SpendResults {
           history: this.state(message).history.map((entry) => entry.option),
         }),
         // Under The Gun (Improved), Compromised, False Trail (helpers/talent-spy.js)
-        ...TalentSpy.spendOptions(message, { roller: this.rollerActor(message), targetActor: this.targetChoices(message, "target")[0]?.actor ?? null })
+        ...TalentSpy.spendOptions(message, { roller: this.rollerActor(message), targetActor: this.targetChoices(message, "target")[0]?.actor ?? null }),
+        // Force Assault, Unity Assault (helpers/force-talents.js)
+        ...ForceTalents.spendOptions(message, { attack, roller: this.rollerActor(message) })
       );
     }
     // the player characters' unique abilities and flaws (helpers/pc-abilities.js)

@@ -33,8 +33,9 @@
     <div class="ffg-force-body">
       <div class="ffg-force-basic" data-upgrade-key="{{basic.key}}">
         <div class="ffg-force-basic-text">{{{basic.html}}}</div>
-        {{#if (or basic.commit basic.active)}}
+        {{#if (or basic.commit basic.active checks.length)}}
         <div class="ffg-force-actions">
+          {{#each checks}}<button type="button" class="ffg-force-check" data-check="{{id}}" title="{{localize 'SWFFG.ForceEffects.Card.CheckTip'}}"><i class="fa-solid fa-{{icon}}"></i> {{label}}</button>{{/each}}
           {{#if basic.commit}}<button type="button" class="ffg-force-commit">{{{basic.cost}}} {{localize "SWFFG.PowerCards.CommitButton"}}</button>{{/if}}
           {{#if basic.active}}<button type="button" class="ffg-force-end">{{localize "SWFFG.PowerCards.EndButton"}}</button>{{/if}}
         </div>

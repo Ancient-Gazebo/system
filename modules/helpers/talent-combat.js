@@ -52,6 +52,8 @@ import TalentTactics from "./talent-tactics.js";
 import TalentReactions from "./talent-reactions.js";
 import PcAbilities from "./pc-abilities.js";
 import TalentMystic from "./talent-mystic.js";
+import ForceEffects from "./force-effects.js";
+import ForceTalents from "./force-talents.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { NEXT_CHECK, findStatusEffect, strainTrack } from "./status-effects.js";
 import { activeCombat } from "./combat-turns.js";
@@ -277,7 +279,7 @@ export default class TalentCombat {
    */
   static situation(actor, item, skillKey) {
     try {
-      if (!this.enabled || !actor) return null;
+      if (!(this.enabled || ForceEffects.enabled) || !actor) return null;
       const targets = targetsOf(actor);
       const out = {
         attackerUuid: actor.uuid,
@@ -306,19 +308,24 @@ export default class TalentCombat {
 
       const kind = weapon ? skillKind(weapon.system?.skill?.value ?? weapon.system?.skill) : null;
       const skill = normalize(weapon ? weapon.system?.skill?.value ?? weapon.system?.skill : skillKey);
-      if (weapon) {
-        if (targets.length) this._attack(actor, weapon, kind, targets, out);
-        this._ownAttack(actor, weapon, targets, out);
-      } else if (SOCIAL.includes(skill) && targets.length) this._social(actor, skill, targets, out);
-      // tiers C and D: markers and passives around any check (helpers/talent-tactics.js, talent-reactions.js)
-      TalentTactics.situation(actor, weapon, kind, targets, skill, out);
-      TalentReactions.situation(actor, weapon, kind, targets, skill, out);
-      // the player characters' unique abilities (helpers/pc-abilities.js)
-      PcAbilities.situation(actor, weapon, kind, targets, skill, out);
-      // the Mystic folios' talents (helpers/talent-mystic.js)
-      TalentMystic.situation(actor, weapon, kind, targets, skill, out);
+      if (this.enabled) {
+        if (weapon) {
+          if (targets.length) this._attack(actor, weapon, kind, targets, out);
+          this._ownAttack(actor, weapon, targets, out);
+        } else if (SOCIAL.includes(skill) && targets.length) this._social(actor, skill, targets, out);
+        // tiers C and D: markers and passives around any check (helpers/talent-tactics.js, talent-reactions.js)
+        TalentTactics.situation(actor, weapon, kind, targets, skill, out);
+        TalentReactions.situation(actor, weapon, kind, targets, skill, out);
+        // the player characters' unique abilities (helpers/pc-abilities.js)
+        PcAbilities.situation(actor, weapon, kind, targets, skill, out);
+        // the Mystic folios' talents (helpers/talent-mystic.js)
+        TalentMystic.situation(actor, weapon, kind, targets, skill, out);
+        ForceTalents.situation(actor, weapon, skill, out);
+      }
+      // what Force powers and committed dice have put on those involved (helpers/force-effects.js)
+      ForceEffects.situation(actor, weapon, kind, targets, skill, out);
 
-      const empty = !TalentTactics.anything(out) && !TalentMystic.anything(out) && !out.testOfMettle && !out.upgrade && !out.upgradeDifficulty && !out.downgrade && !out.failure && !out.boost && !out.defence && !out.lowBlow && !out.hotSwap && !out.finishTheFight && !out.damage && !out.persistent && !out.pierce && !out.dodges.length && !out.consumeTargets.length && !out.consumeOwn.length && !out.lines.length && !out.warnings.length;
+      const empty = !ForceEffects.anything(out) && !TalentTactics.anything(out) && !TalentMystic.anything(out) && !out.testOfMettle && !out.upgrade && !out.upgradeDifficulty && !out.downgrade && !out.failure && !out.boost && !out.defence && !out.lowBlow && !out.hotSwap && !out.finishTheFight && !out.damage && !out.persistent && !out.pierce && !out.dodges.length && !out.consumeTargets.length && !out.consumeOwn.length && !out.lines.length && !out.warnings.length;
       return empty ? null : out;
     } catch (err) {
       CONFIG.logger?.warn?.("Talent Automation: could not read the talents around a check", err);
@@ -464,6 +471,7 @@ export default class TalentCombat {
     }
     TalentTactics.applyExtras(pool, extras);
     TalentMystic.applyExtras(pool, extras);
+    ForceEffects.applyExtras(pool, extras);
   }
 
   /** The roll dialog's notice for the extras. */
@@ -542,6 +550,7 @@ export default class TalentCombat {
     const hit = Number(ffg.success) > 0 || Boolean(extras.testOfMettle && message);
     const attacker = await fromUuid(extras.attackerUuid).catch(() => null);
     const lines = [];
+    await ForceEffects.afterRoll(extras).catch((err) => CONFIG.logger?.warn?.("Force effects: could not count a use", err));
 
     for (const dodge of extras.dodges ?? []) {
       const target = await fromUuid(dodge.actorUuid).catch(() => null);

@@ -18,6 +18,11 @@
  * holds a different talent takes the new talent's text, link and modifiers whole, even over custom text
  * (the old text describes a talent the box no longer holds).
  *
+ * Entries a data set replaces (6.0.8): a reworked specialization has a new OggDude key, so the import adds
+ * it as a new entry and nothing links it to the old one. `findReplaced` pairs them by name ("Advisor" and
+ * "Advisor (Respec)") and by which of the two the imported careers list, and `replaceCopies` swaps the
+ * Items directory's copy. Sheets keep the old one: its bought boxes have no counterpart in the new tree.
+ *
  * Also here: the run record of the latest import (`ImportRun`: images kept, entries it added, entries it
  * skipped), and the ledger of import entries deleted from the compendiums, which later imports skip so a
  * trimmed compendium stays trimmed.
@@ -26,6 +31,7 @@ import ModifierHelpers from "./modifiers.js";
 import ItemHelpers from "./item-helpers.js";
 import TalentTree from "./talent-tree.js";
 import { markDeleted, markRemovedKeys } from "./update-operators.js";
+import { RENAMED_REPLACEMENTS } from "../importer/oggdude/superseded-keys.js";
 
 const SYSTEM = "starwarsffg";
 export const HISTORY_FLAG = "importPrevious";
@@ -706,6 +712,163 @@ function compare(copyData, info) {
   return { fields, boxChanges };
 }
 
+/* -------------------------------------------- */
+/*  Replaced and new entries                    */
+/* -------------------------------------------- */
+
+/** Types a data set replaces with a new entry instead of updating. */
+const REPLACEABLE = ["specialization", "signatureability", "forcepower"];
+/** Types whose new entries are copied to the Items directory unless told otherwise, where it holds the rest. */
+const SUGGESTED = ["talent", ...REPLACEABLE];
+
+const REVISION = /\((?:re)?spec[^)]*\).*$/i;
+/** "Advisor", "Advisor (Respec)" and "Advisor (reSpecialized) 1.2" are versions of one thing. */
+const versionKey = (name) => String(name ?? "").replace(REVISION, "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+
+/** The Items directory's copy of a compendium entry, if it has one. */
+function worldCopyOf(doc) {
+  const importId = doc.flags?.[SYSTEM]?.ffgimportid;
+  return game.items.find((item) => item.type === doc.type
+    && (item._stats?.compendiumSource === doc.uuid || item.name === doc.name || (importId && item.flags?.[SYSTEM]?.ffgimportid === importId))) ?? null;
+}
+
+/** The ids of the specializations and signature abilities the imported careers offer. */
+function careerLists(maps) {
+  const careers = maps.docs.filter((doc) => doc.type === "career");
+  return careers.map((career) => new Set(["specializations", "signatureabilities"]
+    .flatMap((list) => Object.values(career.system?.[list] ?? {}))
+    .map((link) => link?.source?.split(".").pop() ?? link?.id)
+    .filter(Boolean)));
+}
+
+/**
+ * Whether compendium entry `next` replaces `old` (same type and version key). For what careers offer, they
+ * decide: a data set that replaces a specialization points its career at the new one. Where they say nothing
+ * (Force powers, universal specializations), the one marked as a revision replaces the one that is not.
+ */
+function replaces(next, old, listed) {
+  if (listed.has(old.id)) return false;
+  return listed.has(next.id) || (REVISION.test(next.name) && !REVISION.test(old.name));
+}
+
+/**
+ * Whether `next` looks like the revision of `old` while the careers still offer the old one only: the new
+ * specializations were imported without the careers that list them.
+ */
+function awaitsCareers(next, old, listed) {
+  return listed.has(old.id) && !listed.has(next.id) && REVISION.test(next.name) && !REVISION.test(old.name);
+}
+
+/**
+ * Items directory copies of entries the data set has replaced with a new entry.
+ * @returns {Array<{uuid, name, img, type, byUuid, byName, byInWorld, awaitsCareers, folder, differs, holders}>}
+ *   `awaitsCareers`: not to be swapped yet, the careers still offer the old one; `differs`:
+ *   the fields this copy holds otherwise than the old entry, which the new copy will not have; `holders`: the actors whose sheets have the old one
+ */
+function findReplaced(maps, cache, library) {
+  const out = [];
+  for (const item of game.items) {
+    if (!REPLACEABLE.includes(item.type)) continue;
+    const versions = library.versions.get(`${item.type}|${versionKey(item.name)}`);
+    if (!versions) continue;
+    const source = resolveSource(item, maps);
+    let next = null;
+    let early = false;
+    if (source) {
+      if (source.via !== "link") continue;
+      next = versions.find((doc) => doc !== source.doc && replaces(doc, source.doc, library.listed));
+      if (!next) {
+        next = versions.find((doc) => awaitsCareers(doc, source.doc, library.listed));
+        early = Boolean(next);
+      }
+    } else if (item.flags?.[SYSTEM]?.ffgimportid || item._stats?.compendiumSource?.startsWith("Compendium.world.oggdude")) {
+      // a copy of an import whose entry is gone: deleted from the compendium by hand
+      next = versions.find((doc) => replaces(doc, item, library.listed));
+    }
+    if (!next) continue;
+    out.push({
+      uuid: item.uuid,
+      name: item.name,
+      img: item.img,
+      type: item.type,
+      byUuid: next.uuid,
+      byName: next.name,
+      byInWorld: Boolean(worldCopyOf(next)),
+      awaitsCareers: early,
+      folder: folderPath(item.folder),
+      differs: source ? compare(item.toObject(), sourceInfo(source.doc, cache)).fields.filter((entry) => entry.status === "custom") : [],
+      holders: game.actors.filter((actor) => actor.items.some((held) => held.type === item.type && held.name === item.name)).map((actor) => actor.name),
+    });
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** "Character Creation / Talents" */
+export function folderPath(folder) {
+  const names = [];
+  for (let node = folder; node; node = node.folder) names.unshift(node.name);
+  return names.join(" / ");
+}
+
+/** Where the Items directory keeps its copies of the imported entries, compendium by compendium. */
+class Library {
+  constructor(maps) {
+    this.maps = maps;
+    this.careers = careerLists(maps);
+    this.listed = new Set(this.careers.flatMap((ids) => [...ids]));
+    /** compendium id -> its Items directory copies, as {sourceId, folder, ownership} */
+    this.copies = new Map();
+    /** the versions of each entry a data set may replace, by type and version key */
+    this.versions = Map.groupBy(maps.docs.filter((doc) => REPLACEABLE.includes(doc.type)), (doc) => `${doc.type}|${versionKey(doc.name)}`);
+  }
+
+  add(item, source) {
+    const pack = source.doc.pack;
+    if (!this.copies.has(pack)) this.copies.set(pack, []);
+    this.copies.get(pack).push({ sourceId: source.doc.id, folder: item.folder?.id ?? null, ownership: item.ownership });
+  }
+
+  /**
+   * The folder more than half of `copies` are in, and what everybody may do with most of them there.
+   * @returns {{folder: string, path: string, ownership: object}|null}
+   */
+  static commonHome(copies) {
+    const [folder, inside] = [...Map.groupBy(copies, (copy) => copy.folder)].sort((a, b) => b[1].length - a[1].length)[0] ?? [];
+    if (!folder || inside.length * 2 <= copies.length) return null;
+    const [level] = [...Map.groupBy(inside, (copy) => copy.ownership?.default ?? 0)].sort((a, b) => b[1].length - a[1].length)[0];
+    return { folder, path: folderPath(game.folders.get(folder)), ownership: { default: level } };
+  }
+
+  /** Where a new copy of an entry goes. Signature abilities may be kept in one folder per career. */
+  home(doc) {
+    const copies = this.copies.get(doc.pack) ?? [];
+    if (doc.type === "signatureability") {
+      const career = this.careers.find((ids) => ids.has(doc.id));
+      const home = career && Library.commonHome(copies.filter((copy) => career.has(copy.sourceId)));
+      if (home) return home;
+    }
+    return Library.commonHome(copies);
+  }
+
+  /** Whether no imported career offers this specialization or signature ability. */
+  unlisted(doc) {
+    return doc.type !== "forcepower" && REPLACEABLE.includes(doc.type) && !doc.system?.universal && this.listed.size > 0 && !this.listed.has(doc.id);
+  }
+
+  /** Whether an added entry belongs in the Items directory: it holds most of that compendium, but not this. */
+  suggests(doc) {
+    if (!SUGGESTED.includes(doc.type) || worldCopyOf(doc)) return false;
+    const earlier = this.maps.docs.filter((other) => other.pack === doc.pack && !other.flags?.[SYSTEM]?.[ADDED_FLAG]).length;
+    const copied = new Set((this.copies.get(doc.pack) ?? []).map((copy) => copy.sourceId)).size;
+    if (!copied || !earlier || copied * 2 < earlier) return false;
+    if (!REPLACEABLE.includes(doc.type)) return true;
+    if (RENAMED_REPLACEMENTS.includes(doc.flags?.[SYSTEM]?.ffgimportid)) return false;
+    const versions = this.versions.get(`${doc.type}|${versionKey(doc.name)}`) ?? [];
+    if (versions.some((other) => other !== doc && replaces(other, doc, this.listed))) return false;
+    return !this.unlisted(doc);
+  }
+}
+
 /** Every item the review looks at: World Items, then each actor's. */
 function* copyCandidates() {
   for (const item of game.items) {
@@ -722,18 +885,22 @@ function* copyCandidates() {
  * Find every copy that differs from its compendium entry.
  * @param {object} [options]
  * @param {Function} [options.onProgress] - called with `{stage, done, total, label}`
- * @returns {Promise<{rows: object[], added: object[], stats: object}>}
- *   rows: `{uuid, itemId, actorId, name, type, img, groupKey, groupLabel, groupOrder, sourceUuid, via,
+ * @returns {Promise<{rows: object[], added: object[], replaced: object[], stats: object}>}
+ *   replaced: see findReplaced; rows: `{uuid, itemId, actorId, name, type, img, groupKey, groupLabel, groupOrder, sourceUuid, via,
  *   outdated: [...], custom: [...], boxChanges: [...], rename}`; added: the last import's new entries.
  */
 export async function scanCopies({ onProgress } = {}) {
   refreshQualityMode();
   const candidates = [...copyCandidates()];
   const types = new Set(candidates.map((item) => item.type));
+  if (REPLACEABLE.some((type) => types.has(type))) types.add("career");
   const maps = await loadSources(types, onProgress);
   const cache = new Map();
   const rows = [];
   const stats = { copies: 0, upToDate: 0, unlinked: 0 };
+  const library = new Library(maps);
+  const replaced = findReplaced(maps, cache, library);
+  const replacedUuids = new Set(replaced.map((row) => row.uuid));
 
   let done = 0;
   for (const item of candidates) {
@@ -743,6 +910,8 @@ export async function scanCopies({ onProgress } = {}) {
     }
     done += 1;
     const source = resolveSource(item, maps);
+    if (source && !item.parent) library.add(item, source);
+    if (replacedUuids.has(item.uuid)) continue;
     if (!source) {
       stats.unlinked += 1;
       continue;
@@ -780,31 +949,36 @@ export async function scanCopies({ onProgress } = {}) {
     });
   }
 
-  // The last import's new entries (flagged with its run id as they were created).
+  // The last import's new entries (flagged with its run id as they were created), and the ones an earlier
+  // import added that belong in the Items directory and are still not there.
   const run = lastImportRun();
   const added = new Map();
+  const arriving = new Set(replaced.map((row) => row.byUuid));
+  for (const doc of maps.docs) {
+    const flag = doc.flags?.[SYSTEM]?.[ADDED_FLAG];
+    if (!flag || arriving.has(doc.uuid)) continue;
+    const suggested = library.suggests(doc);
+    if (flag === run?.id || suggested) added.set(doc.uuid, addedRow(doc, { suggested, unlisted: library.unlisted(doc), home: library.home(doc) }));
+  }
   if (run?.id) {
-    for (const doc of maps.docs) {
-      if (doc.flags?.[SYSTEM]?.[ADDED_FLAG] !== run.id) continue;
-      added.set(doc.uuid, addedRow(doc));
-    }
     // Entries of types no copy has were not read above; their indexes are enough.
     for (const pack of game.packs.filter((p) => isImportPack(p) && p.documentName === "Item")) {
       const index = await pack.getIndex({ fields: ["type", `flags.${SYSTEM}.${ADDED_FLAG}`, `flags.${SYSTEM}.ffgimportid`] });
       for (const entry of index) {
         if (foundry.utils.getProperty(entry, `flags.${SYSTEM}.${ADDED_FLAG}`) !== run.id) continue;
         const uuid = pack.getUuid(entry._id);
-        if (added.has(uuid)) continue;
+        if (added.has(uuid) || arriving.has(uuid)) continue;
         added.set(uuid, addedRow({ ...entry, uuid, pack: pack.collection, id: entry._id }));
       }
     }
   }
 
   onProgress?.({ stage: "done", done: candidates.length, total: candidates.length });
-  return { rows, added: [...added.values()], stats };
+  return { rows, added: [...added.values()], replaced, stats };
 }
 
-function addedRow(doc) {
+/** @param {object} [options] - `suggested`: copy it unless told otherwise; `unlisted`: no career offers it; `home`: where a copy goes */
+function addedRow(doc, { suggested = false, unlisted = false, home = null } = {}) {
   const pack = game.packs.get(doc.pack);
   const inWorld = game.items.some((item) => item.type === doc.type && item.name === doc.name);
   return {
@@ -817,12 +991,74 @@ function addedRow(doc) {
     packLabel: pack?.metadata?.label ?? doc.pack,
     importId: doc.flags?.[SYSTEM]?.ffgimportid ?? foundry.utils.getProperty(doc, `flags.${SYSTEM}.ffgimportid`) ?? null,
     inWorld,
+    suggested,
+    unlisted,
+    home,
   };
 }
 
 /* -------------------------------------------- */
 /*  Applying                                    */
 /* -------------------------------------------- */
+
+/**
+ * Remember that the GM keeps these added entries in the compendium only, so later reviews stop suggesting
+ * them.
+ * @param {Array<{uuid: string}>} entries
+ */
+export async function declineAdded(entries) {
+  for (const entry of entries) {
+    const doc = await fromUuid(entry.uuid);
+    if (doc) await doc.update({ [`flags.${SYSTEM}.${ADDED_FLAG}`]: null }, { ffgImport: true, render: false });
+  }
+}
+
+/** The data a compendium entry's new Items directory copy is created from. */
+function worldCopyData(doc, { folder = null, ownership = null } = {}) {
+  const data = game.items.fromCompendium(doc);
+  data.folder = folder;
+  if (ownership) data.ownership = foundry.utils.deepClone(ownership);
+  return data;
+}
+
+/**
+ * Swap Items directory copies of replaced entries for copies of what replaced them. The new copy takes the
+ * old one's folder, permissions, place in the folder and custom image; the old one is deleted only once the
+ * new one is there with its modifiers working. Where the replacement is already in the Items directory, the
+ * old copy is just deleted.
+ * @param {Array<{uuid: string, name: string, byUuid: string}>} entries
+ * @returns {Promise<{replaced: number, failed: Array<{uuid, name, reason}>}>}
+ */
+export async function replaceCopies(entries) {
+  const failed = [];
+  let replaced = 0;
+  for (const entry of entries) {
+    try {
+      const old = await fromUuid(entry.uuid);
+      const source = await fromUuid(entry.byUuid);
+      if (!old || old.pack || old.parent || !source) throw new Error("missing");
+      if (!worldCopyOf(source)) {
+        const data = worldCopyData(source, { folder: old.folder?.id ?? null, ownership: old.toObject().ownership });
+        data.sort = old.sort;
+        if (isDefaultImage(data.img) && !isDefaultImage(old.img)) data.img = old.img;
+        const [created] = await CONFIG.Item.documentClass.createDocuments([data]);
+        if (!created) throw new Error("the new copy was not created");
+        await ItemHelpers.createMissingModifierEffects(created);
+        const noEffect = missingEffects(created);
+        if (noEffect.length) {
+          await created.delete();
+          throw new Error(`modifiers without an effect: ${noEffect.join(", ")}`);
+        }
+      }
+      await old.delete();
+      replaced += 1;
+    } catch (err) {
+      CONFIG.logger?.error?.(`Import review: could not replace ${entry.name}`, err);
+      failed.push({ uuid: entry.uuid, name: entry.name, reason: err.message ?? String(err) });
+    }
+  }
+  return { replaced, failed };
+}
 
 /** Get (creating as needed) the nested object at `keys` inside an update being built by hand. */
 function branch(update, keys) {
@@ -1149,22 +1385,26 @@ export async function deleteAddedEntries(entries) {
 }
 
 /**
- * Copy new compendium entries into the Items directory, in a folder named after today.
- * @param {Array<{uuid: string}>} entries
+ * Copy new compendium entries into the Items directory: into the folder the compendium's other copies are
+ * kept in, with their permissions (`home`), or else into a folder named after today.
+ * @param {Array<{uuid: string, home: ?{folder: string, ownership: object}}>} entries
  * @param {string} folderName
  * @returns {Promise<number>} how many were copied
  */
 export async function copyAddedToWorld(entries, folderName) {
   if (!entries.length) return 0;
-  let folder = game.folders.find((f) => f.type === "Item" && f.name === folderName && !f.folder);
-  if (!folder) folder = await Folder.create({ name: folderName, type: "Item" });
+  let fallback = null;
+  const fallbackFolder = async () => {
+    fallback ??= game.folders.find((f) => f.type === "Item" && f.name === folderName && !f.folder)
+      ?? await Folder.create({ name: folderName, type: "Item" });
+    return fallback.id;
+  };
   const data = [];
   for (const entry of entries) {
     const doc = await fromUuid(entry.uuid);
     if (!doc) continue;
-    const copy = game.items.fromCompendium(doc);
-    copy.folder = folder.id;
-    data.push(copy);
+    const home = game.folders.has(entry.home?.folder) ? entry.home : null;
+    data.push(worldCopyData(doc, { folder: home?.folder ?? await fallbackFolder(), ownership: home?.ownership }));
   }
   if (data.length) await CONFIG.Item.documentClass.createDocuments(data);
   return data.length;

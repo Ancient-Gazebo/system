@@ -47,6 +47,9 @@ import CharacteristicAbilities from "./characteristic-abilities.js";
 import PcAbilities from "./pc-abilities.js";
 import TalentMystic from "./talent-mystic.js";
 import TalentSpy from "./talent-spy.js";
+import ForceChecks from "./force-checks.js";
+import ForceEffects from "./force-effects.js";
+import ForceTalents from "./force-talents.js";
 import { payDestiny } from "./talent-combat.js";
 
 const FIELDS = ["proficiency", "ability", "challenge", "difficulty", "boost", "setback", "success", "advantage", "threat", "triumph", "despair", "light", "dark"];
@@ -56,6 +59,30 @@ const ITEM_STEPS = ["None", "Minor", "Moderate", "Major"];
 const normalize = (value) => String(value ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
 const slug = (name) => String(name ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 const t = (key, data) => (data ? game.i18n.format(`SWFFG.TalentOptions.${key}`, data) : game.i18n.localize(`SWFFG.TalentOptions.${key}`));
+
+/**
+ * Force dice options add to a check: `force` lets the free dice join it (however many talents say so, they are the same
+ * dice), `forceMore` raises the Force Rating for it. Counted together, on whatever pool the dialog now has.
+ */
+function settleForce(app) {
+  const pool = app?.dicePool;
+  if (!pool) return;
+  const count = (value) => Math.max(0, Number(value) || 0);
+  const given = app._forceGiven?.pool === pool ? app._forceGiven.count : 0;
+  const base = Math.max(0, count(pool.force) - given);
+  let join = 0;
+  let more = 0;
+  for (const key of Object.keys(app._talentChoices ?? {})) {
+    const option = app._talentOptionList?.find((entry) => entry.key === key);
+    join = Math.max(join, count(option?.force));
+    more += count(option?.forceMore);
+  }
+  const wanted = Math.max(base, join);
+  const total = wanted ? wanted + more : 0;
+  if (!total && !given) return;
+  pool.force = total;
+  app._forceGiven = { pool, count: total - base };
+}
 
 /** The actor making the check in a roll dialog. */
 function rollerOf(app) {
@@ -125,7 +152,7 @@ export default class TalentOptions {
    */
   static optionsFor(app) {
     const actor = rollerOf(app);
-    if (!this.enabled || !actor || !["character", "nemesis", "rival", "minion"].includes(actor.type)) return [];
+    if (!(this.enabled || ForceEffects.enabled) || !actor || !["character", "nemesis", "rival", "minion"].includes(actor.type)) return [];
     const item = app.roll?.item;
     const weapon = item?.type === "weapon" ? item : null;
     const skill = baseSkillOf(app, actor);
@@ -133,6 +160,12 @@ export default class TalentOptions {
     const ranks = (name) => talentRanks(actor, name);
     const options = [];
     const add = (option) => options.push({ strain: 0, kind: "check", period: null, actorUuid: actor.uuid, ...option });
+    const powers = () => ForceChecks.options({ app, actor, item, skill, add: (option) => add({ ...option, prefix: true }) });
+    // Force powers' dice and effects have a toggle of their own (helpers/force-checks.js)
+    if (!this.enabled) {
+      powers();
+      return options;
+    }
     // minions have no talents: only what the character they are checking may do to the check (False Trail)
     if (actor.type === "minion") {
       TalentSpy.options({ app, actor, item, skill, add: (option) => add({ ...option, prefix: true }) });
@@ -220,6 +253,9 @@ export default class TalentOptions {
     TalentMystic.options({ app, actor, item, skill, add: (option) => add({ ...option, prefix: true }) });
     // the Spy talents (helpers/talent-spy.js), also False Trail on somebody the roller is checking
     TalentSpy.options({ app, actor, item, skill, add: (option) => add({ ...option, prefix: true }) });
+    // Force powers combined with the check, and the talents that let Force dice join it (helpers/force-talents.js)
+    powers();
+    ForceTalents.options({ app, actor, item, skill, add: (option) => add({ ...option, prefix: true }) });
     return options;
   }
 
@@ -336,6 +372,7 @@ export default class TalentOptions {
     if (previous) {
       this._revert(app.dicePool, previous.diff);
       delete app._talentChoices[key];
+      settleForce(app);
       if (option.swap && !count) {
         this._setProfile(app, previous.before);
         return;
@@ -358,6 +395,14 @@ export default class TalentOptions {
         return app._initializeInputs(html);
       }
     }
+    // an option may turn a tick down, with the reason
+    const refused = option.refuse?.();
+    if (refused) {
+      ui.notifications.warn(refused);
+      const box = (html?.[0] ?? html)?.querySelector?.(`[data-talent-option="${key}"]`);
+      if (box) box.checked = false;
+      return app._initializeInputs(html);
+    }
     const choice = { key, count, mode: mode ?? option.modes?.[0]?.value ?? null, diff: null };
     app._talentChoices[key] = choice;
     if (option.swap) {
@@ -374,6 +419,7 @@ export default class TalentOptions {
       return;
     }
     choice.diff = this._apply(app.dicePool, option, choice);
+    settleForce(app);
     app._initializeInputs(html);
   }
 
@@ -416,6 +462,7 @@ export default class TalentOptions {
       // a swap's own dice too (Natural Remedy's extra difficulty), on the pool the swap rebuilt
       if (option) choice.diff = this._apply(app.dicePool, option, choice);
     }
+    settleForce(app);
     if (dynamic.length && app.element) {
       const html = $(app.element);
       html.find(".ffg-talent-options").remove();
@@ -506,6 +553,8 @@ export default class TalentOptions {
     if (list.length) out.talentOptions = list.map((choice) => choice.key);
     // whose False Trail was on the check, for its spends (helpers/talent-spy.js)
     Object.assign(out, TalentSpy.messageFlags(list));
+    // the Force power whose dice are in the check (helpers/force-checks.js)
+    Object.assign(out, ForceChecks.messageFlags(list));
     // Hunter's Critical Injury bonus, for Apply Crit
     const crit = list.filter((choice) => choice.critBonus > 0);
     if (crit.length) out.talentCritBonus = { amount: crit.reduce((sum, choice) => sum + choice.critBonus, 0), from: crit.map((choice) => choice.talent).join(", ") };
@@ -544,7 +593,9 @@ export default class TalentOptions {
         await applyToTargetActor(actor, { type: "damage", path: "system.stats.wounds.value", delta: choice.wounds });
         lines.push(t("ChoseWounds", { name: actor.name, talent: choice.talent, count: choice.wounds }));
       } else if (!choice.destiny && !choice.quiet) lines.push(t("UsedTalent", { name: actor.name, talent: choice.talent }));
-      if (choice.period && TalentUses.enabled && actor.isOwner) {
+      // Transmogrify (Improved) did nothing on a roll with pips of both sides, so it is not used up
+      const idle = choice.after === "transmogrify" && !TalentChecks.oneSided(message);
+      if (choice.period && !idle && TalentUses.enabled && actor.isOwner) {
         const period = TalentUses.period(choice.period);
         if (period) await actor.update({ [`flags.starwarsffg.talentUses.${slug(choice.talent)}`]: period });
       }

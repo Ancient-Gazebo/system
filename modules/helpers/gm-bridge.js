@@ -256,6 +256,9 @@ export async function applyToTargetActor(actor, op) {
   return "forwarded";
 }
 
+/** The last request still being worked on, by actor. */
+const queues = new Map();
+
 /**
  * Register the GM-side listener. Safe to call on every client; only the single
  * active GM acts on a forwarded request.
@@ -264,6 +267,13 @@ export function registerGMBridge() {
   game.socket.on(FFG_SOCKET, async (data) => {
     if (data?.event !== APPLY_EVENT) return;
     if (game.user.id !== game.users.activeGM?.id) return;
+    // One request at a time for each actor: two that arrive together would both start from the same figures, or one would
+    // change an effect the other is just replacing. A request that hangs holds the next one up for five seconds at most.
+    const before = queues.get(data.actorUuid);
+    let finished;
+    const turn = new Promise((resolve) => (finished = resolve));
+    queues.set(data.actorUuid, turn);
+    if (before) await Promise.race([before, new Promise((resolve) => setTimeout(resolve, 5000))]);
     try {
       const actor = await fromUuid(data.actorUuid);
       if (!actor) return;
@@ -275,6 +285,9 @@ export function registerGMBridge() {
       }
     } catch (err) {
       CONFIG.logger?.warn?.("FFG GM bridge: failed to apply forwarded request", err);
+    } finally {
+      finished();
+      if (queues.get(data.actorUuid) === turn) queues.delete(data.actorUuid);
     }
   });
 }

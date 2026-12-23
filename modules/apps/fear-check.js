@@ -26,6 +26,7 @@ import ForcePoints from "../helpers/force-points.js";
 import TalentAutomation from "../helpers/talent-automation.js";
 import PcAbilities from "../helpers/pc-abilities.js";
 import TalentMystic from "../helpers/talent-mystic.js";
+import { fearAura } from "../helpers/force-rules.js";
 import { payDestiny } from "../helpers/talent-combat.js";
 import DestinySession from "../helpers/destiny-session.js";
 import { MARKER, applyStatusLocal, strainTrack } from "../helpers/status-effects.js";
@@ -280,9 +281,12 @@ export default class FearCheck extends ApplicationV2 {
     const skill = actor.system?.skills?.[request.skill] ? request.skill : SKILLS.find((key) => actor.system?.skills?.[key]) ?? request.skill;
     // Confidence makes a Discipline check against fear easier, before the dread upgrades it
     const confidence = TalentAutomation.confidence(actor, skill);
+    // Valor / Horrify's Buoy and Bane, from anybody near enough
+    const aura = fearAura(actor);
     const assemble = async (overrides) => {
       const assembled = await DiceHelpers.assemblePool({ actorData: actor.system, baseSkillKey: skill, overrides, baseDifficulty: Math.max(0, n(request.difficulty) - confidence) });
-      assembled.dicePool.upgradeDifficulty(n(request.upgrades));
+      assembled.dicePool.upgradeDifficulty(n(request.upgrades) + aura.difficulty);
+      if (aura.ability) assembled.dicePool.upgrade(aura.ability);
       assembled.dicePool.boost += n(request.boost) + boost;
       assembled.dicePool.setback += n(request.setback);
       return assembled;
@@ -297,7 +301,8 @@ export default class FearCheck extends ApplicationV2 {
       rolled.label ?? skill,
       { name: label, type: "skill" },
       game.i18n.format("SWFFG.FearCheck.Flavor", { source: fear?.label || game.i18n.localize("SWFFG.FearCheck.Title") }) +
-        (confidence ? ` ${game.i18n.format("SWFFG.TalentAutomation.Confidence", { count: confidence })}` : ""),
+        (confidence ? ` ${game.i18n.format("SWFFG.TalentAutomation.Confidence", { count: confidence })}` : "") +
+        aura.names.map((line) => ` (${line})`).join(""),
       undefined,
       {
         rollMode: request.rollMode,

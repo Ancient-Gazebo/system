@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `6.0.7`, compatibility minimum 14 /
+(`system.json`: id `starwarsffg`, version `6.0.8`, compatibility minimum 14 /
 verified `"14.371"` — **V14 only**; V13 support was dropped in 5.0.27). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -88,6 +88,8 @@ on purpose — they are not build output to be regenerated.
     `incomingCritRating` / `incomingCritRoll` / `healDifficulty`; Ion's `ionShielded` / `ionSlowBoot` / `ionReboot`; droid
     actor flags. An item counts only while `working` (equipped, not ion-disabled, not Major damage). Spend Results options also come from carried gear (`carriedGear`), never a cybernetic (`config.countsAsCybernetic`), which works only installed. The "next-dice" GM
     bridge op pushes a `scope: "next"` entry onto another player's actor.
+  - `helpers/signature-abilities.js` (signature ability cards on the Talents tab; `signature-text.js` reads cost, check, uses and duration from the
+    wording). `helpers/signature-dice.js` (changing rolled dice) is written but not used by anything yet.
   - `helpers/item-damage.js` — Minor / Moderate / Major on any item (5.0.26): `system.status` on weapons, armour and ship
     weapons, `flags.starwarsffg.itemDamage` on gear (the Crafting Wizard's older `flags.swffg-crafting.toolDamage` + name
     tag are read and migrated on the next write). Writes go through the "item-damage" GM bridge op, which allows only the
@@ -275,7 +277,11 @@ on purpose — they are not build output to be regenerated.
     (`ImportHelpers.attrKey`): one keyed any other way makes no Active Effect and does nothing; keys OggDude
     has no descriptor for are mapped in `extraModKey`, and `ImportHelpers.descriptor` words the "REMQUAL..." /
     "SUBQUAL..." ones. Importers of one phase run side by side: whatever looks another type up by key needs a later
-    phase than it, and a key is only unique within its file),
+    phase than it, and a key is only unique within its file.
+    A reworked specialization comes under a NEW OggDude key, so it is a new entry: copy-sync's `findReplaced` pairs it with the
+    old Items directory copy by `versionKey` (the name without its "(Respec...)" tail) and by which of the two the careers list;
+    `replaceCopies` swaps them, sheets are left alone (`awaitsCareers`: specializations imported without Careers, not swapped yet). `Library` works out where new entries go: the folder most of that
+    compendium's copies are in, with their default permission),
     `helpers/career-powers.js` (Career Powers, reSpec rules with table rulings: Force careers / specializations list
     powers in tables by NAME (`nameKey` drops "(Respec)" and punctuation), overridden per item by
     `flags.starwarsffg.careerPowers`. A createItem hook puts a free pick (`careerPowerPick`) on the owned career, and on a
@@ -343,7 +349,14 @@ on purpose — they are not build output to be regenerated.
     READ FROM ITS TEXT by `helpers/force-power-text.js`, never from its name, so a rewording in a data set changes the automation.
     Boxes a power covers (`visible === false`) are skipped. The card's record is `flags.starwarsffg.forceActivations`, its pips
     `forcePoints`; every write goes through `ForcePoints.process`, one at a time per card (a second is dropped). Committed upgrades are "talent-fp-..."
-    markers holding `flags.starwarsffg.dice`; symbols added to a check are `postRoll`), `apps/fear-check.js` (fear checks through roll requests;
+    markers holding `flags.starwarsffg.dice`; symbols added to a check are `postRoll`), what the powers DO (6.0.8): `helpers/force-effects.js`
+    (the engine: Apply buttons on the card, markers "talent-fx-..." with `flags.starwarsffg.forceFx`, the marker flags listed in its header, `asGM` for
+    writes a player may not make), `helpers/force-rules.js` (one function per power, keyed by its name; `commitment` for what committed dice do;
+    a power's numbers follow the activated upgrades by NAME, so a renamed upgrade needs a change here), `helpers/force-checks.js` (the checks powers
+    are combined with, and made-up attack weapons flagged `forceAttack`) and `helpers/force-talents.js` (talents that touch the Force, Talent
+    Automation toggle: tables `JOIN` / `SPENDS` / `CHECKS` / `ROLLS` / `COMMITS`, "tf-..." entries). These import each other in a circle: use nothing
+    imported at module scope; `connectRules()` runs at init. A lasting effect either has a lifetime, or `forceSustain` (the marker of the dice that
+    hold it), or `forceKeeps` (outlives the power). Requests through gm-bridge.js run one at a time per actor. `apps/fear-check.js` (fear checks through roll requests;
     penalties are encounter markers swept when the Encounter Recovery counter moves),
     `helpers/hazards.js` (falls, fire/acid/corrosive, suffocation, vacuum, drowning; turn-start ticks
     on the active GM), `helpers/talent-uses.js` (once per session/encounter/round talents, stamped

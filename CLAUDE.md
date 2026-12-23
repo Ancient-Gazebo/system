@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `6.0.0`, compatibility minimum 14 /
+(`system.json`: id `starwarsffg`, version `6.0.1`, compatibility minimum 14 /
 verified `"14.371"` — **V14 only**; V13 support was dropped in 5.0.27). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -95,6 +95,10 @@ on purpose — they are not build output to be regenerated.
     soak off for damaged armour and adds gear's setback / difficulty; `suppresses` (read by `ActiveEffectFFG#isSuppressed`)
     covers Major and a `sessionLock` item not paid for this session. The sheet's wrench badge calls
     `game.swffgCrafting.openRepair` when the module is there.
+  - `helpers/tree-show-more.js` - tree boxes (specialization, Force power, signature ability) are as tall as their text: give
+    nothing inside `.talent-grid` a fixed or percentage height. Texts over 18 measured lines are shortened behind Show More;
+    the opened boxes are kept on the sheet instance, and they are measured again when the grid's width changes
+    (`setPosition`, and a ResizeObserver for a tab being opened).
   - `helpers/weapon-ammo.js` - the rounds a weapon tracks (Enable Ammo): `system.ammo` on personal weapons, `flags.starwarsffg.ammo`
     on ship weapons (their model has no field). Go through `WeaponAmmo`, never `system.ammo` directly.
   - `helpers/creature-size.js` - `CreatureSize`: a creature's silhouette (sheet flag, else an ability named "Silhouette N", else the
@@ -135,7 +139,7 @@ on purpose — they are not build output to be regenerated.
     is read off the slot claims by `GmDestiny.moment`, never stored; rolls are paid for in the dialog's `onRolled`.
     Maneuvers go through `CharacterPilot.performManeuver(actor, action, {pay, ready})`, shared with the Pilot. Burn's and
     Ensnare's effects carry `flags.starwarsffg.quality`, so Ensnare can be told from any other Immobilized),
-    `helpers/flyns-echo.js` (house rule: a new session - Request Destiny Roll or the destiny tracker's
+    `helpers/flyns-echo.js` (house rule: a new session - the destiny tracker's
     Start New Session - rolls 1d10 against each Force-using PC's Force Presence and applies the Flyn's
     Echo statuses (ids `starwarsffg-pull-force-light/-dark`). They have NO changes and last until the next
     check with Force dice (`flags.starwarsffg.duration: "forcePower"`): `RollBuilderFFG#_effectivePool`

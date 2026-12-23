@@ -2215,11 +2215,11 @@ Hooks.once("ready", async () => {
   // nobody rolled (helpers/passed-dice.js).
   const sessionLimits = BondInvocation.enabled || DestinyReroll.enabled || TalentUses.enabled;
   const sessionTools = sessionLimits || FlynsEcho.enabled || SpendResults.enabled;
-  const startSession = async ({ notify = false } = {}) => {
+  const startSession = async () => {
     if (sessionLimits) await DestinySession.reset();
     await PassedDice.clear();
     if (FlynsEcho.enabled) await FlynsEcho.rollSession();
-    if (notify) ui.notifications.info(game.i18n.localize("SWFFG.DestinySession.NewSessionDone"));
+    ui.notifications.info(game.i18n.localize("SWFFG.DestinySession.NewSessionDone"));
   };
   // Ending an encounter that is not a combat: encounter talents, Flyn's Echo, strain recovery.
   const encounterTools = EncounterRecovery.endable;
@@ -2233,31 +2233,8 @@ Hooks.once("ready", async () => {
         new GroupManager().render(true);
       },
       minimumRole: CONST.USER_ROLES.GAMEMASTER,
-    },
-    {
-      name: game.i18n.localize("SWFFG.RequestDestinyRoll"),
-      icon: '<i class="fas fa-dice-d20"></i>',
-      callback: (li) => {
-        const messageText = `<button class="ffg-destiny-roll">${game.i18n.localize("SWFFG.DestinyPoolRoll")}</button>`;
-
-        new Map([...game.settings.settings].filter(([k, v]) => v.key.includes("destinyrollers"))).forEach((i) => {
-          game.settings.set(i.namespace, i.key, undefined);
-        });
-
-        CONFIG.FFG.DestinyGM = game.user.id;
-
-        ChatMessage.create({
-          user: game.user.id,
-          content: messageText,
-        });
-
-        // Rolling for destiny is how a session starts: bonds, Destiny Rerolls and session talents come
-        // back with it, and Flyn's Echo is rolled.
-        if (sessionTools) {
-          startSession().catch((err) => CONFIG.logger.warn("Failed to start a new destiny session", err));
-        }
-      },
-      minimumRole: CONST.USER_ROLES.GAMEMASTER,
+      // drawn to the left of the points; every other entry goes in the row under them
+      beside: true,
     },
     {
       name: game.i18n.localize("SWFFG.CriticalRoller.MenuEntry"),
@@ -2280,11 +2257,10 @@ Hooks.once("ready", async () => {
     });
   }
   if (sessionTools) {
-    // For tables that start a session without rolling for destiny.
     defaultDestinyMenu.push({
       name: game.i18n.localize("SWFFG.DestinySession.NewSession"),
       icon: '<i class="fa-solid fa-rotate-left"></i>',
-      callback: () => startSession({ notify: true }).catch((err) => CONFIG.logger.warn("Failed to start a new session", err)),
+      callback: () => startSession().catch((err) => CONFIG.logger.warn("Failed to start a new session", err)),
       minimumRole: CONST.USER_ROLES.GAMEMASTER,
     });
   }

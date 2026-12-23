@@ -8,7 +8,7 @@
  * The reroll is the same pool with the same added symbols (dice/reroll.js, shared with Reroll), less
  * any bond invoked on the old roll - that was paid for there. Paying and counting are shared with Bond
  * Invocations (helpers/destiny-session.js): a player's character spends a light side point, an NPC a
- * dark side one, and the GM's Request Destiny Roll starts a new session.
+ * dark side one, and the GM's Start New Session gives them back.
  *
  * The active GM does all of it - checks, rolls, pays, counts - so a reroll that is made is always paid
  * for, and nothing is paid for a reroll that failed. The new card is posted as the user who asked for

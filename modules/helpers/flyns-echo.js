@@ -15,8 +15,8 @@
  * Force power check, or a skill check combined with one. The roll dialog lays the pips over such a pool
  * ({@link FlynsEcho.layer}) and the roll uses the status up, so an ordinary check never touches it.
  *
- * The session's roll and results are one world setting, written by a GM. A new session (Request
- * Destiny Roll, or the destiny tracker's Start New Session) rolls again; a combat starting and the end
+ * The session's roll and results are one world setting, written by a GM. A new session (the
+ * destiny tracker's Start New Session) rolls again; a combat starting and the end
  * of an encounter (a fought combat ending, or the GM's End Encounter) give every character their echo
  * back.
  */

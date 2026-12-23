@@ -32,6 +32,15 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.1`
+* Changes:
+  * Destiny tracker: Roll Critical, GM Destiny, Start New Session and End Encounter now sit in a row under the Destiny Points instead of in a column beside them, so the tracker takes up less of the screen. The Group Manager button stays on the left.
+  * Request Destiny Roll is gone. Set the pool by hand: SHIFT+click adds a point and CTRL+click removes one. Start New Session does everything else the button did (session talents, bond invocations, Destiny Rerolls, Flyn's Echo).
+  * Starting a new session (Start New Session, under the Destiny Points) now gives once-per-encounter talents back too, also when the last encounter was never ended or its combat is still running. Everything else counted by the same encounter follows: the rising price of resisting Sunder, a weapon that ran out of ammunition, and items' once-per-encounter rules. The strain recovery and Medicine limits still wait for the encounter to end.
+  * Specialization, Force power and signature ability trees: every box is now as tall as its text, and the tree scrolls instead of each box, so nothing is cut off at the bottom. Only the longest texts (more than 18 lines) are shortened, with a Show More link that opens them. The text is slightly larger, the windows open wider, and a long upgrade name wraps instead of being cut ("Magnitude (Imp"). The name and cost on signature abilities are readable again.
+* Fixes:
+  * In a world where no session had ever been started, the first Bond Invocation or Destiny Reroll counted as a new session, and gave every character their once-per-session talents back.
+
 `6.0.0`
 * New:
   * Special Ammo (with FFG Star Wars Enhancements 3.1.4 and Crafting Wizard 0.5.36) no longer needs names typed into the weapon:

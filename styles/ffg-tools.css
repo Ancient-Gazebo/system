@@ -3635,3 +3635,44 @@ li.item.ffg-improvised-broken .ffg-improvised-badge {
   margin-left: 6px;
   color: #c0392b !important;
 }
+
+/* Destiny tracker (templates/ffg-destiny-tracker.html): the Group Manager button left of the points, the other
+   menu buttons in a row under them. !important, since the theme's older one-column rules are unlayered. */
+#destiny-tracker .swffg-destiny {
+  align-items: flex-start !important;
+  gap: 0.25rem;
+  height: auto !important;
+  min-width: 0 !important;
+}
+#destiny-tracker .swffg-destiny .group-manager {
+  position: static !important;
+  padding: 0.25rem 0 0 0 !important;
+}
+#destiny-tracker .ffg-destiny-pool {
+  display: flex;
+  justify-content: center;
+}
+/* the Default theme gives the points no width of their own */
+#destiny-tracker .ffg-destiny-pool .destiny-points {
+  min-width: 4rem;
+}
+#destiny-tracker .ffg-destiny-tools {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.3rem;
+  margin-top: 0.4rem;
+}
+#destiny-tracker .dropdown-content a {
+  display: flex !important;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  float: none !important;
+  width: 1.8rem !important;
+  height: 1.8rem;
+  margin: 0 !important;
+  padding: 0 !important;
+  line-height: 1;
+  pointer-events: auto;
+}

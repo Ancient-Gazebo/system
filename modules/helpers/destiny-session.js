@@ -5,8 +5,7 @@
  *
  * The record is one world setting, written only by a GM:
  *   { session, started, uses: { <actor uuid>: [{ kind, messageId, time, ... }] } }
- * A session starts when the GM requests a destiny roll - how an FFG session starts - or picks the
- * reset entry in the destiny tracker's menu.
+ * A session starts when the GM picks Start New Session under the points on the destiny tracker.
  *
  * Paying: a character some player owns spends a light side point and one no player owns a dark side
  * point; the point flips to the other side, as a flip on the destiny tracker does. The pool is a world
@@ -66,14 +65,16 @@ export default class DestinySession {
     const time = Date.now();
     const previous = Array.isArray(state.uses[actor.uuid]) ? state.uses[actor.uuid] : [];
     await game.settings.set("starwarsffg", STATE_SETTING, {
-      session: state.session ?? foundry.utils.randomID(),
+      // "first" is what every reader takes a world without a session for: a spend must not look like a new session
+      session: state.session ?? "first",
       started: state.started ?? time,
       uses: { ...state.uses, [actor.uuid]: [...previous, { ...entry, kind, time }] },
     });
   }
 
   /**
-   * Start a new session: every character's uses are back. GM only.
+   * Start a new session: every character's uses are back, once-per-encounter talents included (the session
+   * is part of their period, see TalentUses.period). GM only.
    * @param {object} [options]
    * @param {string} [options.notify]  text to show once it is done
    */

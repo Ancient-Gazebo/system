@@ -1072,37 +1072,77 @@ img {
   flex-wrap: nowrap;
   flex-direction: column;
   position: relative;
-  height: calc(100% - 15px);
-  max-height: calc(100% - 15px);
 }
 
+/* Tree boxes are as tall as their text: a row is as tall as its longest box, and the sheet scrolls
+   instead of each box. Nothing in here may have a fixed or percentage height, or text is cut off. */
 .starwarsffg .talent-grid .talent-tier-row {
-  flex: 1 0 16%;
+  flex: none;
   display: flex;
   flex-direction: row;
-  max-height: 20%;
+}
+
+.starwarsffg .talent-grid .talent-block:not(.talent-hidden) {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.starwarsffg .talent-grid .talent-background {
+  flex: 1 0 auto;
+  height: auto;
+  /* the cost and the icons are pinned to the foot of the box */
+  padding-bottom: 1.5rem;
 }
 
 .starwarsffg .talent-grid .talent-body {
-  height: calc(100% - 2rem);
-  overflow-y: hidden;
+  height: auto;
+  overflow: visible;
+}
+
+.starwarsffg.sheet.item .talent-grid .popout-editor {
+  height: auto;
+  overflow: visible;
+  overflow-wrap: break-word;
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.starwarsffg.sheet.item .talent-grid .popout-editor p {
+  line-height: inherit;
+}
+
+/* The longest texts are shortened (helpers/tree-show-more.js sets the height). */
+.starwarsffg.sheet.item .talent-grid .popout-editor.ffg-tree-short {
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 3rem), transparent);
+  mask-image: linear-gradient(to bottom, black calc(100% - 3rem), transparent);
+}
+
+.starwarsffg .talent-grid .ffg-tree-more {
+  display: block;
+  margin-top: 2px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: bold;
+  text-decoration: underline;
+  cursor: pointer;
 }
 
 .starwarsffg .talent-grid .talent-tier-row-label {
   flex: 0 0 30px;
   max-width: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 .starwarsffg .talent-grid .talent-tier-row-label .talent-tier-row-label-text {
-  transform: rotate(-90deg);
-  transform-origin: bottom right;
-  width: auto;
-  height: 1rem;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
   line-height: 1rem;
   text-align: center;
   font-size: 1.1rem;
-  margin-left: -6rem;
-  overflow: visible;
-  text-wrap: nowrap;
+  white-space: nowrap;
 }
 
 .starwarsffg .talent-grid .talent-tier-row .talent-body > input {
@@ -1215,17 +1255,63 @@ img {
   text-align: right;
 }
 
+.starwarsffg .talent-grid .talent-background .talent-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+}
+
 .starwarsffg .talent-grid .talent-background .talent-header div.talent-name {
-  position: absolute;
-  top: 5px;
-  right: 5px;
-  max-width: calc(100% - 25px);
-  line-height: 1rem;
+  flex: 1 1 0;
+  min-width: 0;
+  height: auto;
+  line-height: 1.1rem;
   font-size: 0.9rem;
   text-align: right;
-  white-space: nowrap;
-  overflow-x: auto;
-  overflow-y: hidden;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+/* An upgrade's name is typed in place. The hidden copy of it (::after) sizes the cell, so the field
+   is as tall as the wrapped name. */
+.starwarsffg .talent-grid .talent-header div.talent-name.ffg-tree-name {
+  display: grid;
+}
+
+.starwarsffg .talent-grid .talent-header .ffg-tree-name::after {
+  content: attr(data-name) " ";
+  visibility: hidden;
+}
+
+.starwarsffg .talent-grid .talent-header .ffg-tree-name::after,
+.starwarsffg .talent-grid .talent-header .ffg-tree-name textarea {
+  grid-area: 1 / 1;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  min-height: 0;
+  margin: 0;
+  padding: 1px 4px;
+  border: 0;
+  font: inherit;
+  line-height: inherit;
+  text-align: right;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+/* UI themes (Space Opera) put a border on every field that cannot be overridden: leave room for one. */
+.starwarsffg .talent-grid .talent-header .ffg-tree-name::after {
+  padding: 4px 7px;
+}
+
+.starwarsffg .talent-grid .talent-header .ffg-tree-name textarea {
+  height: 100%;
+  resize: none;
+  overflow: hidden;
+  color: white;
+  background: rgba(255, 255, 255, 0.12);
 }
 
 .starwarsffg .talent-background .talent-header div.talent-name span {
@@ -3883,13 +3969,7 @@ img {
   color: #0e4400;
 }
 
-/* The cost and the purchase/settings icons are pinned to the bottom of each upgrade box, and the
-   description ran underneath them, so the cost sat on top of its last line. Stop the description
-   above that strip (it scrolls), and give the basic power's cost a line of its own. */
-.starwarsffg .item-sheet-forcepower .talent-grid .talent-body {
-  height: calc(100% - 3rem);
-}
-
+/* The basic power's cost gets a line of its own. */
 .starwarsffg .item-sheet-forcepower .header-fields .talent-background {
   padding-bottom: calc(5px + 0.75rem);
 }
@@ -3910,10 +3990,6 @@ img {
   width: 100%;
   min-height: 2rem;
   position: relative;
-}
-
-.starwarsffg.sheet.item .item-sheet-specialization .talent-grid .popout-editor {
-  height: calc(100% - 1.3rem);
 }
 
 .starwarsffg .item-sheet-specialization {
@@ -4218,7 +4294,7 @@ img {
 }
 
 .starwarsffg .item-sheet-signatureability .talent-background .talent-header div input[type="text"] {
-  background-color: #fcadad;
+  background-color: #a01818;
 }
 
 .starwarsffg .item-sheet-signatureability .sheet-header .talent-header {
@@ -4254,8 +4330,8 @@ img {
   height: 0.75rem;
   padding: 0 0.25rem 0 0.5rem;
   font-size: 0.75rem;
-  background: #ddd;
-  color: rgba(0, 0, 0, 0.75);
+  background: #2e0505;
+  color: #f0dcdc;
   --notchSize: 0.5rem;
   -webkit-clip-path: polygon(0 0, var(--notchSize) 0%, calc(100% - var(--notchSize)) 0%, 100% var(--notchSize), 100% calc(100% - var(--notchSize)), calc(100% - var(--notchSize)) 100%, 0 100%, 0% calc(100% - var(--notchSize)));
   clip-path: polygon(0 0, var(--notchSize) 0%, calc(100% - var(--notchSize)) 0%, 100% var(--notchSize), 100% calc(100% - var(--notchSize)), calc(100% - var(--notchSize)) 100%, 0 100%, 0% calc(100% - var(--notchSize)));
@@ -4266,12 +4342,7 @@ img {
   height: 0.75rem;
   border: 0;
   background: rgba(0, 0, 0, 0);
-  color: #630000;
-}
-
-/* As on the Force power sheet: keep the description clear of the cost and icons at the box's foot. */
-.starwarsffg .item-sheet-signatureability .talent-grid .talent-body {
-  height: calc(100% - 3rem);
+  color: #ffffff;
 }
 
 .starwarsffg .item-sheet-signatureability .talent-modifiers {
@@ -4527,9 +4598,6 @@ img {
   font-size: 0.875rem;
 }
 
-.ffg-destiny-roll {
-  cursor: pointer;
-}
 .starwarsffg .skillsGrid.crew .dice-pool.crew {
   margin: 0;
 }

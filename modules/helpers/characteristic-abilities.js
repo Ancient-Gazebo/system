@@ -21,7 +21,7 @@
  *              for the next initiative; a Destiny Point: know a guy.
  *
  * The uses are in `flags.starwarsffg.characteristicUses` `{session, used, once, places}`, by the session id
- * Request Destiny Roll and Start New Session change (helpers/destiny-session.js).
+ * Start New Session changes (helpers/destiny-session.js).
  */
 import DestinySession from "./destiny-session.js";
 import TalentAutomation from "./talent-automation.js";

@@ -13,7 +13,7 @@
  *
  * The waiting grants are one world setting, written by the active GM only. A roller claims them over a
  * query before the dice are rolled, so two characters rolling at once cannot both use one grant. A new
- * session (Request Destiny Roll, or the destiny tracker's Start New Session) clears what is left.
+ * session (the destiny tracker's Start New Session) clears what is left.
  */
 import { DicePoolFFG } from "../dice/pool.js";
 import { NEXT_CHECK, statusLabel } from "./status-effects.js";

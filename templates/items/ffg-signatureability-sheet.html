@@ -74,7 +74,7 @@
         <div class="talent-background">
           <div class="talent-header">
             <div><input type="checkbox" name="data.upgrades.{{key}}.islearned" data-dtype="Boolean" {{#if upgrade.islearned }}checked{{else}} {{/if}}></div>
-            <div class="talent-name" data-name="{{upgrade.name}}"><input name="data.upgrades.{{key}}.name" type="text" value="{{upgrade.name}}" placeholder="{{localize 'SWFFG.SignatureAbilityUpgradeName'}}" /></div>
+            <div class="talent-name ffg-tree-name" data-name="{{upgrade.name}}"><textarea name="data.upgrades.{{key}}.name" rows="1" placeholder="{{localize 'SWFFG.SignatureAbilityUpgradeName'}}">{{upgrade.name}}</textarea></div>
           </div>
           <div class="talent-body">
             <div class="popout-editor" data-target="data.upgrades.{{key}}.description" data-value="data.upgrades.{{key}}.enrichedDescription" data-label="{{upgrade.name}}">

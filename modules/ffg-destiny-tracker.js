@@ -4,14 +4,15 @@ const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
 /**
  * The floating Destiny Tracker chrome widget: shows the light/dark destiny
- * pool, lets users flip points, and (for the GM) exposes the group-manager
- * menu. A native ApplicationV2 -- not a form. It is draggable by its body and
- * remembers its position per-user, and never closes via the UI.
+ * pool, lets users flip points, and shows the menu entries swffg-main passes in
+ * (the Group Manager beside the points, the others in a row under them). A native
+ * ApplicationV2 -- not a form. It is draggable by its body and remembers its
+ * position per-user, and never closes via the UI.
  *
  * Rendered exactly once at ready (`dTracker.render(true)` in swffg-main); the
  * pool display is updated in place by the dPool settings' onChange (which
  * rewrites #destinyLight/#destinyDark directly), not by re-rendering -- so the
- * one-time _onRender binding of socket / chat hooks below does not accumulate.
+ * one-time _onRender binding of the socket handler below does not accumulate.
  * @extends {ApplicationV2}
  */
 export default class DestinyTracker extends HandlebarsApplicationMixin(ApplicationV2) {
@@ -64,13 +65,18 @@ export default class DestinyTracker extends HandlebarsApplicationMixin(Applicati
     // shorter than the full one (e.g. a player who only sees the critical roller).
     this.visibleMenu = this.menu.filter((m) => game.user.hasRole(m.minimumRole) || !m.minimumRole);
 
+    // Entries marked `beside` stand to the left of the points, the rest in a row under them. `index` is
+    // the place in visibleMenu, whichever of the two lists an entry is drawn in.
+    const entries = this.visibleMenu.map((entry, index) => ({ ...entry, index }));
+
     // Return data
     return {
       destinyPool,
       destinyPoolLabel,
       isGM: game.user.isGM,
-      menu: this.visibleMenu,
-      // Whether to render the menu column at all - driven by what this user can actually see,
+      menuBeside: entries.filter((entry) => entry.beside),
+      menuBelow: entries.filter((entry) => !entry.beside),
+      // Whether there is any menu at all - driven by what this user can actually see,
       // not by isGM, so player-visible entries are not hidden behind a GM-only wrapper.
       hasMenu: this.visibleMenu.length > 0,
       theme: game.settings.get("starwarsffg", "dicetheme"),
@@ -204,27 +210,6 @@ export default class DestinyTracker extends HandlebarsApplicationMixin(Applicati
       });
     });
 
-    // handle previously created roll destiny chat messages
-    $(".ffg-destiny-roll").on("click", this.OnClickRollDestiny.bind(this));
-
-    // setup chat hook for destiny roll
-    Hooks.on("renderChatMessageHTML", (...args) => {
-      const html = args[1];
-      $(html).on("click", ".ffg-destiny-roll", this.OnClickRollDestiny.bind(this));
-    });
-
-    // setup socket handler for checking destiny roll
-    game.socket.on("system.starwarsffg", async (...args) => {
-      if (args[0]?.canIRollDestinyResponse === game.user.id && !game.user.isGM) {
-        if (!args[0]?.rolled) {
-          const roll = await this._rollDestiny();
-          await game.socket.emit("system.starwarsffg", { destiny: game.user.id, light: roll.ffg.light, dark: roll.ffg.dark });
-        } else {
-          ui.notifications.error(`${game.i18n.localize("SWFFG.DestinyAlreadyRolled")}`);
-        }
-      }
-    });
-
     if (game.user.isGM) {
       // socket handler for GM
       game.socket.on("system.starwarsffg", async (...args) => {
@@ -232,24 +217,6 @@ export default class DestinyTracker extends HandlebarsApplicationMixin(Applicati
         if (game.user.id !== game.users.activeGM?.id) {
           // limit rolling to a single GM
           return;
-        }
-        // Can user roll destiny? Or have they already rolled
-        if (args[0]?.canIRollDestiny) {
-          let rolled = false;
-
-          try {
-            rolled = await game.settings.get("starwarsffg", `destinyrollers${args[0]?.canIRollDestiny}`);
-          } catch (err) {
-            game.settings.register("starwarsffg", `destinyrollers${args[0].canIRollDestiny}`, {
-              name: "DestinyRoll",
-              scope: "client",
-              default: false,
-              config: false,
-              type: Boolean,
-            });
-          }
-
-          await game.socket.emit("system.starwarsffg", { canIRollDestinyResponse: args[0]?.canIRollDestiny, rolled });
         }
 
         // Handle user initiated destiny pool flips
@@ -264,25 +231,7 @@ export default class DestinyTracker extends HandlebarsApplicationMixin(Applicati
             dark: +dark - +args[0].pool.dark,
           };
 
-          // only allow one player flip at a time.
-          if (!this.destinyQueue.find((q) => q.id === args[0].destiny)) {
-            this.destinyQueue.push(request);
-          }
-        }
-
-        // Handle user report for initial Destiny roll
-        if (args[0]?.destiny) {
-          const request = {
-            id: args[0].destiny,
-            type: "destiny-roll",
-            light: args[0].light,
-            dark: args[0].dark,
-          };
-
-          // make sure only one player destiny roll is queued.
-          if (!this.destinyQueue.find((q) => q.id === args[0].destiny) && CONFIG.FFG.DestinyGM === game.user.id) {
-            this.destinyQueue.push(request);
-          }
+          this.destinyQueue.push(request);
         }
 
         if (!this.isRunningQueue) {
@@ -374,25 +323,6 @@ export default class DestinyTracker extends HandlebarsApplicationMixin(Applicati
     handle.addEventListener("pointercancel", onUp);
   }
 
-  // Click event for Roll Destiny Chat Message
-  async OnClickRollDestiny(event) {
-    event.preventDefault();
-    event.stopPropagation();
-    if (!game.user.isGM) {
-      await game.socket.emit("system.starwarsffg", { canIRollDestiny: game.user.id });
-    }
-
-    if (game.user.isGM) {
-      const roll = await this._rollDestiny();
-
-      const light = await game.settings.get("starwarsffg", "dPoolLight");
-      const dark = await game.settings.get("starwarsffg", "dPoolDark");
-
-      await game.settings.set("starwarsffg", "dPoolLight", light + roll.ffg.light);
-      await game.settings.set("starwarsffg", "dPoolDark", dark + roll.ffg.dark);
-    }
-  }
-
   async _processDestinyRequests() {
     CONFIG.logger.debug(`Processing ${this.destinyQueue.length} Destiny Requests`);
 
@@ -404,12 +334,6 @@ export default class DestinyTracker extends HandlebarsApplicationMixin(Applicati
       const dark = await game.settings.get("starwarsffg", "dPoolDark");
 
       switch (request.type) {
-        case "destiny-roll": {
-          game.settings.set("starwarsffg", `destinyrollers${request.id}`, true);
-          await game.settings.set("starwarsffg", "dPoolLight", light + request.light);
-          await game.settings.set("starwarsffg", "dPoolDark", dark + request.dark);
-          break;
-        }
         case "destiny-flip": {
           await game.settings.set("starwarsffg", "dPoolLight", light - request.light);
           game.settings.set("starwarsffg", "dPoolDark", dark - request.dark);
@@ -420,19 +344,5 @@ export default class DestinyTracker extends HandlebarsApplicationMixin(Applicati
 
     CONFIG.logger.debug(`Done Processing Destiny Requests`);
     this.isRunningQueue = false;
-  }
-
-  async _rollDestiny() {
-    const pool = new DicePoolFFG({
-      force: 1,
-    });
-
-    const roll = new game.ffg.RollFFG(pool.renderDiceExpression());
-    await roll.toMessage({
-      user: game.user.id,
-      flavor: `${game.i18n.localize("SWFFG.Rolling")} ${game.i18n.localize("SWFFG.DestinyPool")}...`,
-    });
-
-    return roll;
   }
 }

@@ -23,6 +23,7 @@ import CreatureSize from "../helpers/creature-size.js";
 import CareerPowers from "../helpers/career-powers.js";
 import { antiVehicleByName } from "../helpers/apply-damage.js";
 import SpecialAmmo from "../integrations/special-ammo.js";
+import TreeShowMore from "../helpers/tree-show-more.js";
 
 /**
  * The system's Item sheet - native ApplicationV2 DocumentSheetV2 (via the
@@ -151,6 +152,7 @@ export class ItemSheetFFG extends FFGDocumentSheet {
   /** @override */
   setPosition(position = {}) {
     const result = super.setPosition(position);
+    TreeShowMore.onResize(this);
     // Remember user-driven resizes so subsequent re-renders (e.g. editing a custom modifier's
     // type/target/value, which re-runs getData) don't snap the sheet back to its hardcoded
     // per-type default size. getData restores from these values. Guarded on `this.rendered` so
@@ -347,7 +349,7 @@ export class ItemSheetFFG extends FFGDocumentSheet {
         this.position.height = 500;
         break;
       case "forcepower":
-        this.position.width = 720;
+        this.position.width = 900;
         this.position.height = 840;
         data.isReadOnly = false;
         if (!this.options.editable) {
@@ -386,7 +388,7 @@ export class ItemSheetFFG extends FFGDocumentSheet {
         }
         break;
       case "specialization":
-        this.position.width = 850;
+        this.position.width = 1000;
         this.position.height = 1005;
         data.isReadOnly = false;
         if (!this.options.editable) {
@@ -505,8 +507,8 @@ export class ItemSheetFFG extends FFGDocumentSheet {
         }
         break;
       case "signatureability": {
-        this.position.width = 720;
-        this.position.height = 545;
+        this.position.width = 900;
+        this.position.height = 700;
         data.data.isReadOnly = false;
         if (!this.options.editable) {
           data.data.isEditing = false;
@@ -751,6 +753,10 @@ export class ItemSheetFFG extends FFGDocumentSheet {
   /** @override */
   activateListeners(html) {
     super.activateListeners(html);
+    if (["specialization", "forcepower", "signatureability"].includes(this.object.type)) {
+      TreeShowMore.activate(this, html[0]);
+    }
+
     html.find(".ffg-purchase").click(async (ev) => {
       if(this.actor && !this.actor?.verifyEditModeIsNotEnabled()) return;
       await this._handleItemBuy(ev)
@@ -1038,6 +1044,17 @@ export class ItemSheetFFG extends FFGDocumentSheet {
       } else if ($valueInput.attr('type') === 'checkbox') {
         $valueInput.replaceWith(`<input name="${valueName}" type="number" class="modvalue" value="0" data-attr-key="${$valueInput.data('attr-key')}">`);
       }
+    });
+
+    // An upgrade's name is a textarea only so that a long one can wrap: it stays one line of text.
+    html.find(".ffg-tree-name textarea").on("keydown", (event) => {
+      if (event.key !== "Enter") return;
+      event.preventDefault();
+      event.currentTarget.blur();
+    }).on("input", (event) => {
+      const field = event.currentTarget;
+      if (/[\r\n]/.test(field.value)) field.value = field.value.replace(/\s*[\r\n]+\s*/g, " ");
+      field.parentElement.dataset.name = field.value; // the hidden copy that sizes the field
     });
 
     if (["signatureability"].includes(this.object.type)) {

@@ -1,20 +1,32 @@
 <form autocomplete="off" onsubmit="event.preventDefault();">
   <div class="swffg-destiny-container">
-    {{!-- The menu column is gated on hasMenu (does THIS user have any entries after the role
-          filter in _prepareContext) rather than on isGM, so player-visible entries such as the
-          critical roller actually render for players. --}}
+    {{!-- Both menus hold what THIS user may see after the role filter in _prepareContext, not what a
+          GM sees, so player-visible entries such as the critical roller render for players. --}}
     <div class="swffg-destiny {{#if hasMenu}}swffg-groupmanager{{/if}}" title="{{localize 'SWFFG.DestinyTrackerHint'}}">
-      {{#if hasMenu}}
+      {{#if menuBeside.length}}
       <section id="destinyMenu" class="group-manager">
         <div class="dropdown-content">
-          {{#each menu as |item id|}}
-          <a href="#" data-value="{{id}}" title="{{item.name}}">{{{item.icon}}}</a>
+          {{#each menuBeside as |item|}}
+          <a href="#" data-value="{{item.index}}" title="{{item.name}}">{{{item.icon}}}</a>
           {{/each}}
         </div>
       </section>
       {{/if}}
-      <section id="destinyLight" class="destiny-points {{#if hasMenu}}display-menu{{/if}} theme-{{ this.theme }}" data-value="${destinyPool.light}" data-group="dPoolLight">{{destinyPool.light}}<span>{{localize destinyPoolLabel.light }}</span></section>
-      <section id="destinyDark" class="destiny-points theme-{{ this.theme }}" data-value="${destinyPool.dark}" data-group="dPoolDark">{{destinyPool.dark}}<span>{{localize destinyPoolLabel.dark }}</span></section>
+      <div class="ffg-destiny-main">
+        <div class="ffg-destiny-pool">
+          <section id="destinyLight" class="destiny-points theme-{{ this.theme }}" data-value="${destinyPool.light}" data-group="dPoolLight">{{destinyPool.light}}<span>{{localize destinyPoolLabel.light }}</span></section>
+          <section id="destinyDark" class="destiny-points theme-{{ this.theme }}" data-value="${destinyPool.dark}" data-group="dPoolDark">{{destinyPool.dark}}<span>{{localize destinyPoolLabel.dark }}</span></section>
+        </div>
+        {{#if menuBelow.length}}
+        <section class="ffg-destiny-tools">
+          <div class="dropdown-content">
+            {{#each menuBelow as |item|}}
+            <a href="#" data-value="{{item.index}}" title="{{item.name}}">{{{item.icon}}}</a>
+            {{/each}}
+          </div>
+        </section>
+        {{/if}}
+      </div>
     </div>
   </div>
 </form>

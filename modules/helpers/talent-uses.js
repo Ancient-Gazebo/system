@@ -4,9 +4,9 @@
  * The limit is read from the talent's own text, so it follows whatever data set the world imported.
  * Each such talent gets a Use button on the character's talent list (and in the Character Pilot);
  * using it posts a card and marks it used until the period is over:
- *   - session:   until the GM starts a new session (Request Destiny Roll, or the destiny tracker's reset)
+ *   - session:   until the GM starts a new session (the destiny tracker's Start New Session)
  *   - encounter: until the combat ends, or the GM ends a narrative encounter (the Encounter Recovery
- *                counter moves on)
+ *                counter moves on), or a new session starts
  *   - round:     until the next round of the current combat (always free outside combat)
  *   - turn:      until the next turn, anyone's (only through code, for out-of-turn talents; free outside combat)
  * The mark is a stamp of the period on the actor (`flags.starwarsffg.talentUses`), so nothing has to be
@@ -54,7 +54,8 @@ export default class TalentUses {
 
   /** @returns {?string} the current period of a kind; null when it never runs out (a round out of combat) */
   static period(kind) {
-    if (kind === "session") return `s:${DestinySession.state().session ?? "first"}`;
+    const session = DestinySession.state().session ?? "first";
+    if (kind === "session") return `s:${session}`;
     if (kind === "encounter") {
       let counter = 1;
       try {
@@ -63,8 +64,9 @@ export default class TalentUses {
         counter = 1;
       }
       const combat = activeCombat();
-      // a running combat is its own encounter even when the counter is not being moved on
-      return combat?.started ? `c:${combat.id}` : `e:${counter}`;
+      // a running combat is its own encounter even when the counter is not being moved on; the session is part
+      // of the stamp, so a new one gives encounter uses back even when nobody ended the last encounter
+      return `${combat?.started ? `c:${combat.id}` : `e:${counter}`}:${session}`;
     }
     const combat = activeCombat();
     // "turn": any combatant's turn (out-of-turn talents such as Rebuke); always free outside combat

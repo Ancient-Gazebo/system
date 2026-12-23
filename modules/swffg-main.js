@@ -70,6 +70,7 @@ import { repairCriticalTables, setupCriticalTables } from "./helpers/crit-tables
 import { registerGlitchSmithIntegration } from "./integrations/glitchsmith.js";
 import { registerAutoAnimationsShim } from "./integrations/autoanimations.js";
 import { registerCinematicCutInsShim } from "./integrations/cinematic-cut-ins.js";
+import { registerRipperAbstractionShim } from "./integrations/ripper-system-abstraction.js";
 import { registerChromiumAudioFix } from "./helpers/chromium-audio-fix.js";
 import { registerProseMirrorTypingFix } from "./helpers/prosemirror-typing-fix.js";
 import { registerSidebarFreezeFix } from "./helpers/sidebar-freeze-fix.js";
@@ -185,6 +186,7 @@ Hooks.once("init", async function () {
   // Stop Cinematic Cut-ins replaying Turn Start cut-ins on every combat update (runs at
   // ready; no-op if the module is absent).
   registerCinematicCutInsShim();
+  registerRipperAbstractionShim();
 
   // Chromium sticks at the end of some audio buffers (no loop, no `ended`); trim those by a frame.
   registerChromiumAudioFix();

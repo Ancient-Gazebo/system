@@ -30,6 +30,7 @@ export default class TemplateHelpers {
       "systems/starwarsffg/templates/parts/actor/ffg-talents.html",
       "systems/starwarsffg/templates/parts/actor/ffg-abilities.html",
       "systems/starwarsffg/templates/parts/actor/ffg-forcepowers.html",
+      "systems/starwarsffg/templates/parts/actor/ffg-force-tab.html",
       "systems/starwarsffg/templates/parts/actor/ffg-criticalinjury.html",
       "systems/starwarsffg/templates/parts/shared/ffg-block.html",
       "systems/starwarsffg/templates/parts/actor/ffg-signatureability.html",

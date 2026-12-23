@@ -32,6 +32,24 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.6`
+* New: Force powers have a tab of their own on the sheet.
+  * The Force tab appears once a character has a Force Rating of 1 or higher, on every character and NPC sheet. Until then the Talents tab only names the powers.
+  * Each power is a card that folds open. Its learned upgrades are grouped by how they are used (Spend, Commit, Always On) and show their cost; click one to read it.
+  * Send to Chat posts a single upgrade or the basic power, from the open upgrade or by right-clicking it.
+  * Upgrades that commit Force dice can be committed and ended from the tab. Raised characteristics and upgraded skills are applied while the dice stay committed. Taking the power off the sheet gives its dice back.
+* New: activate a power's upgrades from its roll card (part of Use Force Points in Table Tools).
+  * The card lists the basic power and the learned upgrades with their costs. Activating one spends the pips, strain, Conflict, Destiny Point or Force dice its text asks for, and shows its text on the card.
+  * Pips of the other side still cost strain and Conflict. Upgrades limited to once per round, encounter or session are remembered.
+  * Buttons on the card heal or inflict wounds and strain and immobilize targets where the text says so. Successes and advantages an upgrade adds are written into the check.
+  * On a skill check with Force dice in it, choose which power the pips are for.
+  * Undo gives back what an activation cost, except a Destiny Point, and does not reverse wounds, strain or Immobilized already applied to targets.
+* Fixes (money: some places still used the old Credits field, which has been empty since money became Glass):
+  * Repairing a damaged item without the Crafting Wizard takes the parts' cost from the owner's Glass.
+  * A character imported from OggDude gets their credits as Glass.
+  * A character with old credits left over got them back whenever they spent their last Glass.
+  * Simple Quest's shops, loot and containers use the character's Glass.
+
 `6.0.5`
 * New, with Talent Automation on (the new Mystic specializations' talents, found by name):
   * Character Pilot: Close Confidant, Strong Roots, Doomed To Fail, Overwhelming Visions, Nature's Balance, Power From Beyond, Primal Wrath, Spiritual Weapon, Sphere of Influence and Naturopath (Improved), with their higher versions. Primal Wrath is also offered on the card after Apply Damage, and Naturopath (Improved) after a Medicine check.

@@ -1,0 +1,71 @@
+{{!-- The Force tab: the Force dice, and each power as a card. Data: ForcePowers.sheetData (helpers/force-powers.js).
+      The dice are steppers, not inputs: the Skills tab already holds the inputs of the same name. --}}
+<div class="ffg-force-tab">
+  <div class="ffg-force-bar">
+    <span class="ffg-force-bar-label">{{localize "SWFFG.PowerCards.Dice.Label"}}</span>
+    <span class="ffg-force-diamonds">{{#each forceTab.dice.list}}<i class="fa-solid fa-diamond{{#unless free}} committed{{/unless}}"></i>{{/each}}</span>
+    <span class="ffg-force-bar-count">{{forceTab.dice.label}}</span>
+    {{#if forceTab.owner}}
+    <span class="ffg-force-bar-controls">
+      <button type="button" class="ffg-force-step" data-dir="1" {{#unless forceTab.dice.plus}}disabled{{/unless}} title="{{localize 'SWFFG.PowerCards.Dice.CommitTip'}}">{{localize "SWFFG.PowerCards.Dice.Commit"}}</button>
+      <button type="button" class="ffg-force-step" data-dir="-1" {{#unless forceTab.dice.minus}}disabled{{/unless}} title="{{localize 'SWFFG.PowerCards.Dice.ReleaseTip'}}">{{localize "SWFFG.PowerCards.Dice.Release"}}</button>
+      <button type="button" class="ffg2-force-roll" title="{{localize 'SWFFG.RollForceDice'}}"><i class="fas fa-dice-d20"></i> {{localize "SWFFG.PowerCards.Dice.Roll"}}</button>
+    </span>
+    {{/if}}
+  </div>
+
+  {{#unless forceTab.powers}}<p class="ffg-force-empty">{{localize "SWFFG.PowerCards.Empty"}}</p>{{/unless}}
+
+  {{#each forceTab.powers}}
+  <section class="item ffg-force-power{{#if open}} open{{/if}}" data-item-id="{{id}}">
+    <header class="ffg-force-head" data-item-id="{{id}}" data-item-name="{{name}}" role="button" tabindex="0" aria-expanded="{{#if open}}true{{else}}false{{/if}}">
+      <i class="fa-solid fa-chevron-right ffg-force-caret"></i>
+      <span class="ffg-force-name">{{name}}</span>
+      <span class="ffg-force-count">{{count}}</span>
+      <span class="ffg-force-controls">
+        <a class="item-control item-fp" title="{{localize 'SWFFG.PowerCards.RollPower'}}"><i class="fas fa-dice-d20"></i></a>
+        <a class="item-control ffg-force-send" data-upgrade-key="basic" title="{{localize 'SWFFG.PowerCards.SendBasic'}}"><i class="far fa-comment"></i></a>
+        <a class="item-control item-edit" title="{{localize 'SWFFG.PowerCards.OpenPower'}}"><i class="fas fa-edit"></i></a>
+        <a class="item-control item-refund-fp" title="{{localize 'SWFFG.Actors.Sheets.Refund.Tooltip'}}"><i class="fa-regular fa-circle-down"></i></a>
+        <a class="item-control item-delete" title="{{localize 'SWFFG.PowerCards.DeletePower'}}"><i class="fas fa-trash"></i></a>
+      </span>
+    </header>
+    <div class="ffg-force-body">
+      <div class="ffg-force-basic" data-upgrade-key="{{basic.key}}">
+        <div class="ffg-force-basic-text">{{{basic.html}}}</div>
+        {{#if (or basic.commit basic.active)}}
+        <div class="ffg-force-actions">
+          {{#if basic.commit}}<button type="button" class="ffg-force-commit">{{{basic.cost}}} {{localize "SWFFG.PowerCards.CommitButton"}}</button>{{/if}}
+          {{#if basic.active}}<button type="button" class="ffg-force-end">{{localize "SWFFG.PowerCards.EndButton"}}</button>{{/if}}
+        </div>
+        {{/if}}
+      </div>
+      {{#each groups}}
+      <div class="ffg-force-group">
+        <span class="ffg-force-group-label">{{label}}</span>
+        <span class="ffg-force-group-chips">
+          {{#each chips}}
+          <button type="button" class="ffg-force-upgrade {{group}}{{#if open}} open{{/if}}{{#if active}} active{{/if}}" data-item-id="{{../../id}}" data-upgrade-key="{{key}}" aria-expanded="{{#if open}}true{{else}}false{{/if}}">{{name}}{{#if rank}} ×{{rank}}{{/if}}{{#if cost}} {{{cost}}}{{/if}}</button>
+          {{/each}}
+        </span>
+      </div>
+      {{#each chips}}
+      <div class="ffg-force-text{{#if open}} open{{/if}}" data-upgrade-key="{{key}}">
+        <div class="ffg-force-text-head">
+          <strong>{{name}}</strong>
+          <a class="ffg-force-send" title="{{localize 'SWFFG.SendToChat'}}"><i class="far fa-comment"></i> {{localize "SWFFG.SendToChat"}}</a>
+        </div>
+        <div>{{{html}}}</div>
+        {{#if (or commit active)}}
+        <div class="ffg-force-actions">
+          {{#if commit}}<button type="button" class="ffg-force-commit">{{{cost}}} {{localize "SWFFG.PowerCards.CommitButton"}}</button>{{/if}}
+          {{#if active}}<button type="button" class="ffg-force-end">{{localize "SWFFG.PowerCards.EndButton"}}</button>{{/if}}
+        </div>
+        {{/if}}
+      </div>
+      {{/each}}
+      {{/each}}
+    </div>
+  </section>
+  {{/each}}
+</div>

@@ -1587,7 +1587,7 @@ export default class ImportHelpers {
         }
       }
 
-      character.data.stats.credits.value = parseInt(characterData.Character.Credits, 10);
+      character.data.currency = { [CONFIG.FFG?.defaultCurrency ?? "glass"]: parseInt(characterData.Character.Credits, 10) || 0 };
       character.data.experience = {
         total: parseInt(characterData.Character.Experience.ExperienceRanks.StartingRanks ?? 0, 10) + parseInt(characterData.Character.Experience.ExperienceRanks.SpeciesRanks ?? 0, 10) + parseInt(characterData.Character.Experience.ExperienceRanks.PurchasedRanks ?? 0, 10),
         available: parseInt(characterData.Character.Experience.ExperienceRanks.StartingRanks ?? 0, 10) + parseInt(characterData.Character.Experience.ExperienceRanks.SpeciesRanks ?? 0, 10) + parseInt(characterData.Character.Experience.ExperienceRanks.PurchasedRanks ?? 0, 10) - parseInt(characterData.Character.Experience.UsedExperience ?? 0, 10),

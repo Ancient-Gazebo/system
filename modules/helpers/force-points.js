@@ -13,10 +13,15 @@
  * Alignment effect, or when the box in the dialog says so (remembered on the actor as
  * `flags.starwarsffg.forceSide`).
  *
+ * The same strip offers the upgrades of the Force power rolled (or, on a combined check, of one the user picks):
+ * activating one spends its pips, see helpers/force-powers.js. Those requests come through `request` / `process`
+ * here too, so they wait for the same lock and count the same pips.
+ *
  * What was used is recorded on the roll message (`flags.starwarsffg.forcePoints`), so a pip can never
  * be used twice. Strain and Conflict go through the GM bridge when the player does not own the actor,
  * and the record through the active GM when the player does not own the message.
  */
+import ForcePowers from "./force-powers.js";
 import PcAbilities from "./pc-abilities.js";
 import PopoutEditor from "../popout-editor.js";
 import { applyToTargetActor } from "./gm-bridge.js";
@@ -146,17 +151,18 @@ export default class ForcePoints {
       ${usedText}
       ${canUse ? `<button type="button" class="ffg-force-use"><i class="fa-solid fa-jedi"></i> ${loc("SWFFG.ForcePoints.Button")}</button>` : ""}`;
     content.append(strip);
+    ForcePowers.decorate(strip, message, actor);
   }
 
   /** The strip's button, handled once for the page (a roll card's own listeners are unreliable). */
   static _onClick(event) {
-    const button = typeof event.target?.closest === "function" ? event.target.closest(BUTTON) : null;
-    if (!button) return;
-    const message = game.messages?.get(button.closest("[data-message-id]")?.dataset.messageId);
+    const strip = typeof event.target?.closest === "function" ? event.target.closest(`.${STRIP}`) : null;
+    const message = strip ? game.messages?.get(strip.closest("[data-message-id]")?.dataset.messageId) : null;
     if (!message) return;
+    if (event.target.closest(BUTTON)) ForcePoints.open(message);
+    else if (!ForcePowers.onClick(event, message)) return;
     event.preventDefault();
     event.stopPropagation();
-    ForcePoints.open(message);
   }
 
   /* -------------------------------------------- */
@@ -244,6 +250,7 @@ export default class ForcePoints {
     if (this._locks.has(message.id)) return;
     this._locks.add(message.id);
     try {
+      if (request.activation || request.undo || request.note) return await ForcePowers.process(request, message, actor, user);
       const remaining = this.remaining(message);
       const light = Math.min(n(request.light), remaining.light);
       const dark = Math.min(n(request.dark), remaining.dark);
@@ -302,8 +309,13 @@ export default class ForcePoints {
 
   /** Socket, and the page-wide button listener. Call once, at ready. */
   static register() {
-    document.addEventListener("click", (event) => this._onClick(event), { capture: true });
-    Hooks.on("openDetachedWindow", (_id, win) => win?.document?.addEventListener("click", (event) => this._onClick(event), { capture: true }));
+    const listen = (doc) => {
+      doc?.addEventListener("click", (event) => this._onClick(event), { capture: true });
+      doc?.addEventListener("change", (event) => ForcePowers.onChange(event), { capture: true });
+    };
+    listen(document);
+    Hooks.on("openDetachedWindow", (_id, win) => listen(win?.document));
+    ForcePowers.register();
     game.socket.on(SOCKET, async (data) => {
       if (data?.event === REQUEST_EVENT) {
         if (game.users.activeGM?.isSelf) await this.process(data.request);

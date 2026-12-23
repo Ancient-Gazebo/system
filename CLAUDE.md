@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `6.0.5`, compatibility minimum 14 /
+(`system.json`: id `starwarsffg`, version `6.0.6`, compatibility minimum 14 /
 verified `"14.371"` — **V14 only**; V13 support was dropped in 5.0.27). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -337,7 +337,12 @@ on purpose — they are not build output to be regenerated.
     From the rulebooks (4.0.29): `helpers/attack-modifiers.js` (engaged / prone / Concealed /
     silhouette modifiers on personal attacks, and ship weapon difficulty by silhouette, folded into
     the range check's notice), `helpers/force-points.js` (Use Force Points on roll cards: strain and
-    Conflict, no Destiny flip - house rule), `apps/fear-check.js` (fear checks through roll requests;
+    Conflict, no Destiny flip - house rule), `helpers/force-powers.js` (6.0.6: the sheet's Force tab, shown at Force Rating 1+,
+    and activating a power's upgrades from its roll card, under the same Force Points toggle. What an upgrade costs and does is
+    READ FROM ITS TEXT by `helpers/force-power-text.js`, never from its name, so a rewording in a data set changes the automation.
+    Boxes a power covers (`visible === false`) are skipped. The card's record is `flags.starwarsffg.forceActivations`, its pips
+    `forcePoints`; every write goes through `ForcePoints.process`, one at a time per card (a second is dropped). Committed upgrades are "talent-fp-..."
+    markers holding `flags.starwarsffg.dice`; symbols added to a check are `postRoll`), `apps/fear-check.js` (fear checks through roll requests;
     penalties are encounter markers swept when the Encounter Recovery counter moves),
     `helpers/hazards.js` (falls, fire/acid/corrosive, suffocation, vacuum, drowning; turn-start ticks
     on the active GM), `helpers/talent-uses.js` (once per session/encounter/round talents, stamped
@@ -457,6 +462,9 @@ npx eslint modules
 - **Never read `game.*` at module scope.** Modules are imported before `game` is
   populated; a module-level `game.release`/`game.settings` read throws during
   init and takes the whole system down. Evaluate lazily inside a function.
+- **Money is `system.currency` (Glass), through `CurrencyManager`** (helpers/currency.js, `game.ffg.CurrencyManager`).
+  `system.stats.credits` is still in the model but always 0; code reading it told everybody they had no money.
+  `integrations/ripper-system-abstraction.js` points Simple Quest's library at the right place.
 - **`system.experience.available` is the BASE value.** Purchases subtract from it
   via Active Effects, so it is not what the XP box shows. Edit mode suspends
   those effects, so reading it there is base too. XP log entries record the

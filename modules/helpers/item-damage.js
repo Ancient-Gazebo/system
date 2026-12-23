@@ -20,6 +20,7 @@
  * tag, and its harm in `flags.swffg-crafting.onDamage`: both are read, and the next damage or repair moves the item over.
  */
 import { characteristicDiceFields } from "../config/ffg-modifiers.js";
+import CurrencyManager from "./currency.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { escapeHTML } from "./html.js";
 
@@ -149,7 +150,7 @@ export default class ItemDamage {
     await this._card(actor, [game.i18n.format("SWFFG.ItemDamage.Calibration", { name: actor.name, n: wounds, item: item.name })]);
   }
 
-  /** What repairing costs: the check's difficulty, the credits, the time change. */
+  /** What repairing costs: the check's difficulty, the money, the time change. */
   static repairInfo(item) {
     const step = this.step(item);
     if (step === "None") return null;
@@ -327,7 +328,7 @@ export default class ItemDamage {
     if (!buttons.length) return ui.notifications.warn(game.i18n.localize("SWFFG.ItemDamage.NoRepairer"));
     const choice = await DialogV2.wait({
       window: { title: game.i18n.format("SWFFG.ItemDamage.RepairTitle", { item: item.name }) },
-      content: `<p>${escapeHTML(game.i18n.format("SWFFG.ItemDamage.RepairHint", { step: this.label(info.step), difficulty: info.difficulty, cost: info.cost }))}</p>`
+      content: `<p>${escapeHTML(game.i18n.format("SWFFG.ItemDamage.RepairHint", { step: this.label(info.step), difficulty: info.difficulty, cost: CurrencyManager.format(info.cost) }))}</p>`
         + (options ? `<div class="form-group"><label>${escapeHTML(game.i18n.localize("SWFFG.ItemDamage.Who"))}</label><select name="repairer">${options}</select></div>` : ""),
       buttons,
       rejectClose: false,
@@ -396,7 +397,7 @@ export default class ItemDamage {
   }
 
   /**
-   * Repair with a check: the repairer's Mechanics at the repair's difficulty; a success repairs and the credits are paid by
+   * Repair with a check: the repairer's Mechanics at the repair's difficulty; a success repairs and the parts are paid by
    * the item's owner (the repairer pays nothing). The roll's callback is handed `{success, message}`.
    */
   static async repairCheck(item, repairer, { onDone = null, pay = true } = {}) {
@@ -420,10 +421,12 @@ export default class ItemDamage {
           if (success) {
             await this.repair(item);
             lines.push(game.i18n.format("SWFFG.ItemDamage.Repaired", { item: item.name, name: repairer.name }));
-            const credits = Number(owner?.system?.stats?.credits?.value);
-            if (pay && info.cost && owner?.isOwner && Number.isFinite(credits)) {
-              await owner.update({ "system.stats.credits.value": Math.max(0, credits - info.cost) });
-              lines.push(game.i18n.format("SWFFG.ItemDamage.Paid", { name: owner.name, cost: info.cost }));
+            // what the owner has on the sheet, when it is less than the parts cost (vehicles have no money)
+            const cost = pay && owner?.isOwner && owner.system?.currency
+              ? Math.min(info.cost, Math.floor(CurrencyManager.totalValue(owner) + 1e-9)) : 0;
+            if (cost > 0) {
+              await CurrencyManager.deduct(owner, cost);
+              lines.push(game.i18n.format("SWFFG.ItemDamage.Paid", { name: owner.name, cost: CurrencyManager.format(cost) }));
             }
           } else lines.push(game.i18n.format("SWFFG.ItemDamage.RepairFailed", { item: item.name, name: repairer.name }));
           await this._card(owner, lines);

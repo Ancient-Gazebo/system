@@ -55,6 +55,7 @@ import { rollSpeaker } from "../helpers/roll-speaker.js";
 import CreatureSize from "../helpers/creature-size.js";
 import { skillKeyIn } from "../helpers/skill-keys.js";
 import CareerPowers from "../helpers/career-powers.js";
+import ForcePowers from "../helpers/force-powers.js";
 
 export class ActorSheetFFG extends FFGActorSheet {
   constructor(...args) {
@@ -713,6 +714,8 @@ export class ActorSheetFFG extends FFGActorSheet {
     // semantics as the header's force power pill row.
     const forcePoolFlag = this.actor.flags?.starwarsffg?.config?.enableForcePool;
     data.forcePoolEnabled = forcePoolFlag === undefined || forcePoolFlag === true;
+    // the Force tab, drawn with a Force Rating of 1 or more (helpers/force-powers.js)
+    data.forceTab = ForcePowers.sheetData(this, data.forcePoolEnabled);
 
     // Silhouette, and a ridden creature's speed and handling (helpers/creature-size.js)
     data.creature = CreatureSize.sheetData(this.actor);
@@ -743,6 +746,7 @@ export class ActorSheetFFG extends FFGActorSheet {
     const htmlElement = html.get(0);
     // the ammo loaded in each weapon, under its name (integrations/special-ammo.js)
     SpecialAmmo.decorateActorSheet(this, htmlElement);
+    ForcePowers.activateSheet(this, htmlElement);
 
     // Tabs are bound by FFGDocumentSheet._activateCoreListeners using the
     // DEFAULT_OPTIONS.tabs config and the per-document _activeTabCache. Do not
@@ -1080,8 +1084,14 @@ export class ActorSheetFFG extends FFGActorSheet {
       onClick: () => ImprovisedDetonation.open(this.actor),
     };
 
-    this._bindContextMenuOnce(htmlElement, "li.item:not(.forcepower)", [sendToChatContextItem, improvisedDetonationContextItem, giveItemContextItem, duplicateItemContextItem], {jQuery: false});
-    this._bindContextMenuOnce(htmlElement, "li.item.forcepower", [sendToChatContextItem, rollForceToChatContextItem], {jQuery: false});
+    this._bindContextMenuOnce(htmlElement, "li.item", [sendToChatContextItem, improvisedDetonationContextItem, giveItemContextItem, duplicateItemContextItem], {jQuery: false});
+    // drawn over the page: inside a power's card the menu would be cut off or covered by the next row
+    this._bindContextMenuOnce(htmlElement, ".ffg-force-head", [sendToChatContextItem, rollForceToChatContextItem], {jQuery: false, fixed: true});
+    this._bindContextMenuOnce(htmlElement, ".ffg-force-upgrade", [{
+      label: game.i18n.localize("SWFFG.SendToChat"),
+      icon: '<i class="far fa-comment"></i>',
+      onClick: (_event, el) => ForcePowers.sendToChat(this.actor, this.actor.items.get(el.dataset.itemId), el.dataset.upgradeKey),
+    }], {jQuery: false, fixed: true});
     this._bindContextMenuOnce(htmlElement, "div.item", [sendToChatContextItem], {jQuery: false});
 
     if (["nemesis", "rival"].includes(this.actor.type)) {
@@ -1625,23 +1635,6 @@ export class ActorSheetFFG extends FFGActorSheet {
             await EmbeddedItemHelpers.displayOwnedItemItemModifiersAsJournal(itemId, modifierType, modifierId, this.actor.id, this.actor.compendium);
           }
         };
-      }
-    });
-
-    // Toggle Force Power details
-    html.find(".force-power").click(async (ev) => {
-      ev.stopPropagation();
-      if (!$(ev.target).hasClass("fa-trash") && !$(ev.target).hasClass("fas") && !$(ev.target).hasClass("rollable")) {
-        const li = $(ev.currentTarget);
-        const itemId = li.data("itemId");
-        const item = this.actor.items.get(itemId);
-        const desc = li.data("desc");
-
-        if (item?.sheet) {
-          if (item?.type === "forcepower") {
-            await this._forcePowerDisplayDetails(desc, ev);
-          }
-        }
       }
     });
 
@@ -3098,36 +3091,6 @@ export class ActorSheetFFG extends FFGActorSheet {
     }
 
     const template = "systems/starwarsffg/templates/chat/item-card.html";
-    const html = await foundry.applications.handlebars.renderTemplate(template, { itemDetails, item });
-
-    const messageData = {
-      user: game.user.id,
-      style: CONST.CHAT_MESSAGE_STYLES.OTHER,
-      content: html,
-      speaker: {
-        actor: this.actor.id,
-        token: this.actor.token,
-        alias: this.actor.name,
-      },
-    };
-    ChatMessage.create(messageData);
-  }
-
-  /**
-   * Send details of a force power to chat.
-   * @private
-   */
-  async _forcePowerDetailsToChat(itemId, desc, name) {
-    let item = this.actor.items.get(itemId);
-    if (!item) {
-      item = game.items.get(itemId);
-    }
-    if (!item) {
-      item = await ImportHelpers.findCompendiumEntityById("Item", itemId);
-    }
-
-    const itemDetails = { "desc": desc, "name": name };
-    const template = "systems/starwarsffg/templates/chat/force-power-card.html";
     const html = await foundry.applications.handlebars.renderTemplate(template, { itemDetails, item });
 
     const messageData = {

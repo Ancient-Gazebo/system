@@ -73,6 +73,7 @@
       (object tab="combat" label="SWFFG.TabCombat" icon="fas fa-fist-raised" cls=classType)
       (object tab="items" label="SWFFG.TabGearShort" icon="fas fa-toolbox" cls=classType)
       (object tab="talents" label="SWFFG.TabTalents" icon="fab fa-superpowers" cls=classType)
+      (object tab="force" label="SWFFG.Force" icon="fas fa-jedi" cls=classType omit=(not forceTab.show))
       (object tab="description" label="SWFFG.TabBioShort" icon="fas fa-sticky-note" cls=classType)
     )}}
   {{!-- Sheet Body --}}
@@ -123,6 +124,13 @@
       {{!-- Force Powers List --}} {{> "systems/starwarsffg/templates/parts/actor/ffg-forcepowers.html"}}
       {{!-- Signature Abilities List --}} {{> "systems/starwarsffg/templates/parts/actor/ffg-signatureability.html"}}
     </div>
+
+    {{!-- Force Tab: only with a Force Rating (helpers/force-powers.js) --}}
+    {{#if forceTab.show}}
+    <div class="tab force" data-group="primary" data-tab="force">
+      {{> "systems/starwarsffg/templates/parts/actor/ffg-force-tab.html"}}
+    </div>
+    {{/if}}
 
     {{!-- Biography Tab --}}
     <div class="tab biography active" data-group="primary" data-tab="description">

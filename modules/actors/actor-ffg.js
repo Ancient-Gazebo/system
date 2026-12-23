@@ -410,13 +410,14 @@ export class ActorFFG extends Actor {
       for (const key of Object.keys(currencyConfig)) {
         if (typeof data.currency[key] !== "number") data.currency[key] = Number(data.currency[key]) || 0;
       }
-      // Backward compatibility: surface a legacy credits balance under the default currency until
+      // Backward compatibility: surface a legacy credits balance under the default currency until an amount
+      // is stored there (a stored 0 is a real 0: spending the last Glass brought the old credits back), i.e. until
       // the world migration runs (or for actors the migration did not touch, e.g. compendium imports).
       const defaultKey = (CONFIG.FFG.defaultCurrency in currencyConfig)
         ? CONFIG.FFG.defaultCurrency
         : Object.keys(currencyConfig)[0];
       const legacyCredits = Number(data.stats?.credits?.value) || 0;
-      if (defaultKey && legacyCredits > 0 && !(data.currency[defaultKey] > 0)) {
+      if (defaultKey && legacyCredits > 0 && actor._source?.system?.currency?.[defaultKey] === undefined) {
         data.currency[defaultKey] = legacyCredits;
       }
     }

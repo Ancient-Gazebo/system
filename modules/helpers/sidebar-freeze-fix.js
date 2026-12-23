@@ -56,18 +56,25 @@ function patchSidebar(Sidebar) {
   const original = Sidebar.prototype._onFirstRender;
   Sidebar.prototype._onFirstRender = async function (context, options) {
     const pending = new Set();
-    // Note which tabs this render starts and which of them finish. Each wrapper goes after one use.
+    const restore = [];
+    // Note which tabs this render starts and which of them finish. The wrappers go afterwards, also those
+    // of tabs core never renders (a player's Scenes tab).
     for (const id of Object.keys(this.constructor.TABS)) {
       const tab = ui[id];
       if (typeof tab?.render !== "function" || Object.hasOwn(tab, "render")) continue;
-      tab.render = function (...args) {
-        delete tab.render;
+      const render = tab.render;
+      const wrapper = function (...args) {
         pending.add(id);
-        const rendering = Promise.resolve(tab.render(...args));
+        const rendering = Promise.resolve(render.apply(this, args));
         const finished = () => pending.delete(id);
         rendering.then(finished, finished);
         return rendering;
       };
+      tab.render = wrapper;
+      // a module may have put its own on top since: leave that alone
+      restore.push(() => {
+        if (tab.render === wrapper) delete tab.render;
+      });
     }
 
     let timer;
@@ -81,6 +88,7 @@ function patchSidebar(Sidebar) {
       await Promise.race([original.call(this, context, options), limit]);
     } finally {
       clearTimeout(timer);
+      for (const undo of restore) undo();
     }
   };
 }

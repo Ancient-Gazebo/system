@@ -32,6 +32,10 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.4`
+* Fixes:
+  * The sidebar fix from 6.0.3 no longer leaves a leftover behind on tabs a player cannot see, which could have clashed with a module that changes the same tab.
+
 `6.0.3`
 * Fixes:
   * The sidebar's tabs could stop responding after first loading into a world, leaving you stuck on Chat until a reload. It happened when a chat message arrived while images in the chat log were still loading (a Foundry bug). The tabs also no longer wait for those images before they respond.

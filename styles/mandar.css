@@ -1074,8 +1074,9 @@ img {
   position: relative;
 }
 
-/* Tree boxes are as tall as their text: a row is as tall as its longest box, and the sheet scrolls
-   instead of each box. Nothing in here may have a fixed or percentage height, or text is cut off. */
+/* Tree boxes are as tall as their text: a row is as tall as its tallest box, and the sheet scrolls
+   instead of each box. Nothing in here may have a fixed or percentage height, or text is cut off;
+   long texts are shortened by helpers/tree-show-more.js. */
 .starwarsffg .talent-grid .talent-tier-row {
   flex: none;
   display: flex;
@@ -1112,11 +1113,38 @@ img {
   line-height: inherit;
 }
 
-/* The longest texts are shortened (helpers/tree-show-more.js sets the height). */
+/* A long text is shortened (helpers/tree-show-more.js sets the height). */
 .starwarsffg.sheet.item .talent-grid .popout-editor.ffg-tree-short {
   overflow: hidden;
-  -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 3rem), transparent);
-  mask-image: linear-gradient(to bottom, black calc(100% - 3rem), transparent);
+  -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 1.5rem), transparent);
+  mask-image: linear-gradient(to bottom, black calc(100% - 1.5rem), transparent);
+}
+
+/* An opened box can bring up the scrollbar: keep room for it, or the tree would narrow and rewrap. */
+.starwarsffg .item-sheet-specialization .sheet-body .tab[data-tab="talents"],
+.starwarsffg .item-sheet-forcepower .sheet-body,
+.starwarsffg .item-sheet-signatureability .sheet-body {
+  scrollbar-gutter: stable;
+}
+
+/* The opened box lies over the boxes below it, so the rest of its row keeps its height. */
+.starwarsffg .talent-grid .talent-block.ffg-tree-open {
+  align-self: flex-start;
+}
+
+/* Lift its parts, not the box itself: its connectors have to stay under the boxes beside it. */
+.starwarsffg .talent-grid .talent-block.ffg-tree-open > .talent-background {
+  z-index: 30;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.35);
+}
+
+.starwarsffg .talent-grid .talent-block.ffg-tree-open > .talent-cost,
+.starwarsffg .talent-grid .talent-block.ffg-tree-open > .talent-modifiers {
+  z-index: 31;
+}
+
+.starwarsffg .talent-grid .talent-block.ffg-tree-open .talent-connection-point-right {
+  top: var(--ffg-tree-row-middle, 50%);
 }
 
 .starwarsffg .talent-grid .ffg-tree-more {
@@ -1127,6 +1155,12 @@ img {
   font-weight: bold;
   text-decoration: underline;
   cursor: pointer;
+}
+
+/* A talent's foot holds only the gear, so the link shares its line. A power's also has the cost. */
+.starwarsffg .item-sheet-specialization .talent-grid .ffg-tree-more {
+  width: fit-content;
+  margin: 2px auto -1.25rem;
 }
 
 .starwarsffg .talent-grid .talent-tier-row-label {

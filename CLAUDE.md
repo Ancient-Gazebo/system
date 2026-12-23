@@ -96,9 +96,10 @@ on purpose — they are not build output to be regenerated.
     covers Major and a `sessionLock` item not paid for this session. The sheet's wrench badge calls
     `game.swffgCrafting.openRepair` when the module is there.
   - `helpers/tree-show-more.js` - tree boxes (specialization, Force power, signature ability) are as tall as their text: give
-    nothing inside `.talent-grid` a fixed or percentage height. Texts over 18 measured lines are shortened behind Show More;
-    the opened boxes are kept on the sheet instance, and they are measured again when the grid's width changes
-    (`setPosition`, and a ResizeObserver for a tab being opened).
+    nothing inside `.talent-grid` a fixed or percentage height. Texts over 6 measured lines are shortened behind Show More; the
+    opened box (one, kept on the sheet instance) hangs over the row below by a negative margin. Texts are measured
+    again when the grid's width changes (`setPosition`, and a ResizeObserver for a tab being opened). A signature ability's
+    header holds a `.talent-grid` too (its uplinks): select `.sheet-body .talent-grid`.
   - `helpers/weapon-ammo.js` - the rounds a weapon tracks (Enable Ammo): `system.ammo` on personal weapons, `flags.starwarsffg.ammo`
     on ship weapons (their model has no field). Go through `WeaponAmmo`, never `system.ammo` directly.
   - `helpers/creature-size.js` - `CreatureSize`: a creature's silhouette (sheet flag, else an ability named "Silhouette N", else the

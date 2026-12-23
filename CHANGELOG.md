@@ -32,6 +32,14 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.7`
+* Changed: Flyn's Echo now always gives an echo. The 1d10 is still compared to the points of the character's majority side:
+  * Points higher than the roll: a pip of the other side (dark for a light side majority, light for a dark side one).
+  * Points lower than the roll: a pip of the character's own side.
+  * Points equal to the roll, or no majority: both pips, as before.
+  * Before, a light side majority below the roll and a dark side majority above it got no echo at all, and a light side majority above the roll got a light pip where the book gives a dark one.
+  * Results already rolled stay as they are until the next Start New Session.
+
 `6.0.6`
 * New: Force powers have a tab of their own on the sheet.
   * The Force tab appears once a character has a Force Rating of 1 or higher, on every character and NPC sheet. Until then the Talents tab only names the powers.

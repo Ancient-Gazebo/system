@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `6.0.6`, compatibility minimum 14 /
+(`system.json`: id `starwarsffg`, version `6.0.7`, compatibility minimum 14 /
 verified `"14.371"` — **V14 only**; V13 support was dropped in 5.0.27). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -145,7 +145,8 @@ on purpose — they are not build output to be regenerated.
     Echo statuses (ids `starwarsffg-pull-force-light/-dark`). They have NO changes and last until the next
     check with Force dice (`flags.starwarsffg.duration: "forcePower"`): `RollBuilderFFG#_effectivePool`
     lays the pips over such a pool and the roll uses them up through gm-bridge's roll-costs. A combat starting and the end of an
-    encounter re-apply the session's results),
+    encounter re-apply the session's results. Majority points above the roll give the OTHER side's pip, below it the
+    character's own, equal or no majority both: everybody has an echo),
     `helpers/weapon-qualities.js` (Cumbersome, Auto-fire and
     the active qualities), `helpers/blast.js` (Apply Blast on the card once Blast is bought: everyone
     engaged with the target - the target too on a miss - each soaking it; a minion or vehicle group per

@@ -3,11 +3,12 @@
  *
  * At the start of every session the GM rolls 1d10 and compares it to each Force user's Force Presence
  * (the balance-point scale on the character sheet, `system.forcePresence`):
- *   - a majority of light side points, and more of them than the roll: [LI] on the first Force power
- *     check of each encounter
- *   - a majority of dark side points, and fewer of them than the roll: [DA] instead
- *   - no majority (as many of each), or the roll equals the majority side's points: both [LI] and [DA]
- *   - anything else: no echo this session
+ *   - more points on the majority side than the roll: a pip of the OTHER side ([DA] for a light side
+ *     majority, [LI] for a dark side one) on the first Force power check of each encounter
+ *   - fewer than the roll: a pip of the majority's own side
+ *   - as many as the roll, or no majority (as many of each): both [LI] and [DA]
+ * So everybody has an echo, and the stronger a character's side, the more often the other one pulls: the
+ * book's rule (Morality above the result adds [DA], below it [LI], equal to it both) read off balance points.
  * Only player characters with a Force rating of 1 or more take part.
  *
  * The echo rides on the Flyn's Echo (Light) / (Dark) statuses. They have no changes of their own and
@@ -104,18 +105,17 @@ export default class FlynsEcho {
   /**
    * @param {{light: number, dark: number}} presence
    * @param {number} roll  the session's 1d10
-   * @returns {"light"|"dark"|"both"|"none"}
+   * @returns {"light"|"dark"|"both"}
    */
   static outcome({ light, dark }, roll) {
     if (light === dark) return "both";
-    const side = light > dark ? "light" : "dark";
+    const [own, other] = light > dark ? ["light", "dark"] : ["dark", "light"];
     const points = Math.max(light, dark);
     if (points === roll) return "both";
-    if (side === "light") return points > roll ? "light" : "none";
-    return points < roll ? "dark" : "none";
+    return points > roll ? other : own;
   }
 
-  /** @returns {string[]} the statuses an outcome gives */
+  /** @returns {string[]} the statuses an outcome gives (a session rolled before 6.0.7 may hold "none") */
   static statusesFor(outcome) {
     if (outcome === "both") return [ECHO_STATUS.light, ECHO_STATUS.dark];
     return ECHO_STATUS[outcome] ? [ECHO_STATUS[outcome]] : [];
@@ -215,9 +215,7 @@ export default class FlynsEcho {
     const light = PopoutEditor.replaceDiceSymbols("[LI]");
     const dark = PopoutEditor.replaceDiceSymbols("[DA]");
     if (outcome === "both") return `${light}${dark}`;
-    if (outcome === "light") return light;
-    if (outcome === "dark") return dark;
-    return "—";
+    return outcome === "light" ? light : dark;
   }
 
   static async _postCard(roll, rows) {

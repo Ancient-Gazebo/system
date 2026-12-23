@@ -174,6 +174,9 @@ export default class ImportHelpers {
     return updateData;
   };
 
+  /** Compendiums being read into the import cache: `{packId: Promise}` (findCompendiumEntityByImportId). */
+  static _caching = {};
+
   /**
    * Find an entity by the import key.
    * @param  {string} type - Entity type to search for
@@ -252,16 +255,21 @@ export default class ImportHelpers {
       // instead of being read as a skill, and the item came out with a line of text and no modifier.
       const pack = game.packs.get(packid);
       if (pack?.documentName !== type) return undefined;
-      if (!CONFIG.temporary[packid]) {
-        if (!pack.locked) {
-          CONFIG.logger.debug(`Caching pack content ${packid}`);
-          CONFIG.temporary[packid] = {};
-
-          const content = await pack.getDocuments();
-          for (var i = 0; i < content.length; i++) {
-            CONFIG.temporary[packid][content[i].flags?.starwarsffg?.ffgimportid] = foundry.utils.deepClone(content[i]);
+      if (!CONFIG.temporary[packid] && !pack.locked) {
+        // Importers of one phase run side by side, so everyone who asks while the compendium is being read waits for
+        // the same read. The cache used to be put up empty and filled afterwards: whoever looked in between found
+        // nothing, and imported an entry the compendium already had a second time.
+        ImportHelpers._caching[packid] ??= (async () => {
+          try {
+            CONFIG.logger.debug(`Caching pack content ${packid}`);
+            const cache = {};
+            for (const doc of await pack.getDocuments()) cache[doc.flags?.starwarsffg?.ffgimportid] = foundry.utils.deepClone(doc);
+            CONFIG.temporary[packid] = cache;
+          } finally {
+            delete ImportHelpers._caching[packid];
           }
-        }
+        })();
+        await ImportHelpers._caching[packid];
       }
 
       if (CONFIG.temporary?.[packid]?.[id]) {
@@ -2861,6 +2869,21 @@ export default class ImportHelpers {
   }
 
   /**
+   * OggDude's descriptor for a mod key. The keys that take a quality away ("REMQUALSUNDER") or lower it
+   * ("SUBQUALINACCURATE") are not in its list, so they are worded from the quality they name.
+   * @param {string} key
+   * @returns {?{n: string, q: number, t: string}}  name, whether it is a quality, text ({0} = the count)
+   */
+  static descriptor(key) {
+    if (OGGDUDE_DESCRIPTORS[key]) return OGGDUDE_DESCRIPTORS[key];
+    const [, change, qualityKey] = /^(REM|SUB)QUAL(\w+)$/.exec(key) ?? [];
+    const quality = OGGDUDE_DESCRIPTORS[qualityKey];
+    if (!quality?.q) return null;
+    if (change === "SUB" && quality.t?.includes("{0}")) return { n: `Reduce ${quality.n} by 1`, q: 0, t: `Reduces ${quality.n} by {0}` };
+    return { n: `Remove ${quality.n}`, q: 0, t: `Removes ${quality.n}` };
+  }
+
+  /**
    * What an OggDude modifier key that is neither a skill, a characteristic nor a quality does to an item.
    * Stats the system models become modifiers (an encumbrance threshold, soak, the Force pool); the rest
    * become a line of text, so the rule is not lost.
@@ -2885,7 +2908,7 @@ export default class ImportHelpers {
     };
     const attributes = MAP[key]?.() ?? [];
     if (key === "NOSTUN") return { attributes, special: "Cannot deal Strain damage.", text: null };
-    const desc = OGGDUDE_DESCRIPTORS[key];
+    const desc = ImportHelpers.descriptor(key);
     const text = desc?.t ? desc.t.replace("{0}", count) : null;
     if (!attributes.length && !text) return null;
     return { attributes, special: null, text };
@@ -2971,7 +2994,8 @@ export default class ImportHelpers {
       }
       let unique_mods = 0;
       await this.asyncForEach(mods, async (modifier) => {
-        if (modifier.Key) {
+        // a blank <Key> is read as an empty object: such a mod is only its text
+        if (modifier.Key && typeof modifier.Key !== "object") {
           // this is a characteristic or stat or skill or quality modifier.
           if (["BR", "AG", "INT", "CUN", "WIL", "PR"].includes(modifier.Key)) {
             // this is a characteristic modifier
@@ -2979,7 +3003,13 @@ export default class ImportHelpers {
 
             output.attributes[attribute.type] = attribute.value;
           } else {
-            const compendiumEntry = await ImportHelpers.findCompendiumEntityByImportId("Item", modifier.Key);
+            let compendiumEntry = await ImportHelpers.findCompendiumEntityByImportId("Item", modifier.Key);
+            if (compendiumEntry && !["itemmodifier", "talent"].includes(compendiumEntry.type)) {
+              // Something else with the modifier's key: a Meditation Focus' modifier is MEDFOCUS too, so importing over
+              // an earlier import found the item itself and printed its name in place of the rule.
+              const talent = await ImportHelpers.findCompendiumEntityByImportId("Item", modifier.Key, undefined, "talent");
+              compendiumEntry = talent ?? (ImportHelpers.descriptor(modifier.Key) ? undefined : compendiumEntry);
+            }
             const extra = compendiumEntry ? null : ImportHelpers.extraModKey(modifier.Key, modifier?.Count ? parseInt(modifier.Count, 10) : 1, itemType);
             if (compendiumEntry) {
               if (compendiumEntry?.type !== "itemmodifier") {

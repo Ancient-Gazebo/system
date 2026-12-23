@@ -41,7 +41,7 @@ import TalentReactions from "./talent-reactions.js";
 import PcAbilities from "./pc-abilities.js";
 import ItemRules from "./item-rules.js";
 import ItemDamage from "./item-damage.js";
-import WeaponAmmo from "./weapon-ammo.js";
+import SpecialAmmo from "../integrations/special-ammo.js";
 import Sunder from "./sunder.js";
 
 const { ApplicationV2 } = foundry.applications.api;
@@ -736,12 +736,11 @@ export default class SpendResults {
     }
 
     if (automation.type === "ammo") {
-      // Only meaningful for a weapon that is tracking ammunition; otherwise it stays narrative.
-      const data = this.roll(message)?.data;
-      const uuid = data?.flags?.starwarsffg?.uuid ?? data?.flags?.starwarsffg?.ffgUuid;
+      // the weapon cannot be fired until it is reloaded (integrations/special-ammo.js); melee stays narrative
+      const roll = this.roll(message);
+      const uuid = roll?.data?.flags?.starwarsffg?.uuid ?? roll?.data?.flags?.starwarsffg?.ffgUuid;
       const weapon = uuid ? await fromUuid(uuid) : null;
-      if (!weapon?.isOwner || !WeaponAmmo.tracks(weapon)) return null;
-      await WeaponAmmo.set(weapon, 0);
+      if (!weapon || !(await SpecialAmmo.runDry(weapon, roll.specialAmmo?.ammoId ?? null))) return null;
       return { summary: game.i18n.format("SWFFG.Spend.Summary.OutOfAmmo", { weapon: weapon.name }) };
     }
 

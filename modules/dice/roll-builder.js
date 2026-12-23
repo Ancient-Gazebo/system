@@ -81,6 +81,8 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
      * DiceHelpers.buildProfileOptions; `rebuild` re-runs the pool assembly for a new pair.
      */
     this.profile = rollOptions?.profile ?? null;
+    /** Builds the pool again after other ammo was picked, for a dialog with no profile (a vehicle's crew). */
+    this.ammoRebuild = rollOptions?.ammoRebuild ?? null;
     /** The pair currently selected in the dialog; "" means "use the default". */
     this._profileSelection = this.profile
       ? { skill: this.profile.selectedSkill || null, characteristic: this.profile.selectedCharacteristic || null }
@@ -215,8 +217,13 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
     const refresh = () => setTimeout(() => {
       // stopped once Roll is pressed: the roll itself then uses the status up, which must not take
       // its dice back out of the pool being rolled
-      if (!this._rollerHookIds || !this.rendered || !this._syncSkillDice()) return;
+      if (!this._rollerHookIds || !this.rendered) return;
       const current = $(this.element);
+      if (!this._syncSkillDice()) {
+        // Flyn's Echo is not a skill die: it is laid over a pool with Force dice as the preview is drawn
+        if (Number(this.dicePool.force) > 0) this._updatePreview(current);
+        return;
+      }
       this._initializeInputs(current);
       this._syncAdversaryButtons(current);
     }, 0);
@@ -413,6 +420,39 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
     };
   }
 
+  /**
+   * The roll dialog on screen. They share one window id, so a new dialog takes the place of an open one, which is
+   * never closed: its hooks are let go here.
+   */
+  static _open = null;
+
+  /** Resolves once this dialog is done: rolled and settled, closed, or replaced by another. */
+  finished = new Promise((resolve) => (this._finish = resolve));
+
+  /** Wait until no roll dialog is open: whoever opens several puts this between them, or only the last is ever seen. */
+  static async whenFree() {
+    while (this._open) await this._open.finished;
+  }
+
+  /** @override */
+  async _onFirstRender(context, options) {
+    await super._onFirstRender(context, options);
+    const replaced = RollBuilderFFG._open;
+    RollBuilderFFG._open = this;
+    if (replaced && replaced !== this) replaced._release();
+  }
+
+  /** Stop following targets and the roller, and tell whoever waits for this dialog. */
+  _release() {
+    if (this._adversaryHookId) {
+      Hooks.off("targetToken", this._adversaryHookId);
+      this._adversaryHookId = null;
+    }
+    this._unwatchRoller();
+    if (RollBuilderFFG._open === this) RollBuilderFFG._open = null;
+    this._finish();
+  }
+
   /** @override */
   async _onRender(context, options) {
     await super._onRender(context, options);
@@ -439,6 +479,8 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
     // an improvised weapon's threat and breaking, Killer Instincts, Anything Can Kill (Improved)
     ImprovisedWeapons.decorateRollBuilder(this, html);
     TwoWeapon.decorateRollBuilder(this, html);
+    // the ammo loaded in the weapon, and in the second one (integrations/special-ammo.js)
+    SpecialAmmo.decorateRollBuilder(this, html);
     AttackBoosts.decorateRollBuilder(this, html);
     // a Called Shot (the Aim maneuver aimed at an item or component; helpers/ion.js)
     IonRules.decorateRollBuilder(this, html);
@@ -462,6 +504,20 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       // ApplicationV2 port no longer wires form submission, so stop the
       // default submit and close the dialog explicitly once the roll is sent.
       event.preventDefault();
+      // the dialog stays up while the roll is prepared: a second click in that time (a double-click) would
+      // roll again and charge the ammo and strain again
+      if (this._rolling) return;
+      // an empty weapon is not fired: the dialog stays open, to pick other ammo (integrations/special-ammo.js)
+      if (SpecialAmmo.refuseRoll(this)) return;
+      this._rolling = true;
+      try {
+        await performRoll();
+      } finally {
+        this._rolling = false;
+      }
+    });
+
+    const performRoll = async () => {
       // anything the roller's skill gained since the last refresh (that one runs a tick after the change),
       // then no more: `rollPool` below is often this.dicePool itself, and using the one-time statuses up
       // further down would otherwise take their dice back out of it before it is rolled
@@ -779,7 +835,7 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
 
       await this.close();
       return roll;
-    });
+    };
 
     html.find(".extend-button").on("click", (event) => {
       event.preventDefault();
@@ -851,7 +907,7 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
     }
     const item = (sent.itemUuid ? await fromUuid(sent.itemUuid) : null) ?? sent.item ?? undefined;
     // the card can be opened again, by when the last round may be gone
-    if (WeaponAmmo.isEmpty(item)) return ui.notifications.warn(game.i18n.localize("SWFFG.Pilot.Errors.NoAmmo"));
+    if (SpecialAmmo.refuse(item)) return;
     return new RollBuilderFFG(data, new DicePoolFFG(flags.dicePool), flags.description, sent.skillName, item, sent.flavor ?? undefined, sent.sound ?? undefined, {
       attackBoosts: flags.attackBoosts,
       twoWeapon: flags.twoWeapon,
@@ -859,6 +915,20 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       improvisedAck: flags.improvisedAck,
       talentOptions: flags.talentOptions,
     }).render(true);
+  }
+
+  /** Other ammo was picked in a dialog that has no profile to rebuild from (a vehicle's crew member firing). */
+  async rebuildForAmmo() {
+    const pool = await this.ammoRebuild();
+    this.dicePool = adjustRollPool(pool, { actor: this.roll.data?.document, item: this.roll.item });
+    this._skillDice = this._readSkillDice();
+    if (this._autoFire && !TalentTactics.ignoresAutoFire(this.roll.data?.document)) this.dicePool.difficulty += 1;
+    AttackModifiers.reapply(this);
+    IonRules.reapply(this);
+    TalentOptions.reapply(this);
+    const html = $(this.element);
+    this._initializeInputs(html);
+    this._syncAdversaryButtons(html);
   }
 
   /**
@@ -1173,12 +1243,11 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
 
   /** @override */
   async close(options) {
-    if (this._adversaryHookId) {
-      Hooks.off("targetToken", this._adversaryHookId);
-      this._adversaryHookId = null;
+    try {
+      return await super.close(options);
+    } finally {
+      this._release();
     }
-    this._unwatchRoller();
-    return super.close(options);
   }
 
   /**

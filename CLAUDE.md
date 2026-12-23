@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `5.0.28`, compatibility minimum 14 /
+(`system.json`: id `starwarsffg`, version `6.0.0`, compatibility minimum 14 /
 verified `"14.371"` — **V14 only**; V13 support was dropped in 5.0.27). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -67,7 +67,14 @@ on purpose — they are not build output to be regenerated.
     `rerolled`, which the module reads to spend no second round. A Two-Weapon attack's second weapon
     carries its own ammo as `twoWeapon.specialAmmo` (damage / crit / qualities on its hits only, no
     dice in the combined check); the module spends and shows both. Module flags are read directly
-    (`flags["ffg-star-wars-enhancements"]`), never through `getFlag`.
+    (`flags["ffg-star-wars-enhancements"]`), never through `getFlag`. Also here (6.0.0): ammo TYPES (`special-ammo.types` on
+    the weapon, `ammo-data.type` on the ammo, beside the older `ammoFilter` names), the pickers (`decorateRollBuilder`,
+    whose change rebuilds the pool through the dialog's own profile or, for crew gunnery, its `ammoRebuild`;
+    `decorateActorSheet`; `dropOn`) and the counting (`supply`: unlimited unless the ammo, else the weapon, has Limited
+    Ammo, shots used kept in `ammo-data.spent`; a Threshold is a magazine). The module calls these as `game.ffg.SpecialAmmo`.
+    Whether a weapon may fire is `SpecialAmmo.problem` (`refuse` before opening a dialog: it lets one open while other ammo
+    could be picked; `refuseRoll` at the Roll button), never `WeaponAmmo.isEmpty` alone. `runDry` (threat / despair) stamps
+    `flags.starwarsffg.outOfAmmo` `{period, ammo}` with TalentUses' encounter period.
   - `helpers/item-rules.js` — rules an item carries in `flags.starwarsffg` (5.0.26), written by modules (the
     Crafting Wizard): `critRollModifier` (Apply Crit), `spendCosts` / `incomingSpendCosts` (weapon-qualities.js'
     activation costs and Spend Results' table options, by quality key or option id; the incoming ones from the
@@ -132,8 +139,8 @@ on purpose — they are not build output to be regenerated.
     Start New Session - rolls 1d10 against each Force-using PC's Force Presence and applies the Flyn's
     Echo statuses (ids `starwarsffg-pull-force-light/-dark`). They have NO changes and last until the next
     check with Force dice (`flags.starwarsffg.duration: "forcePower"`): `RollBuilderFFG#_effectivePool`
-    lays the pips over such a pool and the roll uses them up through gm-bridge's roll-costs. The end of an
-    encounter re-applies the session's results),
+    lays the pips over such a pool and the roll uses them up through gm-bridge's roll-costs. A combat starting and the end of an
+    encounter re-apply the session's results),
     `helpers/weapon-qualities.js` (Cumbersome, Auto-fire and
     the active qualities), `helpers/blast.js` (Apply Blast on the card once Blast is bought: everyone
     engaged with the target - the target too on a miss - each soaking it; a minion or vehicle group per
@@ -248,7 +255,9 @@ on purpose — they are not build output to be regenerated.
     stats are the book's finished figures, so a borrowed quality's stat modifier (Inferior: -1 damage) is taken
     back out of the base (`offsetQualityStats`). Every imported modifier gets its own "attr*" key
     (`ImportHelpers.attrKey`): one keyed any other way makes no Active Effect and does nothing; keys OggDude
-    has no descriptor for are mapped in `extraModKey`),
+    has no descriptor for are mapped in `extraModKey`, and `ImportHelpers.descriptor` words the "REMQUAL..." /
+    "SUBQUAL..." ones. Importers of one phase run side by side: whatever looks another type up by key needs a later
+    phase than it, and a key is only unique within its file),
     `helpers/career-powers.js` (Career Powers, reSpec rules with table rulings: Force careers / specializations list
     powers in tables by NAME (`nameKey` drops "(Respec)" and punctuation), overridden per item by
     `flags.starwarsffg.careerPowers`. A createItem hook puts a free pick (`careerPowerPick`) on the owned career, and on a
@@ -405,6 +414,9 @@ npx eslint modules
 - **The V2 render pipeline assigns `innerHTML`, which never runs inline
   `<script>` in a template.** Several dialogs used to wire themselves that way;
   wire listeners in JS (or call `executeInlineScripts`) instead.
+- **A `DialogV2` button whose callback returns null answers with its own `action`** (`(await callback()) ?? action`), so a
+  Cancel button with `callback: () => null` resolves to the string "cancel", which is truthy. Test the answer's type
+  (`typeof answer !== "object"`) or compare it with "cancel", never just `if (!answer)`. Only the window's X gives null.
 - **`DialogV2` sanitizes `content`.** V14 pushes it through
   `foundry.utils.cleanHTML`, which silently drops anything outside
   `CONST.ALLOWED_HTML_TAGS` — a `<style>` block vanishes without a warning, so
@@ -418,6 +430,13 @@ npx eslint modules
   without it. Prefer a targeted DOM update for hot paths (see
   `ActorSheetFFG.computeVitalTrack` / `_paintVitalTrack`, shared with `getData`
   so the two cannot drift).
+- **There is one roll dialog at a time.** Every `RollBuilderFFG` has the id "roll-builder", so opening a second one
+  takes the first off the screen unrolled, and `displayRollDialog` resolves when the dialog is drawn, not when it is
+  rolled. Code that opens several puts `await RollBuilderFFG.whenFree()` between them (fear checks, falls).
+- **A chat card several clients answer needs its writes queued.** Reading a flag, changing it and writing the whole of
+  it back loses one of two answers that land together (`FearCheck._changeCard`, `ForceDuel._enqueue`).
+- **Read a weapon's damage or Critical with `shownStat(stat)`** (helpers/shown-stat.js, also a Handlebars helper), never
+  `stat.adjusted || stat.value`: a prepared 0 is a real 0, an unprepared copy's is not (it has no `sources` array).
 - **Never read `game.*` at module scope.** Modules are imported before `game` is
   populated; a module-level `game.release`/`game.settings` read throws during
   init and takes the whole system down. Evaluate lazily inside a function.
@@ -457,6 +476,10 @@ npx eslint modules
   world's actors and unlinked tokens holding an `expiry` of that combat; sweep turn lifetimes through it.
 - **"Antique" in a name does not mean an antique droid.** Use `ANTIQUE` (helpers/ion.js), which leaves out Antique
   Overdrive Emitter and Antique Pilot.
+- **In `updateToken`, `tokenDocument.x` / `y` are still the OLD place** (until the move animation ends). Measure from
+  `document._source`, as `RangeBands._footprint` does.
+- **A vehicle's backup hyperdrive is `flags.starwarsffg.hyperdriveBackup`**: the model has no `stats.hyperdrive.backup`, so
+  the box was pruned on every save until 6.0.0.
 - **Only sweep statuses, never `actor.effects`.** XP purchases, species and
   talent modifiers are actor-level Active Effects too. Anything that "clears
   effects" must go through `temporaryStatusEffects()` (helpers/status-effects.js).

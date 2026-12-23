@@ -1,4 +1,75 @@
 import ImportHelpers from "../../import-helpers.js";
+import { systemSkillKey } from "../../../helpers/skill-keys.js";
+
+const NUMBER_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen",
+  "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"];
+
+/**
+ * A data set's consumables ("One month", "48 hours.") as the sheet's amount and duration. Wording that is not one amount
+ * goes in the duration whole; a vehicle that states none gets an empty box, not the model's one month.
+ * @param {*} text
+ * @returns {{value: ?number, duration: string}}
+ */
+function parseConsumables(text) {
+  const wording = typeof text === "string" ? text.trim().replace(/\.$/, "") : "";
+  if (!wording || /^none$/i.test(wording)) return { value: null, duration: "" };
+  const [, amount, unit] = wording.match(/^(\w+)\s+((?:hour|day|week|month|year)s?)$/i) ?? [];
+  const value = /^\d+$/.test(amount) ? Number(amount) : NUMBER_WORDS.indexOf(amount?.toLowerCase());
+  if (!unit || value < 0) return { value: null, duration: wording };
+  return { value, duration: `${unit.toLowerCase().replace(/s$/, "")}${value === 1 ? "" : "s"}` };
+}
+
+/** A hyperdrive's class: 0.8 and 1.5 are real ones, and none (or 0) is an empty box. */
+function hyperdriveClass(value) {
+  const rating = parseFloat(value);
+  return rating > 0 ? rating : null;
+}
+
+const asList = (entry) => (Array.isArray(entry) ? entry : entry ? [entry] : []);
+const FIRING_ARCS = ["Fore", "Aft", "Port", "Starboard", "Dorsal", "Ventral"];
+
+/**
+ * Finish a weapon mounted on a vehicle: how many there are, where they point, and the qualities the vehicle's entry
+ * gives it. Those are the finished figures, so one the weapon has already (Limited Ammo 3) is replaced, not doubled.
+ */
+async function mountWeapon(weaponData, { count, arcs, qualities }) {
+  const system = weaponData.system;
+  const number = parseInt(count, 10);
+  system.quantity = { ...system.quantity, value: number > 0 ? number : 1 };
+  if (weaponData.type === "shipweapon") {
+    system.firingarc ??= {};
+    for (const location of FIRING_ARCS) system.firingarc[location.toLowerCase()] = arcs?.[location] === "true";
+  } else {
+    // Personal scale (a repeating blaster on a speeder): kept a personal weapon, so its damage is not read as a
+    // vehicle's. It is listed with the cargo, and being part of the vehicle takes up none of the hold.
+    weaponData.name = `${weaponData.name} (${game.i18n.localize("SWFFG.VehicleMounted")})`;
+    system.encumbrance = { ...system.encumbrance, value: 0, adjusted: 0 };
+  }
+  if (!Array.isArray(system.itemmodifier)) system.itemmodifier = [];
+  const own = (await ImportHelpers.processMods({ Qualities: qualities }, weaponData.type)).qualities?.itemmodifier ?? [];
+  const named = new Set(own.map((quality) => quality.name));
+  system.itemmodifier = system.itemmodifier.filter((quality) => !named.has(quality.name)).concat(own);
+  return weaponData;
+}
+
+/**
+ * What the sheet has no box for: the crew, the maximum altitude, the built-in attachments and the vehicle's special
+ * rules. The attachments are named only: the vehicle's figures are finished ones, so a working copy could count twice.
+ */
+async function extraDescription(item) {
+  const line = (key, text) =>
+    typeof text === "string" && text.trim() ? `<p><strong>${game.i18n.localize(key)}:</strong> ${foundry.utils.escapeHTML(text.trim())}</p>` : "";
+  const rules = asList(item.BaseMods?.Mod)
+    .filter((mod) => typeof mod.MiscDesc === "string" && mod.MiscDesc.trim())
+    .map((mod) => `<p>${ImportHelpers.cleanDescription(mod.MiscDesc)}</p>`);
+  const attachments = [];
+  for (const key of asList(item.BuiltInAttachments?.Key)) {
+    const entry = await ImportHelpers.findCompendiumEntityByImportId("Item", key);
+    if (entry) attachments.push(entry.name);
+    else CONFIG.logger.warn(`Unable to find attachment : ${key} for ${item.Name}`);
+  }
+  return line("SWFFG.VehicleTabShipCrew", item.Crew) + line("SWFFG.VehicleMaxAltitude", item.MaxAltitude) + line("SWFFG.VehicleBuiltIn", attachments.join(", ")) + rules.join("");
+}
 
 export default class Vehicles {
   static getMetaData() {
@@ -36,7 +107,7 @@ export default class Vehicles {
 
             const pack = isSpaceVehicle ? await ImportHelpers.getCompendiumPack("Actor", `oggdude.Vehicles.Space`) : await ImportHelpers.getCompendiumPack("Actor", `oggdude.Vehicles.Planetary`);
 
-            item.Description = ImportHelpers.cleanDescription(item.Description);
+            item.Description = `${ImportHelpers.cleanDescription(item.Description) ?? ""}${await extraDescription(item)}`;
 
             let data = ImportHelpers.prepareBaseObject(item, "vehicle");
             data.items = [];
@@ -82,20 +153,17 @@ export default class Vehicles {
                 },
                 rarity: {
                   value: item.Rarity ? parseInt(item.Rarity, 10) : 0,
+                  isrestricted: item.Restricted === "true",
                 },
                 customizationHardPoints: {
                   value: item.HP ? parseInt(item.HP, 10) : 0,
                 },
                 hyperdrive: {
-                  value: parseInt(item.HyperdrivePrimary, 10) > 0 ? parseInt(item.HyperdrivePrimary, 10) : null,
-                  backup: parseInt(item.HyperdriveBackup, 10) > 0 ? parseInt(item.HyperdriveBackup, 10) : null,
+                  value: hyperdriveClass(item.HyperdrivePrimary),
                 },
-                consumables: {
-                  value: 1,
-                  duration: "months",
-                },
+                consumables: parseConsumables(item.Consumables),
                 navicomputer: {
-                  value: item.NaviComputer,
+                  value: item.NaviComputer === "true",
                 }
               },
               itemmodifier: [],
@@ -110,39 +178,43 @@ export default class Vehicles {
               silhouetteImage: "systems/starwarsffg/images/shipdefence.png",
             };
 
+            // the actor model has no field for the backup drive, so the sheet keeps it in this flag
+            data.flags.starwarsffg.hyperdriveBackup = hyperdriveClass(item.HyperdriveBackup);
+
             //data.system.biography += ImportHelpers.getSources(item?.Sources ?? item?.Source);
 
-            if (item.VehicleWeapons?.VehicleWeapon) {
-              if (!Array.isArray(item.VehicleWeapons.VehicleWeapon)) {
-                item.VehicleWeapons.VehicleWeapon = [item.VehicleWeapons.VehicleWeapon];
+            for (const weapon of asList(item.VehicleWeapons?.VehicleWeapon)) {
+              const weaponEntity = await ImportHelpers.findCompendiumEntityByImportId("Item", weapon.Key, undefined, "shipweapon")
+                ?? await ImportHelpers.findCompendiumEntityByImportId("Item", weapon.Key, undefined, "weapon");
+              if (!weaponEntity) {
+                CONFIG.logger.warn(`Unable to find weapon : ${weapon.Key} for ${item.Name}`);
+                continue;
               }
-              await ImportHelpers.asyncForEach(item.VehicleWeapons.VehicleWeapon, async (weapon) => {
-                const weaponEntity = await ImportHelpers.findCompendiumEntityByImportId("Item", weapon.Key, undefined, "shipweapon");
-                if (weaponEntity) {
-                  const weaponData = JSON.parse(JSON.stringify(weaponEntity));
-                  delete weaponData._id;
+              const weaponData = JSON.parse(JSON.stringify(weaponEntity));
+              delete weaponData._id;
+              data.items.push(await mountWeapon(weaponData, { count: weapon.Count, arcs: weapon.FiringArcs, qualities: weapon.Qualities }));
+            }
 
-                  if (!Array.isArray(weaponData.system.itemmodifier)) {
-                    weaponData.system.itemmodifier = [];
-                  }
-                  const count = weapon.Count ? parseInt(weapon.Count, 10) : 1;
-                  if (!weaponData.system?.firingarc) weaponData.system.firingarc = {};
-                  ["Fore", "Aft", "Port", "Starboard", "Dorsal", "Ventral"].forEach((location) => {
-                    weaponData.system.firingarc[location.toLowerCase()] = weapon?.FiringArcs?.[location] === "true" ? true : false;
-                  });
-
-                  if (weapon?.Qualities) {
-                    const mods = await ImportHelpers.processMods(weapon, "shipweapon");
-                    if (mods.qualities) {
-                      weaponData.system.itemmodifier = weaponData.system.itemmodifier.concat(mods.qualities.itemmodifier);
-                    }
-                  }
-
-                  data.items.push(weaponData);
-                } else {
-                  CONFIG.logger.warn(`Unable to find weapon : ${weapon.Key} for ${item.Name}`);
-                }
-              });
+            // Weapons the vehicle's own entry describes instead of naming one from the weapon list
+            for (const weapon of asList(item.WeaponModifiers?.WeaponModifier)) {
+              if (typeof weapon.UnarmedName !== "string") continue;
+              const skill = CONFIG.temporary.skills?.[weapon.SkillKey];
+              const weaponData = {
+                name: weapon.UnarmedName,
+                type: weapon.Scale === "wsPersonal" ? "weapon" : "shipweapon",
+                img: "systems/starwarsffg/images/defaults/items/weapon.png",
+                system: {
+                  damage: { value: parseInt(weapon.Damage, 10) || 0 },
+                  crit: { value: parseInt(weapon.Crit, 10) || 0 },
+                  range: { value: weapon.Range ?? weapon.RangeValue?.replace("wr", "") ?? "" },
+                  skill: { value: systemSkillKey(skill) ?? skill ?? "Gunnery", useBrawn: false },
+                },
+              };
+              data.items.push(await mountWeapon(weaponData, {
+                count: weapon.VehicleWeaponCount,
+                arcs: weapon.VehicleWeaponProperties?.FiringArcs,
+                qualities: weapon.Qualities,
+              }));
             }
 
             // populate tags
@@ -169,7 +241,7 @@ export default class Vehicles {
 
             let silhouettePath = await ImportHelpers.getImageFilename(zip, "Vehicle", "", data.flags.starwarsffg.ffgimportid, "Silhouettes");
             if (silhouettePath) {
-              data.data.silhouetteImage = await ImportHelpers.importSilhouetteImage(silhouettePath.name, zip, pack);
+              data.system.silhouetteImage = await ImportHelpers.importSilhouetteImage(silhouettePath.name, zip, pack);
             }
 
             await ImportHelpers.addImportItemToCompendium("Actor", data, pack);

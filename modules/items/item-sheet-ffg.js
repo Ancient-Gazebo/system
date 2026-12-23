@@ -22,6 +22,7 @@ import { workingAttachments } from "../helpers/working-attachments.js";
 import CreatureSize from "../helpers/creature-size.js";
 import CareerPowers from "../helpers/career-powers.js";
 import { antiVehicleByName } from "../helpers/apply-damage.js";
+import SpecialAmmo from "../integrations/special-ammo.js";
 
 /**
  * The system's Item sheet - native ApplicationV2 DocumentSheetV2 (via the
@@ -2404,6 +2405,8 @@ export class ItemSheetFFG extends FFGDocumentSheet {
     // as of v10, "id" is not passed in - instead, "uuid" is. Let's use the Foundry API to get the item Document from the uuid.
     const source = await fromUuid(data.uuid);
     if (!source) return;
+    // ammo dropped on a weapon is loaded in it (integrations/special-ammo.js)
+    if (["weapon", "shipweapon"].includes(obj.type) && ["gear", "weapon", "shipweapon"].includes(source.type)) return SpecialAmmo.dropOn(obj, source);
     let itemObject = foundry.utils.duplicate(source);
 
     itemObject.id = foundry.utils.randomID(); // why do we do this?!

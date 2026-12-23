@@ -20,6 +20,7 @@ import TalentReactions from "./talent-reactions.js";
 import { escapeHTML } from "./html.js";
 import PcAbilities from "./pc-abilities.js";
 import Sunder from "./sunder.js";
+import { shownStat } from "./shown-stat.js";
 
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
 
@@ -318,9 +319,7 @@ export class ApplyDamage {
 
     // Damage and qualities are read straight from the chat-embedded item data.
     const itemSystem = itemData.system || {};
-    const adjusted = Number(itemSystem.damage?.adjusted) || 0;
-    const baseValue = Number(itemSystem.damage?.value) || 0;
-    const baseDamage = adjusted !== 0 ? adjusted : baseValue;
+    const baseDamage = shownStat(itemSystem.damage);
     // A device built by Improvised Detonation already counts the successes of the check that built it.
     const successes = hasFixedDamage(itemData) ? 0 : Number(message.rolls?.[0]?.ffg?.success) || 0;
     // Weak Core: damage the GM took off each hit with threat (helpers/item-rules.js)

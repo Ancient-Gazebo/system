@@ -14,6 +14,7 @@
  * once it has claimed an initiative slot in any round (generic slots - its turn starts at the claim), or,
  * without slots, once its turn has come up. With several targets, every one has to be fresh.
  */
+import { shownStat } from "./shown-stat.js";
 import { activeCombat, usesSlots } from "./combat-turns.js";
 
 const MARK = "critReductionApplied";
@@ -25,10 +26,6 @@ export const SHOOT_FIRST = "Shoot First";
 export const SHOOT_FIRST_OPTION = "shootFirst";
 
 const normalize = (value) => String(value ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
-const shown = (stat) => {
-  const adjusted = Number(stat?.adjusted) || 0;
-  return adjusted !== 0 ? adjusted : Number(stat?.value) || 0;
-};
 
 /** Ranks of a talent an actor has, from every specialization tree and talent item (by name). */
 export function talentRanks(actor, name) {
@@ -105,7 +102,7 @@ export default class FirstStrike {
     if (data.flags.starwarsffg[MARK]) return data;
     data.flags.starwarsffg[MARK] = true;
     const system = (data.system ??= {});
-    const crit = shown(system.crit);
+    const crit = shownStat(system.crit);
     // a weapon without a Critical rating stays without one; one with a rating never goes below 1
     if (crit <= 0) return data;
     const next = Math.max(1, crit - amount);

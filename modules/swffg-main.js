@@ -130,6 +130,7 @@ import StrainRecovery from "./helpers/strain-recovery.js";
 import SpecialAmmo from "./integrations/special-ammo.js";
 
 import { GuardedDialogV2 as DialogV2 } from "./helpers/dialog-helpers.js";
+import { shownStat } from "./helpers/shown-stat.js";
 
 /* -------------------------------------------- */
 /*  Foundry VTT Initialization                  */
@@ -229,6 +230,9 @@ Hooks.once("init", async function () {
     // `game.ffg.FlynsEcho.rollSession()` rolls the session's Flyn's Echo (GM).
     FlynsEcho,
     CareerPowers,
+    // which ammo a weapon takes, how many rounds are left and whether it may fire: read by FFG Star Wars Enhancements
+    // (its item sheet panels and its spending), and `game.ffg.SpecialAmmo.reload(weapon)` for a macro.
+    SpecialAmmo,
     // `game.ffg.ImprovisedDetonation.open(actor)` opens the explosive builder for a character with the talent.
     ImprovisedDetonation,
     // `game.ffg.ImprovisedWeapons.openAddDialog(actor)` adds an improvised weapon (Table 6-5) to a sheet.
@@ -1482,6 +1486,9 @@ Hooks.once("init", async function () {
     return cost;
   });
 
+  // a weapon stat as the attack uses it (helpers/shown-stat.js)
+  Handlebars.registerHelper("shownStat", (stat) => shownStat(stat));
+
   Handlebars.registerHelper("math", function (lvalue, operator, rvalue, options) {
     lvalue = parseFloat(lvalue);
     rvalue = parseFloat(rvalue);
@@ -2313,6 +2320,7 @@ Hooks.once("ready", async () => {
   RelationshipWeb.register();
   registerCombatCarousel();
   registerChatFollow();
+  FlynsEcho.register();
   EncounterRecovery.register({ onRecover: (actor) => StrainRecovery.open(actor) });
   RangeBands.register();
   ForcePoints.register();

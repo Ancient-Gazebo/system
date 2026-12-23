@@ -123,9 +123,13 @@ export default class RangeBands {
     return units ? `${rounded} ${units}` : `${rounded}`;
   }
 
-  /** A token's footprint in canvas pixels, and its elevation. */
+  /**
+   * A token's footprint in canvas pixels, and its elevation, where it stands or is moving to. The stored position:
+   * the prepared one still holds the old place in `updateToken`, and follows the movement animation after it.
+   */
   static _footprint(token) {
-    const doc = token.document ?? token;
+    const document = token.document ?? token;
+    const doc = document._source ?? document;
     const sizeX = n(canvas.grid?.sizeX) || n(canvas.grid?.size) || 100;
     const sizeY = n(canvas.grid?.sizeY) || n(canvas.grid?.size) || 100;
     return { x: n(doc.x), y: n(doc.y), w: Math.max(1, n(doc.width)) * sizeX, h: Math.max(1, n(doc.height)) * sizeY, elevation: n(doc.elevation) };

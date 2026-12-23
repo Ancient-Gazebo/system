@@ -78,7 +78,7 @@
           {{/if}}
         </span>
       </div>
-      {{> "systems/starwarsffg/templates/parts/actor/ffg-adjusted-value.html" (object cls="wpn-col-damage" value=item.system.damage.value adjusted=item.system.damage.adjusted show=(and (ne item.system.damage.value item.system.damage.adjusted) (or (gt item.system.damage.adjusted.length 0) (gt item.system.damage.adjusted 0))) sources=item.system.damage.sources)}}
+      {{> "systems/starwarsffg/templates/parts/actor/ffg-adjusted-value.html" (object cls="wpn-col-damage" value=item.system.damage.value adjusted=item.system.damage.adjusted show=(ne item.system.damage.value item.system.damage.adjusted) sources=item.system.damage.sources)}}
       {{> "systems/starwarsffg/templates/parts/actor/ffg-adjusted-value.html" (object cls="wpn-col-range" label=item.system.range.label sources=item.system.range.sources)}}
       {{> "systems/starwarsffg/templates/parts/actor/ffg-adjusted-value.html" (object cls="wpn-col-crit" value=item.system.crit.value adjusted=item.system.crit.adjusted show=(and (ne item.system.crit.value item.system.crit.adjusted) (or (gt item.system.crit.adjusted.length 0) (gt item.system.crit.adjusted 0))) sources=item.system.crit.sources)}}
       {{#if @root.showWeaponQuantity}}
@@ -131,7 +131,7 @@
           {{/if}}
         </span>
       </div>
-      {{> "systems/starwarsffg/templates/parts/actor/ffg-adjusted-value.html" (object cls="wpn-col-damage" value=item.system.damage.value adjusted=item.system.damage.adjusted show=(and (ne item.system.damage.value item.system.damage.adjusted) (or (gt item.system.damage.adjusted.length 0) (gt item.system.damage.adjusted 0))) sources=item.system.damage.sources)}}
+      {{> "systems/starwarsffg/templates/parts/actor/ffg-adjusted-value.html" (object cls="wpn-col-damage" value=item.system.damage.value adjusted=item.system.damage.adjusted show=(ne item.system.damage.value item.system.damage.adjusted) sources=item.system.damage.sources)}}
       {{> "systems/starwarsffg/templates/parts/actor/ffg-adjusted-value.html" (object cls="wpn-col-range" label=item.system.range.label sources=item.system.range.sources)}}
       {{> "systems/starwarsffg/templates/parts/actor/ffg-adjusted-value.html" (object cls="wpn-col-crit" value=item.system.crit.value adjusted=item.system.crit.adjusted show=(and (ne item.system.crit.value item.system.crit.adjusted) (or (gt item.system.crit.adjusted.length 0) (gt item.system.crit.adjusted 0))) sources=item.system.crit.sources)}}
       {{#if @root.showWeaponQuantity}}

@@ -37,6 +37,7 @@ import { escapeHTML } from "./html.js";
 import CharacteristicAbilities from "./characteristic-abilities.js";
 import PcAbilities from "./pc-abilities.js";
 import { resolveHitDamage, scaleProfile } from "./apply-damage.js";
+import { shownStat } from "./shown-stat.js";
 
 const { DialogV2 } = foundry.applications.api;
 const REWRITE_QUERY = "starwarsffg.talentRollRewrite";
@@ -101,7 +102,7 @@ function crewWith(vehicle, talent) {
  * @returns {Promise<{damage: number, applied: number, pierce: number}>}
  */
 async function hitWith(weapon, foe) {
-  const damage = Number(weapon?.system?.damage?.adjusted) || Number(weapon?.system?.damage?.value) || 0;
+  const damage = shownStat(weapon?.system?.damage);
   const isVehicle = foe?.type === "vehicle";
   const profile = scaleProfile({ type: weapon?.type, name: weapon?.name, flags: weapon?.flags, system: { doNotSubmit: summarizedQualities(weapon) } }, isVehicle);
   const soak = Number(isVehicle ? foe?.system?.stats?.armour?.value : foe?.system?.stats?.soak?.value) || 0;

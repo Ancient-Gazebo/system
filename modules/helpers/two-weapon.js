@@ -37,6 +37,7 @@
  * and qualities, kept on the pair as `specialAmmo`, act on the second weapon's hits. Its dice stay out of
  * the combined check, as the second weapon's own qualities do; FFG Enhancements spends its round.
  */
+import { shownStat } from "./shown-stat.js";
 import RollProfiles from "./roll-profiles.js";
 import RangeBands, { RANGE_BANDS } from "./range-bands.js";
 import AttackModifiers from "./attack-modifiers.js";
@@ -69,11 +70,6 @@ const GBI_ADVANTAGE = 4;
 
 const normalize = (value) => String(value ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
 const t = (key, data) => (data ? game.i18n.format(`SWFFG.TwoWeapon.${key}`, data) : game.i18n.localize(`SWFFG.TwoWeapon.${key}`));
-/** A stat as the weapon card shows it: the derived value unless that is 0. */
-const shown = (stat) => {
-  const adjusted = Number(stat?.adjusted) || 0;
-  return adjusted !== 0 ? adjusted : Number(stat?.value) || 0;
-};
 
 /** The setback value of a weapon's damage status: 1 a setback, 2-98 a difficulty, 99+ unusable. */
 function damageStatus(item) {
@@ -137,9 +133,9 @@ export default class TwoWeapon {
     return out.sort((a, b) => equipped(a) - equipped(b) || a.name.localeCompare(b.name, game.i18n.lang));
   }
 
-  /** @returns {boolean} whether a weapon tracking ammunition has none left */
+  /** @returns {boolean} whether a weapon has nothing left to fire (its own count, or its special ammo) */
   static outOfAmmo(item) {
-    return WeaponAmmo.isEmpty(item);
+    return !SpecialAmmo.usable(item);
   }
 
   /**
@@ -326,6 +322,8 @@ export default class TwoWeapon {
   static _paint(app) {
     const panel = app?.element?.querySelector?.(".ffg-two-weapon");
     if (panel && !app._twoWeapon?.locked) this._draw(app, panel);
+    // the second weapon's ammo dropdown comes and goes with it
+    SpecialAmmo.paint(app);
   }
 
   /** A second weapon picked (an id) or dropped (""). */
@@ -481,14 +479,14 @@ export default class TwoWeapon {
   static cardData(pair, ffg) {
     if (!pair?.data) return null;
     const system = pair.data.system ?? {};
-    const damage = shown(system.damage);
+    const damage = shownStat(system.damage);
     const successes = Number(ffg?.success) || 0;
     const fixed = hasFixedDamage(pair.data);
     return {
       name: pair.data.name ?? pair.name,
       img: pair.data.img,
       damage: fixed ? `${damage}` : `${damage} + ${successes} = ${damage + successes}`,
-      crit: shown(system.crit),
+      crit: shownStat(system.crit),
       qualities: system.doNotSubmit?.qualities ?? [],
       cost: t(pair.paired ? "Card.CostPaired" : "Card.Cost"),
       gunsBlazing: pair.gunsBlazing ? t("Card.GunsBlazing") : "",

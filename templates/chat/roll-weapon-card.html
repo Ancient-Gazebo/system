@@ -18,13 +18,11 @@
   <h4 class="item-critical">{{localize "SWFFG.WeaponCardCritical"}}: <span class="ffg-ram-crit">{{system.flags.starwarsffg.ram.critLabel}}</span></h4>
   {{else if system.flags.starwarsffg.fixedDamage}}
   {{!-- A device built by Improvised Detonation: its damage already counts the check that built it. --}}
-  <h4 class="item-damage">{{localize "SWFFG.ItemsDamage"}}: <input class="damage-value" type="text" value="{{#iff system.system.damage.adjusted '!=' 0 }}{{system.system.damage.adjusted}}{{else}}{{system.system.damage.value}}{{/iff}}" disabled /></h4>
-  <h4 class="item-critical">{{localize "SWFFG.WeaponCardCritical"}}: <input class="damage-value" type="text" value="{{#iff system.system.crit.adjusted '!=' 0 }}{{system.system.crit.adjusted}}{{else}}{{system.system.crit.value}}{{/iff}}" disabled /></h4>
+  <h4 class="item-damage">{{localize "SWFFG.ItemsDamage"}}: <input class="damage-value" type="text" value="{{shownStat system.system.damage}}" disabled /></h4>
+  <h4 class="item-critical">{{localize "SWFFG.WeaponCardCritical"}}: <input class="damage-value" type="text" value="{{shownStat system.system.crit}}" disabled /></h4>
   {{else}}
-  {{#iff system.system.damage.adjusted '!=' 0 }}<h4 class="item-damage">{{localize "SWFFG.ItemsDamage"}}: <input class="damage-value" type="text" value="{{system.system.damage.adjusted}} + {{ffg.success}} = {{math system.system.damage.adjusted '+' ffg.success}}" disabled /></h4>
-  <h4 class="item-critical">{{localize "SWFFG.WeaponCardCritical"}}: <input class="damage-value" type="text" value="{{system.system.crit.adjusted}}" disabled /></h4>{{/iff}}
-  {{#iff system.system.damage.adjusted '==' 0 }}<h4 class="item-damage">{{localize "SWFFG.ItemsDamage"}}: <input class="damage-value" type="text" value="{{system.system.damage.value}} + {{ffg.success}} = {{math system.system.damage.value '+' ffg.success}}" disabled /></h4>
-  <h4 class="item-critical">{{localize "SWFFG.WeaponCardCritical"}}: <input class="damage-value" type="text" value="{{system.system.crit.value}}" disabled /></h4>{{/iff}}
+  <h4 class="item-damage">{{localize "SWFFG.ItemsDamage"}}: <input class="damage-value" type="text" value="{{shownStat system.system.damage}} + {{ffg.success}} = {{math (shownStat system.system.damage) '+' ffg.success}}" disabled /></h4>
+  <h4 class="item-critical">{{localize "SWFFG.WeaponCardCritical"}}: <input class="damage-value" type="text" value="{{shownStat system.system.crit}}" disabled /></h4>
   {{/if}}
   {{#if twoWeapon}}
   {{!-- Two-Weapon Combat (helpers/two-weapon.js): the second weapon hits once its hit is bought on Spend Results. --}}

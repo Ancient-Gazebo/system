@@ -433,7 +433,8 @@ class CritRun {
       ],
       rejectClose: false,
     });
-    return result || null;
+    // a button whose callback returns null answers with its own action
+    return result && result !== "cancel" ? result : null;
   }
 
   /**
@@ -771,10 +772,16 @@ async function freeAttack(sourceMessageId) {
   // two-weapon attack's second weapon, which needs a round of its own when both fire the same ammo.
   const weaponUuid = original.data?.flags?.starwarsffg?.uuid;
   const secondUuid = original.twoWeapon?.uuid;
+  const { default: SpecialAmmo } = await import("../integrations/special-ammo.js");
+  const live = async (uuid) => (uuid ? await fromUuid(uuid).catch(() => null) : null);
+  const weapon = await live(weaponUuid);
+  // an empty weapon cannot fire the free attack either
+  const empty = weapon ? SpecialAmmo.problem(weapon) : null;
+  if (empty) {
+    ui.notifications.warn(empty);
+    return false;
+  }
   if ((original.specialAmmo && weaponUuid) || original.twoWeapon?.specialAmmo) {
-    const { default: SpecialAmmo } = await import("../integrations/special-ammo.js");
-    const live = async (uuid) => (uuid ? await fromUuid(uuid).catch(() => null) : null);
-    const weapon = await live(weaponUuid);
     if (original.specialAmmo && weapon) {
       const ammo = SpecialAmmo.forRoll(weapon);
       if (ammo) attack.specialAmmo = ammo;

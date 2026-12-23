@@ -76,7 +76,7 @@ export default class ModifierHelpers {
                     }
                   } else {
                     sources.push({ modtype, key, name: item.name, value: attr.value, type: item.type });
-                    total += parseInt(attr.value, 10);
+                    total += (parseInt(attr.value, 10) || 0);
                   }
                 });
               }
@@ -93,7 +93,7 @@ export default class ModifierHelpers {
                 } else {
                   if ((modtype === "ForcePool" && total === 0) || modtype !== "ForcePool") {
                     sources.push({ modtype, key, name: item.name, value: attr.value, type: item.type });
-                    total += parseInt(attr.value, 10);
+                    total += (parseInt(attr.value, 10) || 0);
                   }
                 }
               });
@@ -173,16 +173,16 @@ export default class ModifierHelpers {
                       multiplier = item.system.ranks.current;
                     }
                     sources.push({ modtype, key, name: item.name, value: attr.value * multiplier, type: item.type });
-                    total += parseInt(attr.value, 10) * multiplier;
+                    total += (parseInt(attr.value, 10) || 0) * multiplier;
                   } else if (item.type === "itemmodifier" || (!item.type && item.system?.rank !== undefined)) {
                     // a modification applies once per rank, on an attachment as it does on the item itself
                     const ranks = Math.max(parseInt(item.system.rank, 10) || 1, 1);
                     sources.push({ modtype, key, name: item.name, value: attr.value * ranks, type: item.type });
-                    total += parseInt(attr.value, 10) * ranks;
+                    total += (parseInt(attr.value, 10) || 0) * ranks;
                   } else {
                     const quantity = (isNaN(item.system?.quantity?.value)) ? 1 : item.system.quantity.value;
                     sources.push({ modtype, key, name: item.name, value: attr.value, type: item.type });
-                    total += parseInt(attr.value, 10) * quantity;
+                    total += (parseInt(attr.value, 10) || 0) * quantity;
                   }
                 }
               });
@@ -229,7 +229,7 @@ export default class ModifierHelpers {
 
       filteredAttributes.forEach((attr) => {
         sources.push({ modtype, key, name: item.name, value: attr.value * rank, type: item.type });
-        total += parseInt(attr.value * rank, 10);
+        total += (parseInt(attr.value * rank, 10) || 0);
       });
     }
 
@@ -256,7 +256,7 @@ export default class ModifierHelpers {
 
         if (attrsToApply.length > 0) {
           attrsToApply.forEach((attr) => {
-            total += parseInt(attr.value, 10);
+            total += (parseInt(attr.value, 10) || 0);
           });
         }
       }

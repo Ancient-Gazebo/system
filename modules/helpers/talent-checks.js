@@ -146,6 +146,8 @@ export default class TalentChecks {
     /* ---------- the "Master" talents ---------- */
     for (const master of MASTERS) {
       if (!master.skills(kind) || ranks(master.talent) <= 0) continue;
+      // the Crafting Wizard has its own box for it on a cybernetics craft
+      if (master.key === "masterCyberneticist" && item?.type === "crafting") continue;
       const label = t(master.condition ? `Master.${master.key}` : (master.floor ? "Master.DecreaseEasy" : "Master.Decrease"));
       add({ key: master.key, talent: master.talent, label, strain: 2, period: "round", apply: (pool) => decrease(pool, master.floor) });
     }

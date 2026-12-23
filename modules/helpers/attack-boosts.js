@@ -18,6 +18,7 @@
  * hit, the damage or the Critical. Older rolls with other names still apply as they were stored.
  */
 import { escapeHTML } from "./html.js";
+import { shownStat } from "./shown-stat.js";
 import { bareQualityName } from "./weapon-qualities.js";
 
 /** Set on a weapon copy once the boosts are on it. */
@@ -62,11 +63,6 @@ const int = (value) => {
   return Number.isFinite(n) ? n : 0;
 };
 
-/** A stat as the weapon card shows it: the derived value unless that is 0. */
-const shown = (stat) => {
-  const adjusted = Number(stat?.adjusted) || 0;
-  return adjusted !== 0 ? adjusted : Number(stat?.value) || 0;
-};
 
 const t = (key, data) => (data ? game.i18n.format(`SWFFG.AttackBoosts.${key}`, data) : game.i18n.localize(`SWFFG.AttackBoosts.${key}`));
 
@@ -147,13 +143,13 @@ export default class AttackBoosts {
     const source = b.note || t("Title");
 
     if (b.damage) {
-      const next = Math.max(0, shown(system.damage) + b.damage);
+      const next = Math.max(0, shownStat(system.damage) + b.damage);
       system.damage = { ...(system.damage ?? {}), value: next, adjusted: next };
       (system.damage.sources ??= []).push({ name: source, value: b.damage > 0 ? `+${b.damage}` : `${b.damage}` });
     }
 
     // A weapon without a Critical rating stays without one; one with a rating never goes below 1.
-    const crit = shown(system.crit);
+    const crit = shownStat(system.crit);
     if (b.crit && crit > 0) {
       const next = Math.max(1, crit + b.crit);
       system.crit = { ...(system.crit ?? {}), value: next, adjusted: next };
@@ -257,8 +253,8 @@ export default class AttackBoosts {
     if (!anchor) return;
 
     const state = (app._attackBoosts ??= { damage: 0, crit: 0, qualities: [], note: "" });
-    const baseDamage = shown(item.system?.damage);
-    const baseCrit = shown(item.system?.crit);
+    const baseDamage = shownStat(item.system?.damage);
+    const baseCrit = shownStat(item.system?.crit);
     const value = (n) => (n ? String(n) : "");
 
     const panel = document.createElement("details");

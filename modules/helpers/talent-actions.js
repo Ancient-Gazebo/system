@@ -378,6 +378,8 @@ export default class TalentActions {
   static _eyeForDetail(message) {
     if (!this.enabled || message?.flags?.starwarsffg?.eyeForDetail || message?.flags?.starwarsffg?.destinyRerolledAs) return null;
     if (message.isContentVisible === false || message.flags?.core?.initiativeRoll) return null;
+    // the Crafting Wizard converts its own check's successes, on its Results step
+    if (message.flags?.starwarsffg?.craftingCheck) return null;
     const roll = message.rolls?.find?.((entry) => entry?.ffg && typeof entry.ffg === "object");
     const success = Number(roll?.ffg?.success) || 0;
     if (success <= 0) return null;

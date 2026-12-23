@@ -72,7 +72,7 @@ export default class ItemTypeSwitch {
       if (key in source) profile[key] = source[key];
       delete source[key];
     }
-    await item.update({ type: "gear", "==system": source, flags: { starwarsffg: { weaponProfile: profile } } });
+    await item.update({ type: "gear", system: new foundry.data.operators.ForcedReplacement(source), flags: { starwarsffg: { weaponProfile: profile } } });
     await this._rebuildModifierEffects(item);
     ui.notifications?.info(t("ToGearDone", { name: item.name }));
     return item;
@@ -86,7 +86,7 @@ export default class ItemTypeSwitch {
     if (!this.canUseAsWeapon(item)) return null;
     const source = foundry.utils.deepClone(item._source.system ?? {});
     const profile = foundry.utils.deepClone(item.flags.starwarsffg.weaponProfile);
-    const update = { type: "weapon", "==system": { ...source, ...profile }, flags: { starwarsffg: {} } };
+    const update = { type: "weapon", system: new foundry.data.operators.ForcedReplacement({ ...source, ...profile }), flags: { starwarsffg: {} } };
     markDeleted(update.flags.starwarsffg, "weaponProfile");
     await item.update(update);
     await this._rebuildModifierEffects(item);

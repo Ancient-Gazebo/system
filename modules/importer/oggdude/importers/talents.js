@@ -10,7 +10,8 @@ export default class Talents {
       localizationName: "TYPES.Item.talent",
       fileNames: ["/Talents.xml"],
       filesAreDir: false,
-      phase: 3,
+      // before the gear, armour and attachments that grant talents (phase 3), which look them up by key
+      phase: 2,
     };
   }
 

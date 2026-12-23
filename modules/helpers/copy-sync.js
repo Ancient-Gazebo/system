@@ -602,10 +602,12 @@ async function loadSources(types, onProgress) {
  * @returns {{doc: Item, via: "link"|"name"}|null}
  */
 function resolveSource(item, maps, depth = 0) {
+  // a class is never the source of a hook: until 6.0.0 two backgrounds with one OggDude key shared an entry
+  const sameKind = (doc) => Boolean(doc) && doc.type === item.type && (item.type !== "background" || doc.system?.type === item.system?.type);
   const source = item._stats?.compendiumSource;
   if (source?.startsWith("Compendium.")) {
     const doc = maps.byUuid.get(source);
-    if (doc && doc.type === item.type) return { doc, via: "link" };
+    if (sameKind(doc)) return { doc, via: "link" };
   } else if (source?.startsWith("Item.") && depth < 3) {
     const worldItem = game.items.get(source.slice(5));
     if (worldItem && worldItem !== item && worldItem.type === item.type) {
@@ -616,11 +618,11 @@ function resolveSource(item, maps, depth = 0) {
   const importId = item.flags?.[SYSTEM]?.ffgimportid;
   if (importId) {
     const doc = maps.byImport.get(item.type)?.get(importId);
-    if (doc) return { doc, via: "link" };
+    if (sameKind(doc)) return { doc, via: "link" };
   }
   if (depth === 0) {
     const named = maps.byName.get(`${item.type}|${item.name}`);
-    if (named?.length === 1) return { doc: named[0], via: "name" };
+    if (named?.length === 1 && sameKind(named[0])) return { doc: named[0], via: "name" };
   }
   return null;
 }

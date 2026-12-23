@@ -22,6 +22,7 @@ import TalentAttacks from "./talent-attacks.js";
 import ItemRules from "./item-rules.js";
 import { talentRanks } from "./talent-automation.js";
 import { CRIT_ACTIVATION_MAX } from "./weapon-qualities.js";
+import { shownStat } from "./shown-stat.js";
 
 export class ApplyCrit {
   /**
@@ -46,9 +47,7 @@ export class ApplyCrit {
 
     const roll = message.rolls?.[0];
     const itemSystem = roll?.data?.system;
-    const critAdjusted = Number(itemSystem?.crit?.adjusted) || 0;
-    const critValue = Number(itemSystem?.crit?.value) || 0;
-    const critRating = critAdjusted !== 0 ? critAdjusted : critValue;
+    const critRating = shownStat(itemSystem?.crit);
     const advantages = Number(roll?.ffg?.advantage) || 0;
     const triumphs = Number(roll?.ffg?.triumph) || 0;
     // a vehicle's ram (helpers/ramming.js) has no Critical rating but can always trade its damage for one

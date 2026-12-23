@@ -1,90 +1,98 @@
 import { AE_MODES } from "../config/ffg-active-effect-modes.js";
-class CharacterTour extends foundry.nue.Tour {
+
+/**
+ * A tour shown on a temporary character: made as the tour starts, deleted as it ends (finished or left early).
+ * Not deleted from `_postStep`: that also runs when the reader steps back.
+ */
+class TutorialActorTour extends foundry.nue.Tour {
   #originalDeactivate = null;
 
+  /** The temporary character, while the tour runs. */
+  tempActor = null;
+
+  /** @override */
   async start() {
+    if (!Actor.implementation.canUserCreate(game.user)) {
+      ui.notifications.warn(game.i18n.localize("SWFFG.Tours.NoPermission"));
+      return;
+    }
     await this.createActor();
     // fix for tooltips sometimes dismissing the tour
     // Store the original deactivate method and replace it with one that respects tour state
-    this.#originalDeactivate = game.tooltip.deactivate.bind(game.tooltip);
-    game.tooltip.deactivate = () => {
-      // Don't deactivate tooltips during the tour
-      if (foundry.nue.Tour.tourInProgress) return;
-      this.#originalDeactivate();
-    };
+    if (!this.#originalDeactivate) {
+      const original = game.tooltip.deactivate;
+      this.#originalDeactivate = original;
+      game.tooltip.deactivate = function (...args) {
+        // Don't deactivate tooltips during the tour
+        if (foundry.nue.Tour.tourInProgress) return;
+        return original.apply(this, args);
+      };
+    }
     await super.start();
   }
 
-  /** override */
-  async _preStep() {
-
-    const currentStep = this.currentStep;
-
-    if (currentStep.id === "roll-dice") {
-      await this.giveActorStats();
-    } else if (currentStep.id === "dice-pool") {
-      // render the dice roller for info about it
-      $("[data-ability=\"Athletics\"] .pure-u-6-24 .dice-pool").trigger("click");
-      await delay(100);
-    } else if (currentStep.id === "spending-xp-1") {
-      // close the dice roller
-      $("#roll-builder .control.close").trigger("click");
-      await delay(100);
-    }
-
-    await super._preStep();
+  /** @override */
+  async complete() {
+    const result = await super.complete();
+    await this._cleanUp();
+    return result;
   }
 
-  /** override */
-  async _postStep() {
-    await super._postStep();
-    if (this.currentStep?.id === "spending-xp-3") {
-      await this.deleteActor();
-    }
+  /** @override */
+  exit() {
+    super.exit();
+    this._cleanUp();
   }
 
-  /** override */
-  async exit() {
-    // Restore original tooltip deactivate method
+  /** Put the tooltips back and remove the temporary character with whatever the tour opened for it. */
+  async _cleanUp() {
     if (this.#originalDeactivate) {
       game.tooltip.deactivate = this.#originalDeactivate;
       this.#originalDeactivate = null;
+      game.tooltip.deactivate();
     }
-    await this.deleteActor();
-    await super.exit();
+    await closeRollDialog();
+    await optionsDialog()?.close();
+    const actor = this.tempActor;
+    this.tempActor = null;
+    if (actor && game.actors.has(actor.id)) await actor.delete();
   }
 
   async createActor() {
+    // A tour started again while it was running
+    if (this.tempActor) await this._cleanUp();
     this.tempActor = await createActor();
-    this.tempActor.sheet.bringToTop();
-    await delay(100);
-  }
-
-  async deleteActor() {
-    await this.tempActor.delete()
-  }
-
-  async giveActorStats() {
-    await this.tempActor.update({"system.characteristics.Brawn.value": 3});
+    this.tempActor.sheet.bringToFront();
     await delay(100);
   }
 }
 
-class EditModeTour extends foundry.nue.Tour {
-  #originalDeactivate = null;
+class CharacterTour extends TutorialActorTour {
+  /** override */
+  async _preStep() {
+    const currentStep = this.currentStep;
 
-  async start() {
-    await this.createActor();
+    if (currentStep.id === "roll-dice") {
+      await closeRollDialog();
+      await this.tempActor?.update({"system.characteristics.Brawn.value": 3});
+      await delay(100);
+    } else if (currentStep.id === "dice-pool") {
+      // render the dice roller for info about it
+      this.tempActor?.sheet.element.querySelector("[data-ability=\"Athletics\"] .pure-u-6-24 .dice-pool")?.click();
+      await waitFor(currentStep.selector);
+    } else if (currentStep.id === "spending-xp-1") {
+      await closeRollDialog();
+    }
+
+    await super._preStep();
+  }
+}
+
+class EditModeTour extends TutorialActorTour {
+  /** override */
+  async createActor() {
+    await super.createActor();
     await this.giveActorAE();
-    // fix for tooltips sometimes dismissing the tour
-    // Store the original deactivate method and replace it with one that respects tour state
-    this.#originalDeactivate = game.tooltip.deactivate.bind(game.tooltip);
-    game.tooltip.deactivate = () => {
-      // Don't deactivate tooltips during the tour
-      if (foundry.nue.Tour.tourInProgress) return;
-      this.#originalDeactivate();
-    };
-    await super.start();
   }
 
   /** override */
@@ -92,42 +100,14 @@ class EditModeTour extends foundry.nue.Tour {
     const currentStep = this.currentStep;
 
     if (currentStep.id === "enable-edit-mode") {
-      $(".ffg-sheet-options").trigger("click");
-      await delay(100);
+      // `.click()`, not jQuery's trigger: that one does nothing to a link
+      this.tempActor?.sheet.element.querySelector(".ffg-sheet-options")?.click();
+      await waitFor(currentStep.selector);
     } else if (currentStep.id === "stat-changes") {
       await this.enableEditMode();
     }
 
     await super._preStep();
-  }
-
-  /** override */
-  async _postStep() {
-    await super._postStep();
-    if (this.currentStep?.id === "disable-edit-mode") {
-      await this.deleteActor();
-    }
-  }
-
-  /** override */
-  async exit() {
-    // Restore original tooltip deactivate method
-    if (this.#originalDeactivate) {
-      game.tooltip.deactivate = this.#originalDeactivate;
-      this.#originalDeactivate = null;
-    }
-    await this.deleteActor();
-    await super.exit();
-  }
-
-  async createActor() {
-    this.tempActor = await createActor();
-    this.tempActor.sheet.bringToTop();
-    await delay(100);
-  }
-
-  async deleteActor() {
-    await this.tempActor.delete()
   }
 
   /**
@@ -153,8 +133,10 @@ class EditModeTour extends foundry.nue.Tour {
    * @returns {Promise<void>}
    */
   async enableEditMode() {
-    $("[name=\"config.enableEditMode\"]").trigger("click");
-    $("[data-button=\"one\"]").trigger("click");
+    const dialog = optionsDialog()?.element;
+    if (!dialog) return; // the reader pressed Accept themselves
+    dialog.querySelector(EDIT_MODE_BOX).checked = true;
+    dialog.querySelector("button[data-action=\"one\"]")?.click();
     await delay(300);
   }
 }
@@ -172,9 +154,27 @@ export async function register_system_tours() {
   }
 }
 
+const EDIT_MODE_BOX = "[name=\"config.enableEditMode\"]";
+
 const delay = (delayInMs) => {
   return new Promise(resolve => setTimeout(resolve, delayInMs));
 };
+
+/** Wait (3 seconds at most) until something matching the selector is on the page. */
+async function waitFor(selector) {
+  for (let i = 0; i < 60 && !document.querySelector(selector); i++) await delay(50);
+  await delay(100);
+}
+
+/** The open Sheet Options dialog that holds the Edit Mode box, if any. */
+function optionsDialog() {
+  const id = document.querySelector(EDIT_MODE_BOX)?.closest(".application")?.id;
+  return id ? foundry.applications.instances.get(id) : undefined;
+}
+
+async function closeRollDialog() {
+  await foundry.applications.instances.get("roll-builder")?.close();
+}
 
 /**
  * Create an actor for showing the tour within
@@ -185,15 +185,9 @@ async function createActor() {
     name: "Tutorial Character",
     type: "character",
   };
-  const tempActor = await Actor.create(tempActorData);
-
+  const tempActor = await Actor.implementation.create(tempActorData);
   await tempActor.sheet.render(true);
   // wait for the rendering to actually finish
-  await new Promise(async resolve => {
-    while (!tempActor.sheet.rendered) {
-      await delay(5);
-    }
-    resolve();
-  });
+  while (!tempActor.sheet.rendered) await delay(5);
   return tempActor;
 }

@@ -35,13 +35,14 @@ export function onceEffectIds(actor) {
 }
 
 /**
- * The actor's statuses that wait for a check with Force dice (Flyn's Echo, helpers/flyns-echo.js).
+ * The actor's statuses that wait for a check with Force dice (Flyn's Echo, helpers/flyns-echo.js). One
+ * switched off adds nothing to the check, so it is not used up by it either.
  * @param {Actor} actor
  * @returns {string[]}
  */
 export function forcePowerEffectIds(actor) {
   return (actor?.effects?.contents ?? [])
-    .filter((effect) => effect?.flags?.starwarsffg?.duration === "forcePower")
+    .filter((effect) => !effect.disabled && effect?.flags?.starwarsffg?.duration === "forcePower")
     .map((effect) => effect.id);
 }
 

@@ -20,6 +20,7 @@
  * ends a narrative encounter (the Encounter Recovery counter moves on).
  */
 import DiceHelpers from "../helpers/dice-helpers.js";
+import RollBuilderFFG from "../dice/roll-builder.js";
 import RollRequestApp from "./roll-request.js";
 import ForcePoints from "../helpers/force-points.js";
 import TalentAutomation from "../helpers/talent-automation.js";
@@ -203,8 +204,8 @@ export default class FearCheck extends ApplicationV2 {
         return ui.notifications.warn(err?.message ?? String(err));
       }
     }
-    await FearCheck.start(actors, { sourceUuid: source?.uuid ?? null, level: state.level, upgrades, skill: state.skill, label: state.label.trim(), conflictInstead: state.conflictInstead, stagger: state.stagger });
     this.close();
+    await FearCheck.start(actors, { sourceUuid: source?.uuid ?? null, level: state.level, upgrades, skill: state.skill, label: state.label.trim(), conflictInstead: state.conflictInstead, stagger: state.stagger });
   }
 
   /* -------------------------------------------- */
@@ -214,6 +215,7 @@ export default class FearCheck extends ApplicationV2 {
   /**
    * Ask a group of characters for a fear check. Macro entry point:
    *   game.ffg.FearCheck.start([actor], { level: 3, upgrades: 1, label: "Darth Vader" })
+   * The players are asked at once; the GM's own rolls open one after another.
    */
   static async start(actors, { level = 2, upgrades = 0, skill = "Discipline", label = "", conflictInstead = false, stagger = false, sourceUuid = null } = {}) {
     if (!game.user.isGM) return;
@@ -224,14 +226,17 @@ export default class FearCheck extends ApplicationV2 {
       content: this._cardHTML(spec, rows, 0),
       flags: { starwarsffg: { [CARD_FLAG]: { spec, rows, boost: 0 } } },
     });
+    const mine = [];
+    const fear = { ...spec, cardId: card.id };
     for (const actor of actors) {
-      const fear = { ...spec, cardId: card.id };
       const player = playerFor(actor);
       if (player && actor.hasPlayerOwner) {
         await RollRequestApp.send({ userId: player.id, actorUuid: actor.uuid, skill, difficulty: spec.level, upgrades: spec.upgrades, label: label || game.i18n.localize("SWFFG.FearCheck.Title"), fear });
-      } else {
-        await this.openRoll({ actorUuid: actor.uuid, skill, difficulty: spec.level, upgrades: spec.upgrades, boost: 0, setback: 0, label, fear });
-      }
+      } else mine.push(actor);
+    }
+    for (const actor of mine) {
+      await this.openRoll({ actorUuid: actor.uuid, skill, difficulty: spec.level, upgrades: spec.upgrades, boost: 0, setback: 0, label, fear });
+      await RollBuilderFFG.whenFree();
     }
   }
 
@@ -283,7 +288,7 @@ export default class FearCheck extends ApplicationV2 {
     await DiceHelpers.displayRollDialog(
       await actor.sheet.getData(),
       pool,
-      `${game.i18n.localize("SWFFG.Rolling")} ${label}`,
+      `${game.i18n.localize("SWFFG.Rolling")} ${label}: ${actor.name}`,
       rolled.label ?? skill,
       { name: label, type: "skill" },
       game.i18n.format("SWFFG.FearCheck.Flavor", { source: fear?.label || game.i18n.localize("SWFFG.FearCheck.Title") }) +
@@ -389,23 +394,32 @@ export default class FearCheck extends ApplicationV2 {
     else game.socket.emit(SOCKET, { event: RESULT_EVENT, ...payload });
   }
 
+  /** Changes to the group cards run one after another: two results landing together would undo each other. */
+  static _cardWrites = Promise.resolve();
+
+  static _changeCard(cardId, change) {
+    const run = this._cardWrites.then(async () => {
+      const message = this.card(cardId);
+      if (!message) return;
+      const data = foundry.utils.deepClone(message.flags.starwarsffg[CARD_FLAG]);
+      change(data);
+      await message.update({ content: this._cardHTML(data.spec, data.rows, data.boost), [`flags.starwarsffg.${CARD_FLAG}`]: data });
+    });
+    this._cardWrites = run.catch(() => null);
+    return run;
+  }
+
   /** Write one character's result onto the group's card. Active GM only. */
   static async _record({ cardId, actorUuid, summary, boost }) {
-    const message = this.card(cardId);
-    if (!message) return;
-    const data = foundry.utils.deepClone(message.flags.starwarsffg[CARD_FLAG]);
-    const row = data.rows.find((entry) => entry.uuid === actorUuid);
-    if (row) row.result = summary || game.i18n.localize("SWFFG.FearCheck.Result.Nothing");
-    data.boost = n(data.boost) + n(boost);
-    await message.update({ content: this._cardHTML(data.spec, data.rows, data.boost), [`flags.starwarsffg.${CARD_FLAG}`]: data });
+    return this._changeCard(cardId, (data) => {
+      const row = data.rows.find((entry) => entry.uuid === actorUuid);
+      if (row) row.result = summary || game.i18n.localize("SWFFG.FearCheck.Result.Nothing");
+      data.boost = n(data.boost) + n(boost);
+    });
   }
 
   static async _changeBoost(cardId, delta) {
-    const message = this.card(cardId);
-    if (!message) return;
-    const data = foundry.utils.deepClone(message.flags.starwarsffg[CARD_FLAG]);
-    data.boost = Math.max(0, n(data.boost) + delta);
-    await message.update({ content: this._cardHTML(data.spec, data.rows, data.boost), [`flags.starwarsffg.${CARD_FLAG}`]: data });
+    return this._changeCard(cardId, (data) => (data.boost = Math.max(0, n(data.boost) + delta)));
   }
 
   /** Fear penalties left over from an encounter that has ended. Active GM only. */

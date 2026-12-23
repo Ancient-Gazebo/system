@@ -32,6 +32,7 @@ import ItemRules from "./item-rules.js";
 import { workingAttachments } from "./working-attachments.js";
 import CreatureSize from "./creature-size.js";
 import Sunder from "./sunder.js";
+import { shownStat } from "./shown-stat.js";
 
 /**
  * House rule: how often one attack may trigger a weapon's Critical rating. The first gives the Critical, each further
@@ -299,18 +300,14 @@ export default class WeaponQualities {
     const item = second ? roll?.twoWeapon?.data : roll?.data;
     if (!item || !["weapon", "shipweapon"].includes(item.type)) return null;
     const system = item.system ?? {};
-    const shown = (stat) => {
-      const adjusted = Number(stat?.adjusted) || 0;
-      return adjusted !== 0 ? adjusted : Number(stat?.value) || 0;
-    };
     const successes = Number(roll.ffg.success) || 0;
     return {
       item,
       // the loaded ammo's record (integrations/special-ammo.js), whose rules count with the weapon's (item-rules.js)
       ammo: (second ? roll?.twoWeapon?.specialAmmo : roll?.specialAmmo) ?? null,
       name: item.name ?? "",
-      baseDamage: shown(system.damage),
-      crit: shown(system.crit),
+      baseDamage: shownStat(system.damage),
+      crit: shownStat(system.crit),
       successes,
       // what the roll adds to the damage: nothing for a device whose damage is already final
       damageSuccesses: hasFixedDamage(item) ? 0 : successes,

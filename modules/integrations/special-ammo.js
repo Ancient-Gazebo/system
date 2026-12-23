@@ -28,20 +28,50 @@
  *    Roll / Result / Dice Modifiers into effects on EVERY skill (ModifierHelpers.explodeMod), which is
  *    right for a gadget and wrong for a magazine: Accurate on special rounds added a boost to Charm.
  *
- * Ammo with no round left does nothing: the module reports it out of ammo on the card. The module's
- * flags are read off the documents directly (getFlag throws for a scope that is not active), and
- * everything is a no-op unless the module is active and its Enable Special Ammo setting is on.
+ * Which ammo a weapon takes (6.0.0): by TYPE, not by name. The weapon's `special-ammo.types` lists the ammo
+ * types it accepts and the ammo's `ammo-data.type` says what it is (AMMO_TYPE_KEYS; the Crafting Wizard fills
+ * both in). The older name list (`ammoFilter`) still works beside it, and a weapon with neither takes any ammo.
+ * `candidates` is the list every picker shows: the roll dialog's, the tag under a weapon on the actor sheets,
+ * and the module's own panel on the item sheet. Dropping ammo on a weapon (its sheet or its row) loads it.
+ *
+ * How many rounds (table ruling): ammo is unlimited while any of it is carried, unless
+ *  - it has a Threshold of its own (`ammoMax`, the module's magazine), or
+ *  - the ammo or, failing that, the weapon has Limited Ammo: each item then holds that many shots, the ones
+ *    fired from the current item counted in `ammo-data.spent` (Limited Ammo 1, a grenade: one item a shot), or
+ *  - threat or despair made the weapon run dry: `flags.starwarsffg.outOfAmmo` on the WEAPON, `{period, ammo}`,
+ *    with the ids of the ammo it ran out of ("own" for its standard rounds), for the rest of the encounter.
+ *    Other ammo still fires, and Reload (the tag's button) clears it.
+ * An empty weapon cannot be fired: `problem` says why, `refuse` stops the roll dialog opening when there is no
+ * other ammo to pick in it, `refuseRoll` stops the Roll button. A weapon whose types are all ordnance (NO_STANDARD:
+ * a grenade launcher, an anti-material rifle) has no standard rounds, so it needs ammo loaded.
+ *
+ * The module's flags are read off the documents directly (getFlag throws for a scope that is not active), and
+ * everything but running dry is a no-op unless the module is active and its Enable Special Ammo setting is on.
  */
+import { shownStat } from "../helpers/shown-stat.js";
 import ModifierHelpers from "../helpers/modifiers.js";
 import AttackBoosts from "../helpers/attack-boosts.js";
-import { bareQualityName } from "../helpers/weapon-qualities.js";
+import WeaponQualities, { bareQualityName } from "../helpers/weapon-qualities.js";
 import ItemRules from "../helpers/item-rules.js";
 import { workingAttachments } from "../helpers/working-attachments.js";
+import WeaponAmmo from "../helpers/weapon-ammo.js";
+import TalentUses from "../helpers/talent-uses.js";
+import { escapeHTML } from "../helpers/html.js";
+import { GuardedDialogV2 as DialogV2 } from "../helpers/dialog-helpers.js";
 
 export const MODULE_ID = "ffg-star-wars-enhancements";
 
 const WEAPON_TYPES = ["weapon", "shipweapon"];
 const AMMO_TYPES = ["gear", "weapon", "shipweapon"];
+
+/** What ammo can be, and what a weapon can accept. Labels: SWFFG.SpecialAmmo.Types.<key>. */
+export const AMMO_TYPE_KEYS = ["simple", "solid", "smart", "am", "microRocket", "grenade", "mortar", "missile", "torpedo"];
+
+/** Types with no standard rounds to assume: a weapon that takes nothing else fires only what is loaded in it. */
+const NO_STANDARD = new Set(["am", "microRocket", "grenade", "mortar", "missile", "torpedo"]);
+
+/** The key a weapon's standard rounds run dry under. */
+const OWN = "own";
 
 /** Marker on a weapon copy once the ammo is on it (see AttackBoosts.applyToItemData). */
 const MARK = "specialAmmoApplied";
@@ -54,13 +84,12 @@ const int = (value) => {
   return Number.isFinite(n) ? n : 0;
 };
 
-/** A stat as the weapon card shows it: the derived value unless that is 0 (as AttackBoosts reads it). */
-const shown = (stat) => {
-  const adjusted = Number(stat?.adjusted) || 0;
-  return adjusted !== 0 ? adjusted : Number(stat?.value) || 0;
-};
-
 const moduleFlags = (doc) => doc?.flags?.[MODULE_ID];
+
+const t = (key, data) => (data ? game.i18n.format(`SWFFG.SpecialAmmo.${key}`, data) : game.i18n.localize(`SWFFG.SpecialAmmo.${key}`));
+
+/** A name as the accepted names compare it: a comma separates two names there, so it cannot be part of one. */
+const nameKey = (name) => String(name ?? "").replace(/,/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
 
 export default class SpecialAmmo {
   /**
@@ -96,20 +125,127 @@ export default class SpecialAmmo {
     return moduleFlags(item)?.["ammo-data"]?.canBeUsedAsAmmo === true;
   }
 
+  /* -------------------------------------------- */
+  /*  Which ammo                                  */
+  /* -------------------------------------------- */
+
+  /** @returns {{key: string, label: string}[]} the ammo types, for the module's item sheet panels */
+  static get types() {
+    return AMMO_TYPE_KEYS.map((key) => ({ key, label: t(`Types.${key}`) }));
+  }
+
+  /** @returns {boolean} whether a weapon fires special ammo at all (the module's box on its sheet) */
+  static uses(weapon) {
+    return WEAPON_TYPES.includes(weapon?.type) && this.enabled && moduleFlags(weapon)?.["special-ammo"]?.hasSpecialAmmo === true;
+  }
+
+  /** What a weapon accepts: ammo types, and names (compare with nameKey). */
+  static accepted(weapon) {
+    const setup = moduleFlags(weapon)?.["special-ammo"] ?? {};
+    return {
+      types: (Array.isArray(setup.types) ? setup.types : []).filter((type) => AMMO_TYPE_KEYS.includes(type)),
+      names: String(setup.ammoFilter ?? "").split(",").map(nameKey).filter(Boolean),
+    };
+  }
+
+  /** @returns {boolean} whether a weapon takes this ammo; one that lists no types and no names takes any */
+  static accepts(weapon, ammo) {
+    const { types, names } = this.accepted(weapon);
+    if (!types.length && !names.length) return true;
+    return types.includes(moduleFlags(ammo)?.["ammo-data"]?.type) || names.includes(nameKey(ammo?.name));
+  }
+
+  /** @returns {boolean} whether a weapon has no standard rounds, and fires only what is loaded in it */
+  static needsAmmo(weapon) {
+    if (!this.uses(weapon)) return false;
+    const { types } = this.accepted(weapon);
+    return types.length > 0 && types.every((type) => NO_STANDARD.has(type));
+  }
+
+  static _actor(weapon) {
+    return weapon?.actor ?? (weapon?.parent instanceof Actor ? weapon.parent : null);
+  }
+
+  /** The ammo its holder carries that a weapon takes, by name. */
+  static candidates(weapon) {
+    return (this._actor(weapon)?.items?.filter(
+      (item) => item.id !== weapon.id && AMMO_TYPES.includes(item.type) && this.isAmmo(item) && this.accepts(weapon, item)
+    ) ?? []).sort((a, b) => a.name.localeCompare(b.name, game.i18n.lang));
+  }
+
   /**
-   * The rounds ammo has left, by the module's own rules: unlimited ammo has no end; a magazine
-   * (Threshold above 0) has its current rounds, and with Automatically Deplete on, a full magazine for
-   * each further unit of quantity (an empty magazine with quantity behind it is refilled first);
-   * anything else has its quantity.
+   * What a weapon has loaded. When the ammo picked for it is gone or used up, another stack of the same name
+   * takes its place, never a different kind; and a weapon that needs ammo, with none picked, takes the only
+   * kind its holder has for it.
+   * @param {Item|object} weapon
+   * @returns {{item: ?Item, missing: ?string}} the ammo, or the name of the picked ammo that is gone
+   */
+  static selection(weapon) {
+    const none = { item: null, missing: null };
+    if (!this.uses(weapon)) return none;
+    const setup = moduleFlags(weapon)["special-ammo"];
+    const items = this._actor(weapon)?.items;
+    if (!items) return none;
+    if (!setup.selectedAmmo) {
+      if (!this.needsAmmo(weapon)) return none;
+      const ready = this.candidates(weapon).filter((item) => this.hasRound(item, weapon));
+      return ready.length && ready.every((item) => nameKey(item.name) === nameKey(ready[0].name)) ? { item: ready[0], missing: null } : none;
+    }
+    const valid = (item) => item && item.id !== weapon.id && AMMO_TYPES.includes(item.type) && this.isAmmo(item);
+    const picked = items.get(setup.selectedAmmo);
+    if (valid(picked) && this.hasRound(picked, weapon)) return { item: picked, missing: null };
+    const name = nameKey(picked?.name ?? setup.selectedName);
+    const spare = name ? items.find((item) => valid(item) && nameKey(item.name) === name && this.hasRound(item, weapon)) : null;
+    if (spare) return { item: spare, missing: null };
+    if (valid(picked)) return { item: picked, missing: null };
+    return { item: null, missing: picked?.name ?? setup.selectedName ?? t("UnknownAmmo") };
+  }
+
+  /* -------------------------------------------- */
+  /*  Rounds                                      */
+  /* -------------------------------------------- */
+
+  /** The Limited Ammo an item has, its attachments' included; 0 without. */
+  static limitedAmmo(item) {
+    return item?.system ? WeaponQualities.qualities(item).limitedammo?.rank ?? 0 : 0;
+  }
+
+  /**
+   * How ammo is counted when a weapon fires it (see the header).
    * @param {Item} ammo
+   * @param {?Item} [weapon]
+   * @returns {{kind: "unlimited"|"magazine"|"limited", per: number}} `per`: the shots one item holds
+   */
+  static supply(ammo, weapon = null) {
+    const data = moduleFlags(ammo)?.["ammo-data"] ?? {};
+    if (data.unlimited === true) return { kind: "unlimited", per: Infinity };
+    const max = Number(data.ammoMax) || 0;
+    if (max > 0) return { kind: "magazine", per: max };
+    const rank = this.limitedAmmo(ammo) || this.limitedAmmo(weapon);
+    return rank > 0 ? { kind: "limited", per: rank } : { kind: "unlimited", per: Infinity };
+  }
+
+  /** How many of an ammo item are carried; an empty box is one, as on a new item. */
+  static quantity(ammo) {
+    const stored = ammo?.system?.quantity?.value ?? ammo?.system?.quantity;
+    if (stored === null || stored === undefined || typeof stored === "object") return 1;
+    return Math.max(0, Number(stored) || 0);
+  }
+
+  /**
+   * The rounds ammo has left. A magazine (Threshold above 0) goes by the module's own rules: its current
+   * rounds, and with Automatically Deplete on, a full magazine for each further unit of quantity (an empty
+   * magazine with quantity behind it is refilled first).
+   * @param {Item} ammo
+   * @param {?Item} [weapon] the weapon firing it, whose Limited Ammo counts when the ammo has none
    * @returns {number}
    */
-  static roundsLeft(ammo) {
+  static roundsLeft(ammo, weapon = null) {
     const data = moduleFlags(ammo)?.["ammo-data"] ?? {};
     if (data.unlimited === true) return Infinity;
-    const quantity = Number(ammo.system?.quantity?.value ?? ammo.system?.quantity ?? 0) || 0;
-    const max = Number(data.ammoMax) || 0;
-    if (max > 0) {
+    const quantity = this.quantity(ammo);
+    const { kind, per } = this.supply(ammo, weapon);
+    if (kind === "magazine") {
       const current = Math.max(0, Number(data.ammoCurrent) || 0);
       let deplete = false;
       try {
@@ -118,14 +254,35 @@ export default class SpecialAmmo {
         deplete = false;
       }
       if (!deplete || quantity <= 0) return current;
-      return (current > 0 ? current : max) + (quantity - 1) * max;
+      return (current > 0 ? current : per) + (quantity - 1) * per;
     }
-    return Math.max(0, quantity);
+    if (quantity <= 0) return 0;
+    if (kind === "unlimited") return Infinity;
+    // the shots fired from the item in use; counted against a weapon that holds fewer, it still has one left
+    const spent = Math.min(per - 1, Math.max(0, int(data.spent)));
+    return quantity * per - spent;
   }
 
   /** @returns {boolean} whether ammo has a round to fire */
-  static hasRound(ammo) {
-    return this.roundsLeft(ammo) > 0;
+  static hasRound(ammo, weapon = null) {
+    return this.roundsLeft(ammo, weapon) > 0;
+  }
+
+  /**
+   * Take one shot off ammo counted by Limited Ammo. The module calls this when it spends the round of a card;
+   * it keeps its magazines itself.
+   * @returns {Promise<number>} the rounds left
+   */
+  static async spendLimited(ammo, weapon) {
+    const { kind, per } = this.supply(ammo, weapon);
+    if (kind !== "limited" || !this.hasRound(ammo, weapon)) return this.roundsLeft(ammo, weapon);
+    const spent = Math.min(per - 1, Math.max(0, int(moduleFlags(ammo)?.["ammo-data"]?.spent))) + 1;
+    const used = spent >= per;
+    await ammo.update({
+      ...(used ? { "system.quantity.value": this.quantity(ammo) - 1 } : {}),
+      [`flags.${MODULE_ID}.ammo-data.spent`]: used ? 0 : spent,
+    });
+    return this.roundsLeft(ammo, weapon);
   }
 
   /**
@@ -134,13 +291,314 @@ export default class SpecialAmmo {
    * @returns {?Item}
    */
   static loaded(weapon) {
-    if (!WEAPON_TYPES.includes(weapon?.type) || !this.enabled) return null;
-    const setup = moduleFlags(weapon)?.["special-ammo"];
-    if (!setup?.hasSpecialAmmo || !setup.selectedAmmo) return null;
-    const actor = weapon.actor ?? (weapon.parent instanceof Actor ? weapon.parent : null);
-    const ammo = actor?.items?.get(setup.selectedAmmo);
-    if (!ammo || ammo.id === weapon.id || !AMMO_TYPES.includes(ammo.type) || !this.isAmmo(ammo)) return null;
-    return this.hasRound(ammo) ? ammo : null;
+    const { item } = this.selection(weapon);
+    return item && this.hasRound(item, weapon) ? item : null;
+  }
+
+  /* -------------------------------------------- */
+  /*  Running dry, and firing an empty weapon     */
+  /* -------------------------------------------- */
+
+  /** @returns {boolean} whether a weapon ran out of this ammo (null: its standard rounds) this encounter */
+  static isDry(weapon, ammo = null) {
+    const record = weapon?.flags?.starwarsffg?.outOfAmmo;
+    if (!Array.isArray(record?.ammo) || !record.ammo.includes(ammo?.id ?? OWN)) return false;
+    return record.period === TalentUses.period("encounter");
+  }
+
+  /**
+   * Threat or despair: the weapon runs out of what it fires. One that counts its own rounds (Enable Ammo) is
+   * emptied; any other cannot fire that ammo again this encounter, until it is reloaded.
+   * @param {Item} weapon
+   * @param {?string} [firedId]  the ammo the attack fired (null: standard rounds), which may not be what is loaded
+   *   by the time the despair is spent; left out, what is loaded now
+   * @returns {Promise<boolean>} false when there is nothing to run out of (not a ranged weapon, not the user's)
+   */
+  static async runDry(weapon, firedId = undefined) {
+    if (!(weapon instanceof Item) || !WEAPON_TYPES.includes(weapon.type) || !weapon.isOwner) return false;
+    if (WeaponAmmo.tracks(weapon)) {
+      await WeaponAmmo.set(weapon, 0);
+      return true;
+    }
+    if (String(weapon.system?.range?.value ?? "").toLowerCase() === "engaged") return false;
+    const period = TalentUses.period("encounter");
+    const record = weapon.flags?.starwarsffg?.outOfAmmo;
+    const ammo = record?.period === period && Array.isArray(record.ammo) ? record.ammo : [];
+    const fired = firedId === undefined ? this.selection(weapon).item?.id : firedId;
+    await weapon.update({ "flags.starwarsffg.outOfAmmo": { period, ammo: [...new Set([...ammo, fired ?? OWN])] } });
+    return true;
+  }
+
+  /** Reload a weapon that ran dry (an Extra Reload, a maneuver: the table's to judge). */
+  static async reload(weapon) {
+    if (!weapon?.isOwner) return;
+    await weapon.update({ "flags.starwarsffg.outOfAmmo": { period: "", ammo: [] } });
+    ui.notifications.info(t("Reloaded", { weapon: weapon.name }));
+  }
+
+  /**
+   * Why a weapon cannot be fired as it is loaded now, or null when it can.
+   * @param {?Item|object} weapon
+   * @param {object} [options]
+   * @param {?string} [options.sharedWith]  as in forRoll: ammo another weapon of the same attack fires
+   * @returns {?string}
+   */
+  static problem(weapon, { sharedWith = null } = {}) {
+    if (!WEAPON_TYPES.includes(weapon?.type)) return null;
+    if (WeaponAmmo.isEmpty(weapon)) return game.i18n.localize("SWFFG.Pilot.Errors.NoAmmo");
+    const { item, missing } = this.selection(weapon);
+    if (missing) return t("Problem.Missing", { weapon: weapon.name, ammo: missing });
+    if (!item && this.needsAmmo(weapon)) return t("Problem.Unloaded", { weapon: weapon.name });
+    if (item && !this.hasRound(item, weapon)) return t("Problem.Empty", { weapon: weapon.name, ammo: item.name });
+    if (item && sharedWith === item.id && this.roundsLeft(item, weapon) < 2) return t("Problem.Shared", { weapon: weapon.name, ammo: item.name });
+    if (this.isDry(weapon, item)) {
+      return this.uses(weapon) ? t("Problem.Dry", { weapon: weapon.name, ammo: item?.name ?? t("Standard") }) : t("Problem.DryPlain", { weapon: weapon.name });
+    }
+    return null;
+  }
+
+  /** @returns {boolean} whether a weapon can fire something: what is loaded, or other ammo the user can pick */
+  static usable(weapon) {
+    if (!this.problem(weapon)) return true;
+    if (WeaponAmmo.isEmpty(weapon) || !this.uses(weapon) || !weapon.isOwner) return false;
+    if (!this.needsAmmo(weapon) && !this.isDry(weapon)) return true;
+    return this.candidates(weapon).some((ammo) => this.hasRound(ammo, weapon) && !this.isDry(weapon, ammo));
+  }
+
+  /**
+   * Before a roll dialog opens: refuse a weapon that has nothing to fire, saying why.
+   * @returns {boolean} true when the roll must not go on
+   */
+  static refuse(weapon) {
+    if (this.usable(weapon)) return false;
+    ui.notifications.warn(this.problem(weapon));
+    return true;
+  }
+
+  /**
+   * The roll dialog's Roll button: refuse while the weapon, or the second one, is empty as it is loaded.
+   * @param {RollBuilderFFG} app
+   * @returns {boolean} true when the roll must not go on
+   */
+  static refuseRoll(app) {
+    const [primary, second] = this._weapons(app);
+    let text = this.problem(primary);
+    if (!text && second) text = this.problem(second, { sharedWith: this.loaded(primary)?.id ?? null });
+    if (!text) return false;
+    ui.notifications.warn(text);
+    return true;
+  }
+
+  /* -------------------------------------------- */
+  /*  Loading                                     */
+  /* -------------------------------------------- */
+
+  /** Load ammo in a weapon ("" or null: its standard rounds). The name is kept to find another stack by. */
+  static async load(weapon, ammoId, options = {}) {
+    const ammo = ammoId ? this._actor(weapon)?.items?.get(ammoId) : null;
+    await weapon.update({
+      [`flags.${MODULE_ID}.special-ammo`]: { hasSpecialAmmo: true, selectedAmmo: ammo?.id ?? "", selectedName: ammo?.name ?? "" },
+    }, options);
+  }
+
+  /**
+   * An item dropped on a weapon: load it as ammo, switching Special Ammo on for the weapon and adding the ammo's
+   * type (its name, for ammo with no type) to what the weapon accepts where that is needed.
+   * @param {Item} weapon
+   * @param {Item} source
+   * @returns {Promise<boolean>} whether the ammo was loaded, or added to what a weapon nobody holds accepts
+   */
+  static async dropOn(weapon, source) {
+    if (!this.enabled || !weapon?.isOwner || !WEAPON_TYPES.includes(weapon.type) || !AMMO_TYPES.includes(source?.type) || source.uuid === weapon.uuid) return false;
+    const actor = this._actor(weapon);
+    if (actor && source.parent !== actor) {
+      ui.notifications.warn(t("Drop.NotCarried", { ammo: source.name, actor: actor.name }));
+      return false;
+    }
+    if (!this.isAmmo(source)) {
+      if (!source.isOwner) return false;
+      const confirmed = await DialogV2.confirm({
+        window: { title: t("Drop.Title") },
+        content: `<p>${escapeHTML(t("Drop.Confirm", { ammo: source.name, weapon: weapon.name }))}</p>`,
+        classes: ["dialog", "starwarsffg"],
+        rejectClose: false,
+      });
+      if (confirmed !== true) return false;
+      await source.update({ [`flags.${MODULE_ID}.ammo-data.canBeUsedAsAmmo`]: true });
+    }
+    const setup = moduleFlags(weapon)?.["special-ammo"] ?? {};
+    const change = { hasSpecialAmmo: true };
+    // a weapon just switched on takes this kind of ammo; one that was on keeps its list, and gains what it lacks
+    const { types, names } = this.accepted(weapon);
+    const fresh = !setup.hasSpecialAmmo && !types.length && !names.length;
+    if (fresh || !this.accepts(weapon, source)) {
+      const type = moduleFlags(source)?.["ammo-data"]?.type;
+      if (AMMO_TYPE_KEYS.includes(type)) change.types = [...types, type];
+      else change.ammoFilter = [setup.ammoFilter, source.name.replace(/,/g, " ").replace(/\s+/g, " ")].map((part) => String(part ?? "").trim()).filter(Boolean).join(", ");
+    }
+    if (actor) Object.assign(change, { selectedAmmo: source.id, selectedName: source.name });
+    await weapon.update({ [`flags.${MODULE_ID}.special-ammo`]: change });
+    ui.notifications.info(t(actor ? "Drop.Loaded" : "Drop.Accepts", { ammo: source.name, weapon: weapon.name }));
+    return true;
+  }
+
+  /**
+   * The weapon an inventory row was dropped on, when that loads it. Only ammo of the same actor counts:
+   * dragging one weapon onto another sorts the list, unless it is ammo that weapon takes.
+   * @returns {?Item}
+   */
+  static rowWeapon(event, source, actor) {
+    if (!this.enabled || !source || source.parent !== actor || !this.isAmmo(source)) return null;
+    const row = event?.target?.closest?.("li.item[data-item-id]");
+    const weapon = actor.items.get(row?.dataset?.itemId);
+    if (!weapon || weapon.id === source.id || !WEAPON_TYPES.includes(weapon.type)) return null;
+    return source.type === "gear" || (this.uses(weapon) && this.accepts(weapon, source)) ? weapon : null;
+  }
+
+  /* -------------------------------------------- */
+  /*  The picker                                  */
+  /* -------------------------------------------- */
+
+  /** "AP Slugs (12)", "AP Slugs (∞)" */
+  static label(ammo, weapon) {
+    const left = this.roundsLeft(ammo, weapon);
+    return `${ammo.name} (${left === Infinity ? "∞" : left})`;
+  }
+
+  /** The <option>s of a weapon's ammo dropdown. Empty ammo can be seen but not picked. */
+  static _options(weapon) {
+    const { item, missing } = this.selection(weapon);
+    const list = this.candidates(weapon);
+    if (item && !list.includes(item)) list.unshift(item);
+    const option = (value, label, { selected = false, disabled = false } = {}) =>
+      `<option value="${escapeHTML(value)}" ${selected ? "selected" : ""} ${disabled ? "disabled" : ""}>${escapeHTML(label)}</option>`;
+    const dry = (ammo) => (this.isDry(weapon, ammo) ? ` - ${t("Out")}` : "");
+    return [
+      missing ? option("?", t("Gone", { ammo: missing }), { selected: true, disabled: true }) : "",
+      option("", this.needsAmmo(weapon) ? t("Nothing") : `${t("Standard")}${dry(null)}`, { selected: !item && !missing }),
+      ...list.map((ammo) => option(ammo.id, `${this.label(ammo, weapon)}${dry(ammo)}`, {
+        selected: ammo === item,
+        disabled: ammo !== item && (!this.hasRound(ammo, weapon) || this.isDry(weapon, ammo)),
+      })),
+    ].join("");
+  }
+
+  /** The weapons of a roll dialog that are fired: the one it was opened with, and the second one picked in it. */
+  static _weapons(app) {
+    const primary = app?.roll?.item instanceof Item && WEAPON_TYPES.includes(app.roll.item.type) ? app.roll.item : null;
+    const second = primary && app._twoWeapon?.id ? this._actor(primary)?.items?.get(app._twoWeapon.id) ?? null : null;
+    return [primary, second];
+  }
+
+  /** Whether the dialog can build its pool again (a pool sent by the GM cannot: its dice are final). */
+  static _canPick(app, weapon) {
+    return weapon.isOwner && Boolean(app.profile?.rebuild || app.ammoRebuild);
+  }
+
+  /**
+   * The roll dialog's Ammo dropdown, one for each weapon fired that uses special ammo.
+   * @param {RollBuilderFFG} app
+   * @param {jQuery|HTMLElement} html
+   */
+  static decorateRollBuilder(app, html) {
+    const root = html?.[0] ?? html;
+    const anchor = root?.querySelector?.(".dice-pool-dialog .dice-pool");
+    if (!anchor || root.querySelector(".ffg-ammo-panel") || !this._weapons(app)[0]) return;
+    const panel = document.createElement("div");
+    panel.className = "ffg-quality-panel ffg-ammo-panel";
+    anchor.before(panel);
+    panel.addEventListener("change", (event) => {
+      if (event.target.matches("select[data-ammo-weapon]")) this._pick(app, event.target.dataset.ammoWeapon, event.target.value);
+    });
+    panel.addEventListener("click", async (event) => {
+      const button = event.target.closest("[data-ammo-reload]");
+      if (!button) return;
+      event.preventDefault();
+      await this.reload(this._weapons(app).find((weapon) => weapon?.id === button.dataset.ammoReload));
+      this.paint(app);
+    });
+    this._draw(app, panel);
+  }
+
+  static _draw(app, panel) {
+    const [primary, second] = this._weapons(app);
+    const rows = [];
+    for (const weapon of [primary, second]) {
+      if (!weapon) continue;
+      const problem = this.problem(weapon, weapon === second ? { sharedWith: this.loaded(primary)?.id ?? null } : {});
+      if (this.uses(weapon)) {
+        const { item } = this.selection(weapon);
+        const label = second ? t("LabelFor", { weapon: weapon.name }) : t("Label");
+        const choice = this._canPick(app, weapon)
+          ? `<select data-ammo-weapon="${escapeHTML(weapon.id)}">${this._options(weapon)}</select>`
+          : `<span>${escapeHTML(item ? this.label(item, weapon) : t(this.needsAmmo(weapon) ? "Nothing" : "Standard"))}</span>`;
+        rows.push(`<label class="ffg-two-weapon-choice"><i class="fa-solid fa-box-open"></i> ${escapeHTML(label)} ${choice}</label>`);
+      }
+      if (problem) {
+        const reload = weapon.isOwner && this.isDry(weapon, this.selection(weapon).item)
+          ? ` <button type="button" class="ffg-ammo-reload" data-ammo-reload="${escapeHTML(weapon.id)}"><i class="fa-solid fa-rotate"></i> ${escapeHTML(t("Reload"))}</button>`
+          : "";
+        rows.push(`<div class="ffg-quality-line ffg-ammo-problem"><i class="fa-solid fa-triangle-exclamation"></i><span>${escapeHTML(problem)}</span>${reload}</div>`);
+      }
+    }
+    panel.innerHTML = rows.join("");
+    panel.hidden = !rows.length;
+  }
+
+  /** Repaint the dropdowns: ammo picked, or a second weapon picked or dropped (TwoWeapon._paint). */
+  static paint(app) {
+    const panel = app?.element?.querySelector?.(".ffg-ammo-panel");
+    if (panel) this._draw(app, panel);
+  }
+
+  /** Ammo picked in the roll dialog: load it, and build the pool again with its dice. */
+  static async _pick(app, weaponId, ammoId) {
+    const [primary, second] = this._weapons(app);
+    const weapon = [primary, second].find((entry) => entry?.id === weaponId);
+    if (!weapon) return;
+    await this.load(weapon, ammoId);
+    // the second weapon's ammo adds no dice to the combined check
+    if (weapon === primary) {
+      if (app.profile?.rebuild) $(app.element).find(".roll-profile-skill").trigger("change");
+      else if (app.ammoRebuild) await app.rebuildForAmmo();
+    }
+    this.paint(app);
+  }
+
+  /**
+   * The tag under a weapon on an actor's sheet: what is loaded, as a dropdown that changes it, and a Reload
+   * button on a weapon that ran dry. Drawn here for every sheet, so the row templates need not know about it.
+   * @param {ActorSheetFFG} app
+   * @param {HTMLElement} root
+   */
+  static decorateActorSheet(app, root) {
+    const actor = app?.actor;
+    if (!actor || !root?.querySelectorAll) return;
+    for (const row of root.querySelectorAll("li.item[data-item-id]")) {
+      const weapon = actor.items.get(row.dataset.itemId);
+      if (!WEAPON_TYPES.includes(weapon?.type)) continue;
+      const place = row.querySelector(":scope > .item-name");
+      if (!place || place.querySelector(".ffg-ammo-tag")) continue;
+      const uses = this.uses(weapon);
+      const { item } = this.selection(weapon);
+      const dry = this.isDry(weapon, item);
+      if (!uses && !dry) continue;
+      const problem = this.problem(weapon);
+      const editable = weapon.isOwner && app.isEditable !== false;
+      const tag = document.createElement("div");
+      tag.className = `ffg-ammo-tag${problem ? " ffg-ammo-empty" : ""}`;
+      tag.dataset.tooltip = problem ?? t("TagHint");
+      const text = item ? this.label(item, weapon) : t(this.needsAmmo(weapon) ? "Nothing" : "Standard");
+      tag.innerHTML = `<i class="fa-solid ${problem ? "fa-triangle-exclamation" : "fa-box-open"}"></i>
+        ${uses && editable ? `<select aria-label="${escapeHTML(t("Label"))}">${this._options(weapon)}</select>` : `<span>${escapeHTML(dry ? `${text} - ${t("Out")}` : text)}</span>`}
+        ${dry && editable ? `<a class="ffg-ammo-reload" data-tooltip="${escapeHTML(t("ReloadHint"))}"><i class="fa-solid fa-rotate"></i></a>` : ""}`;
+      // the row opens its details on a click, and the sheet submits on a change: neither is meant here
+      for (const type of ["click", "mousedown", "change", "contextmenu"]) tag.addEventListener(type, (event) => event.stopPropagation());
+      tag.querySelector("select")?.addEventListener("change", (event) => this.load(weapon, event.currentTarget.value));
+      tag.querySelector(".ffg-ammo-reload")?.addEventListener("click", () => this.reload(weapon));
+      place.append(tag);
+      place.classList.add("ffg-has-ammo-tag");
+    }
   }
 
   /**
@@ -245,7 +703,7 @@ export default class SpecialAmmo {
   static forRoll(weapon, { sharedWith = null } = {}) {
     const ammo = this.loaded(weapon);
     if (!ammo) return null;
-    if (sharedWith && sharedWith === ammo.id && this.roundsLeft(ammo) < 2) return null;
+    if (sharedWith && sharedWith === ammo.id && this.roundsLeft(ammo, weapon) < 2) return null;
     const profile = this.profile(ammo);
     let damage = 0;
     let crit = 0;
@@ -286,7 +744,7 @@ export default class SpecialAmmo {
    */
   static profile(ammo) {
     if (WEAPON_TYPES.includes(ammo?.type)) {
-      return { damage: shown(ammo.system?.damage), crit: shown(ammo.system?.crit), derived: true };
+      return { damage: shownStat(ammo.system?.damage), crit: shownStat(ammo.system?.crit), derived: true };
     }
     const stored = ammo?.type === "gear" ? ammo.flags?.starwarsffg?.weaponProfile : null;
     if (stored && typeof stored === "object") {
@@ -359,7 +817,7 @@ export default class SpecialAmmo {
       // takes the attack's away, and a launcher with none takes the ammo's.
       if (!(ammo.profile.crit > 0)) {
         data.system.crit = { ...(data.system.crit ?? {}), value: 0, adjusted: 0 };
-      } else if (shown(data.system.crit) === 0) {
+      } else if (shownStat(data.system.crit) === 0) {
         data.system.crit = { ...(data.system.crit ?? {}), value: ammo.profile.crit, adjusted: ammo.profile.crit };
       }
       // AttackBoosts marks only a copy it changed; mark this one too, so nothing above runs twice

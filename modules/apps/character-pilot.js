@@ -73,7 +73,7 @@ import { activeCombat, combatantDisposition, currentCombatant, isActorsTurn, tur
 import { escapeHTML, loc } from "../helpers/html.js";
 import { GuardedDialogV2 as DialogV2 } from "../helpers/dialog-helpers.js";
 import { chargeActionStrain, turnRestrictions } from "../helpers/crit-automation.js";
-import WeaponAmmo from "../helpers/weapon-ammo.js";
+import SpecialAmmo from "../integrations/special-ammo.js";
 
 const { ApplicationV2 } = foundry.applications.api;
 
@@ -801,9 +801,7 @@ export default class CharacterPilot extends ApplicationV2 {
       case "attack": {
         const item = actor.items.get(data.itemId);
         if (!item) return;
-        if (WeaponAmmo.isEmpty(item)) {
-          return ui.notifications.warn(game.i18n.localize("SWFFG.Pilot.Errors.NoAmmo"));
-        }
+        if (SpecialAmmo.refuse(item)) return;
         if (!Pilot.turnState(actor).actionUsed && !Pilot.mayTakeAction(actor)) return;
         await Pilot.spendAction(actor);
         return DiceHelpers.rollItem(item.id, actor);
@@ -960,7 +958,8 @@ export default class CharacterPilot extends ApplicationV2 {
       ],
       rejectClose: false,
     });
-    return result || null;
+    // a button whose callback returns null answers with its own action
+    return result && result !== "cancel" ? result : null;
   }
 
   /* -------------------------------------------- */

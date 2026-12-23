@@ -60,6 +60,8 @@ import {
 } from "../helpers/npc-randomizer.js";
 
 const { ApplicationV2, DialogV2 } = foundry.applications.api;
+/** Each user's own height for the picked items, in pixels; 0 is automatic. */
+const LOADOUT_SETTING = "npcGeneratorLoadoutHeight";
 
 const ENABLE_SETTING = "enableNpcGenerator";
 const NPC_TYPES = ["minion", "rival", "nemesis"];
@@ -630,6 +632,7 @@ export default class NpcGenerator extends ApplicationV2 {
           <button type="button" class="ffg-npcgen-icon" data-npc="refresh" data-tooltip="${loc("SWFFG.NpcGen.Refresh")}"><i class="fa-solid fa-rotate"></i></button>
         </div>
         <div class="ffg-npcgen-results" data-section="results"></div>
+        <div class="ffg-npcgen-splitter" data-tooltip="${loc("SWFFG.NpcGen.ResizeLoadout")}"></div>
         <div class="ffg-npcgen-loadout">
           <div class="ffg-npcgen-loadout-head" data-section="loadout-head"></div>
           <div class="ffg-npcgen-loadout-list" data-section="loadout"></div>
@@ -637,6 +640,7 @@ export default class NpcGenerator extends ApplicationV2 {
       </section>
       <footer class="ffg-npcgen-footer" data-section="footer"></footer>`;
     this._root = root;
+    this._sizeLoadout(game.settings.get("starwarsffg", LOADOUT_SETTING));
     this._paint("random", "identity", "characteristics", "derived", "skill-hint", "skills", "tabs", "sources", "filter", "results", "loadout", "footer");
     return root;
   }
@@ -644,6 +648,49 @@ export default class NpcGenerator extends ApplicationV2 {
   /** @override */
   _replaceHTML(result, content) {
     content.replaceChildren(result);
+  }
+
+  /**
+   * The picked items' height in pixels; 0 lets it follow what is in it, up to its share of the window
+   * (ffg-tools.css). Either way the item list above keeps its minimum.
+   */
+  _sizeLoadout(height) {
+    const loadout = this._root?.querySelector(".ffg-npcgen-loadout");
+    if (!loadout) return;
+    loadout.classList.toggle("sized", height > 0);
+    loadout.style.height = height > 0 ? `${height}px` : "";
+  }
+
+  /** The bar above the picked items: drag it to resize them, double-click to let them size themselves again. */
+  _bindSplitter() {
+    const splitter = this._root.querySelector(".ffg-npcgen-splitter");
+    const loadout = this._root.querySelector(".ffg-npcgen-loadout");
+    let start = null;
+    splitter.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      start = { y: event.clientY, height: loadout.offsetHeight };
+      splitter.setPointerCapture(event.pointerId);
+    });
+    splitter.addEventListener("pointermove", (event) => {
+      if (start) this._sizeLoadout(Math.max(1, Math.round(start.height + start.y - event.clientY)));
+    });
+    const stop = () => {
+      if (!start) return;
+      const moved = loadout.offsetHeight !== start.height;
+      start = null;
+      if (!moved) return this._sizeLoadout(game.settings.get("starwarsffg", LOADOUT_SETTING));
+      // what the layout made of it, not how far past its limits the pointer went
+      this._sizeLoadout(loadout.offsetHeight);
+      game.settings.set("starwarsffg", LOADOUT_SETTING, loadout.offsetHeight);
+    };
+    splitter.addEventListener("pointerup", stop);
+    splitter.addEventListener("pointercancel", stop);
+    splitter.addEventListener("dblclick", (event) => {
+      event.stopPropagation();
+      this._sizeLoadout(0);
+      game.settings.set("starwarsffg", LOADOUT_SETTING, 0);
+    });
   }
 
   /** Redraw some sections of the window in place. */
@@ -1279,6 +1326,7 @@ export default class NpcGenerator extends ApplicationV2 {
       root.addEventListener("change", (event) => this._onChange(event));
       root.addEventListener("dragover", (event) => event.preventDefault());
       root.addEventListener("drop", (event) => this._onDrop(event));
+      this._bindSplitter();
     }
     if (!this._rows && !this._loading) this._loadIndex();
     else if (NpcGenerator._indexDirty) this._loadIndex();
@@ -1983,6 +2031,7 @@ export default class NpcGenerator extends ApplicationV2 {
   static register() {
     // the GM's own words for the name lists, by list key ("given", "soldier.title", "species.Rodian")
     game.settings.register("starwarsffg", NAMES_SETTING, { scope: "world", config: false, type: Object, default: {} });
+    game.settings.register("starwarsffg", LOADOUT_SETTING, { scope: "client", config: false, type: Number, default: 0 });
     Hooks.on("renderActorDirectory", (_app, html) => {
       try {
         if (!this.enabled || !this.allowed) return;

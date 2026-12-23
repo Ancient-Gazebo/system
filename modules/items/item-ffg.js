@@ -463,25 +463,28 @@ export class ItemFFG extends ItemBaseFFG {
       return Math.max(melee, ranged);
     };
 
+    // A box left empty is stored as null (or ""): it counts as 0, or it would turn the whole stat into NaN.
+    const whole = (value) => parseInt(value, 10) || 0;
+
     // perform localisation of dynamic values
     switch (this.type) {
       case "weapon":
       case "shipweapon":
         // Apply item attachments / modifiers
-        data.damage.value = parseInt(data.damage.value, 10);
-        data.crit.value = parseInt(data.crit.value, 10);
-        data.encumbrance.value = parseInt(data.encumbrance.value, 10);
-        data.price.value = parseInt(data.price.value, 10);
-        data.rarity.value = parseInt(data.rarity.value, 10);
-        data.hardpoints.value = parseInt(data.hardpoints.value, 10);
+        data.damage.value = whole(data.damage.value);
+        data.crit.value = whole(data.crit.value);
+        data.encumbrance.value = whole(data.encumbrance.value);
+        data.price.value = whole(data.price.value);
+        data.rarity.value = whole(data.rarity.value);
+        data.hardpoints.value = whole(data.hardpoints.value);
 
         data.range.adjusted = data.range.value;
-        data.damage.adjusted = parseInt(data.damage.value, 10);
-        data.crit.adjusted = parseInt(data.crit.value, 10);
-        data.encumbrance.adjusted = parseInt(data.encumbrance.value, 10);
-        data.price.adjusted = parseInt(data.price.value, 10);
-        data.rarity.adjusted = parseInt(data.rarity.value, 10);
-        data.hardpoints.adjusted = parseInt(data.hardpoints.value, 10);
+        data.damage.adjusted = whole(data.damage.value);
+        data.crit.adjusted = whole(data.crit.value);
+        data.encumbrance.adjusted = whole(data.encumbrance.value);
+        data.price.adjusted = whole(data.price.value);
+        data.rarity.adjusted = whole(data.rarity.value);
+        data.hardpoints.adjusted = whole(data.hardpoints.value);
 
         data.adjusteditemmodifier = [];
         data.damage.sources = [];
@@ -568,10 +571,10 @@ export class ItemFFG extends ItemBaseFFG {
           let damageAdd = 0;
           for (let attr in data.attributes) {
             if (data.attributes[attr]?.mod === "damage" && data.attributes[attr]?.modtype === "Weapon Stat") {
-              damageAdd += parseInt(data.attributes[attr].value, 10);
+              damageAdd += whole(data.attributes[attr].value);
             }
           }
-          data.damage.value = parseInt(data.damage.value, 10);
+          data.damage.value = whole(data.damage.value);
           apply(data.damage, this.name, damageAdd);
           // The characteristic contribution to damage is intentionally NOT added here. Item
           // prepareData() runs during the actor's prepareEmbeddedDocuments(), which is *before*
@@ -586,19 +589,19 @@ export class ItemFFG extends ItemBaseFFG {
 
         break;
       case "armour":
-        data.soak.value = parseInt(data.soak.value, 10);
-        data.defence.value = parseInt(data.defence.value, 10);
-        data.encumbrance.value = parseInt(data.encumbrance.value, 10);
-        data.price.value = parseInt(data.price.value, 10);
-        data.rarity.value = parseInt(data.rarity.value, 10);
-        data.hardpoints.value = parseInt(data.hardpoints.value, 10);
+        data.soak.value = whole(data.soak.value);
+        data.defence.value = whole(data.defence.value);
+        data.encumbrance.value = whole(data.encumbrance.value);
+        data.price.value = whole(data.price.value);
+        data.rarity.value = whole(data.rarity.value);
+        data.hardpoints.value = whole(data.hardpoints.value);
 
-        data.soak.adjusted = parseInt(data.soak.value, 10);
-        data.defence.adjusted = parseInt(data.defence.value, 10);
-        data.encumbrance.adjusted = parseInt(data.encumbrance.value, 10);
-        data.price.adjusted = parseInt(data.price.value, 10);
-        data.rarity.adjusted = parseInt(data.rarity.value, 10);
-        data.hardpoints.adjusted = parseInt(data.hardpoints.value, 10);
+        data.soak.adjusted = whole(data.soak.value);
+        data.defence.adjusted = whole(data.defence.value);
+        data.encumbrance.adjusted = whole(data.encumbrance.value);
+        data.price.adjusted = whole(data.price.value);
+        data.rarity.adjusted = whole(data.rarity.value);
+        data.hardpoints.adjusted = whole(data.hardpoints.value);
 
         data.adjusteditemmodifier = [];
         data.soak.sources = [];
@@ -670,25 +673,25 @@ export class ItemFFG extends ItemBaseFFG {
             if (modtype === "Armor Stat" || modtype === "Stat" || modtype === "Stat All") {
               switch (String(data.attributes[attr].mod ?? "").toLocaleLowerCase()) {
                 case "soak":
-                  soakAdd += parseInt(data.attributes[attr].value, 10);
+                  soakAdd += whole(data.attributes[attr].value);
                   break;
                 case "defence":
-                  defenceAdd += parseInt(data.attributes[attr].value, 10);
+                  defenceAdd += whole(data.attributes[attr].value);
                   break;
                 case "encumbrance":
-                  encumbranceAdd += parseInt(data.attributes[attr].value, 10);
+                  encumbranceAdd += whole(data.attributes[attr].value);
                   break;
                 default:
                   break;
               }
             }
           }
-          data.soak.value = parseInt(data.soak.value, 10);
+          data.soak.value = whole(data.soak.value);
           apply(data.soak, this.name, soakAdd);
-          data.defence.value = parseInt(data.defence.value, 10);
+          data.defence.value = whole(data.defence.value);
           apply(data.defence, this.name, defenceAdd);
           apply(data.defence, this.name, statDefence(this));
-          data.encumbrance.value = parseInt(data.encumbrance.value, 10);
+          data.encumbrance.value = whole(data.encumbrance.value);
           data.encumbrance.adjusted += encumbranceAdd;
         }
         break;
@@ -699,7 +702,7 @@ export class ItemFFG extends ItemBaseFFG {
         break;
 
       case "gear":
-        data.encumbrance.value = parseInt(data.encumbrance.value, 10);
+        data.encumbrance.value = whole(data.encumbrance.value);
         break;
 
       default:

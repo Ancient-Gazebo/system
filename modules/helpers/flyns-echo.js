@@ -16,8 +16,9 @@
  * ({@link FlynsEcho.layer}) and the roll uses the status up, so an ordinary check never touches it.
  *
  * The session's roll and results are one world setting, written by a GM. A new session (Request
- * Destiny Roll, or the destiny tracker's Start New Session) rolls again; the end of an encounter (a
- * fought combat ending, or the GM's End Encounter) gives every character their echo back.
+ * Destiny Roll, or the destiny tracker's Start New Session) rolls again; a combat starting and the end
+ * of an encounter (a fought combat ending, or the GM's End Encounter) give every character their echo
+ * back.
  */
 import PopoutEditor from "../popout-editor.js";
 import { DicePoolFFG } from "../dice/pool.js";
@@ -40,7 +41,19 @@ export const FORCE_POWER_DURATION = "forcePower";
 /** Pools the dialog has laid an echo over -> the pips it added; read when the pool is rolled. */
 const layered = new WeakMap();
 
+/** Fights this client has seen start: one rewound to round 0 and started again is still the same encounter. */
+const startedCombats = new Set();
+
 export default class FlynsEcho {
+  /** The session roll and the refreshes, one after another: two at once each added the same missing status. */
+  static _queue = Promise.resolve();
+
+  static _enqueue(task) {
+    const run = this._queue.then(task);
+    this._queue = run.catch(() => {});
+    return run;
+  }
+
   static get enabled() {
     return game.settings.get("starwarsffg", ENABLE_SETTING);
   }
@@ -118,6 +131,10 @@ export default class FlynsEcho {
    */
   static async rollSession() {
     if (!game.user.isGM || !this.enabled) return;
+    return this._enqueue(() => this._rollSession());
+  }
+
+  static async _rollSession() {
     const previous = this.state();
     const roll = await new Roll("1d10").evaluate();
     const value = roll.total;
@@ -145,13 +162,28 @@ export default class FlynsEcho {
     await this._postCard(roll, rows);
   }
 
-  /** An encounter is over: everyone gets this session's echo back for the next one. GM only. */
+  /**
+   * A combat is an encounter of its own (helpers/talent-uses.js counts it so too): an echo used up
+   * before the fight is back when the fight starts. Call once at ready.
+   */
+  static register() {
+    Hooks.on("updateCombat", (combat, changes) => {
+      if (!(Number(changes.round) > 0) || Number(combat.previous?.round) > 0 || startedCombats.has(combat.id)) return;
+      startedCombats.add(combat.id);
+      if (!game.users.activeGM?.isSelf) return;
+      this.refresh().catch((err) => CONFIG.logger?.warn?.("Refreshing Flyn's Echo failed", err));
+    });
+  }
+
+  /** A new encounter: everyone gets this session's echo back. GM only. */
   static async refresh() {
     if (!game.user.isGM || !this.enabled) return;
-    for (const [uuid, outcome] of Object.entries(this.state().results)) {
-      const actor = this._actor(uuid);
-      if (actor) await this._grant(actor, outcome);
-    }
+    return this._enqueue(async () => {
+      for (const [uuid, outcome] of Object.entries(this.state().results)) {
+        const actor = this._actor(uuid);
+        if (actor) await this._grant(actor, outcome);
+      }
+    });
   }
 
   static _actor(uuid) {
@@ -162,10 +194,13 @@ export default class FlynsEcho {
     }
   }
 
-  /** Apply what is missing of an outcome's statuses. */
+  /** Apply what is missing of an outcome's statuses; one switched off by hand is switched on again. */
   static async _grant(actor, outcome) {
     for (const statusId of this.statusesFor(outcome)) {
-      if (!findStatusEffect(actor, statusId)) await applyStatusLocal(actor, { statusId });
+      if (findStatusEffect(actor, statusId)) continue;
+      const off = actor.effects.find((effect) => effect.disabled && effect.statuses?.has?.(statusId));
+      if (off) await off.update({ disabled: false });
+      else await applyStatusLocal(actor, { statusId });
     }
   }
 

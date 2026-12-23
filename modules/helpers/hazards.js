@@ -19,6 +19,7 @@
  * The Critical Injuries are offered on a card with a Roll Critical Injury button, as Bleeding Out does.
  */
 import DiceHelpers from "./dice-helpers.js";
+import RollBuilderFFG from "../dice/roll-builder.js";
 import { strainTrack } from "./status-effects.js";
 import { currentCombatant, turnKey } from "./combat-turns.js";
 import { escapeHTML, loc } from "./html.js";
@@ -45,6 +46,11 @@ const n = (value) => Math.max(0, Math.trunc(Number(value) || 0));
 /** Soak, read the way Apply Damage reads it. */
 function soakOf(actor) {
   return n(actor?.system?.stats?.soak?.value);
+}
+
+/** The online player who owns an actor, if any. */
+function playerFor(actor) {
+  return game.users.find((user) => user.active && !user.isGM && actor.testUserPermission?.(user, "OWNER")) ?? null;
 }
 
 export default class Hazards extends ApplicationV2 {
@@ -151,9 +157,14 @@ export default class Hazards extends ApplicationV2 {
         const chosen = Hazards.chosenActors();
         if (!chosen.length) return ui.notifications.warn(game.i18n.localize("SWFFG.Hazards.SelectTokens"));
         try {
-          for (const { actor } of chosen) {
-            if (button.dataset.hazard === "apply") await Hazards.apply(actor, { ...state });
-            else if (button.dataset.hazard === "tick") await Hazards.tick(actor, { manual: true });
+          // the players' checks are asked for first: the GM's own open one after another
+          const first = (entry) => (playerFor(entry.actor) ? 0 : 1);
+          const applied = { ...state };
+          for (const { actor } of chosen.sort((a, b) => first(a) - first(b))) {
+            if (button.dataset.hazard === "apply") {
+              await Hazards.apply(actor, applied);
+              if (applied.kind === "falling" && applied.check && !playerFor(actor)) await RollBuilderFFG.whenFree();
+            } else if (button.dataset.hazard === "tick") await Hazards.tick(actor, { manual: true });
             else await actor.deleteEmbeddedDocuments("ActiveEffect", Hazards.markers(actor).map((effect) => effect.id));
           }
         } catch (err) {
@@ -177,7 +188,7 @@ export default class Hazards extends ApplicationV2 {
   static async apply(actor, { kind, band = "short", rating = 3, check = true } = {}) {
     if (kind === "falling") {
       if (!check) return this.fall(actor, band, null);
-      const player = game.users.find((user) => user.active && !user.isGM && actor.testUserPermission?.(user, "OWNER"));
+      const player = playerFor(actor);
       const skill = this.fallSkill(actor);
       const request = { actorUuid: actor.uuid, skill, difficulty: 2, upgrades: 0, label: game.i18n.format("SWFFG.Hazards.FallLabel", { band: game.i18n.localize(`SWFFG.RangeBands.Band.${band}`) }), hazard: { kind: "falling", band } };
       if (player) {
@@ -219,7 +230,7 @@ export default class Hazards extends ApplicationV2 {
     await DiceHelpers.displayRollDialog(
       await actor.sheet.getData(),
       rolled.dicePool,
-      `${game.i18n.localize("SWFFG.Rolling")} ${label}`,
+      `${game.i18n.localize("SWFFG.Rolling")} ${label}: ${actor.name}`,
       rolled.label ?? request.skill,
       { name: label, type: "skill" },
       request.label,

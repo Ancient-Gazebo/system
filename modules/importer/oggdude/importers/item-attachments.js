@@ -1,5 +1,4 @@
 import ImportHelpers from "../../import-helpers.js";
-import { OGGDUDE_DESCRIPTORS } from "../item-descriptors-data.js";
 
 export default class ItemAttachments {
   static getMetaData() {
@@ -154,11 +153,12 @@ export default class ItemAttachments {
    * @param key            OggDude <Key>
    * @param count          the <Count> (rank / magnitude)
    * @param attachmentType the attachment's resolved type, for choosing the stat modtype
+   * @param talent         the name of the talent the key grants, when it is a talent's
    * @returns {{attributes: object, itemmodifiers: object[], description: string}}
    */
-  static resolveDescriptorKey(key, count, attachmentType) {
+  static resolveDescriptorKey(key, count, attachmentType, talent = null) {
     const out = { attributes: {}, itemmodifiers: [], description: "" };
-    const desc = OGGDUDE_DESCRIPTORS[key];
+    const desc = ImportHelpers.descriptor(key);
     const stat = ItemAttachments.statKeyToAttribute(key, attachmentType);
     const dice = ItemAttachments.diceKeyEffect(key);
 
@@ -194,8 +194,8 @@ export default class ItemAttachments {
 
     // a descriptor with no machine-readable effect (special rules like Holster/Mount) or an unknown
     // key: keep it as a visible, named modification so nothing is dropped or mis-converted.
-    const name = desc ? desc.n : key;
-    const text = desc ? ItemAttachments.renderDescriptorText(desc, count) : "";
+    const name = desc?.n ?? talent ?? key;
+    const text = desc ? ItemAttachments.renderDescriptorText(desc, count) : talent ? `Grants the ${talent} talent` : "";
     out.itemmodifiers.push({
       name,
       type: "itemmodifier",
@@ -227,7 +227,7 @@ export default class ItemAttachments {
     // warning for every descriptor key (since the descriptor compendium is never populated). The
     // bundled set deliberately excludes characteristic and skill keys, so those still fall through
     // to processModsData below for proper handling.
-    if (oneMod?.Key && OGGDUDE_DESCRIPTORS[oneMod.Key]) {
+    if (oneMod?.Key && ImportHelpers.descriptor(oneMod.Key)) {
       const count = oneMod?.Count ? parseInt(oneMod.Count, 10) : 1;
       const resolved = ItemAttachments.resolveDescriptorKey(oneMod.Key, count, attachmentType);
       out.itemmodifiers.push(...resolved.itemmodifiers);
@@ -245,10 +245,13 @@ export default class ItemAttachments {
       // a keyed mod that isn't characteristic/skill/compendium-backed and isn't in the bundled data
       // (e.g. a brand-new custom key) - keep it visible as a named placeholder.
       const count = oneMod?.Count ? parseInt(oneMod.Count, 10) : 1;
-      const resolved = ItemAttachments.resolveDescriptorKey(oneMod.Key, count, attachmentType);
+      // a talent the attachment grants ("PRECAIM") shows by its name; processModsData has described it already
+      const entry = await ImportHelpers.findCompendiumEntityByImportId("Item", oneMod.Key);
+      const talent = entry?.type === "talent" ? entry.name : null;
+      const resolved = ItemAttachments.resolveDescriptorKey(oneMod.Key, count, attachmentType, talent);
       out.itemmodifiers.push(...resolved.itemmodifiers);
       Object.assign(out.attributes, resolved.attributes);
-      if (resolved.description) out.description += resolved.description;
+      if (resolved.description && !out.description) out.description += resolved.description;
     }
     return out;
   }

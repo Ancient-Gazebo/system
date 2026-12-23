@@ -174,8 +174,25 @@ export default class ForceDuel {
     );
   }
 
+  /** Rolls and choices are settled one after another: two landing together would undo each other on the card. */
+  static _queue = Promise.resolve();
+
+  static _enqueue(work) {
+    const run = this._queue.then(work);
+    this._queue = run.catch(() => null);
+    return run;
+  }
+
+  static _onRolled(payload) {
+    return this._enqueue(() => this._recordRoll(payload));
+  }
+
+  static _onAct(payload) {
+    return this._enqueue(() => this._recordAct(payload));
+  }
+
   /** Record a duelist's roll; resolve the round once it is complete. Active GM only. */
-  static async _onRolled({ messageId, index, round, result }) {
+  static async _recordRoll({ messageId, index, round, result }) {
     const message = game.messages.get(messageId);
     const duel = foundry.utils.deepClone(message?.flags?.starwarsffg?.[FLAG]);
     if (!duel || duel.over || duel.round !== round) return;
@@ -255,7 +272,7 @@ export default class ForceDuel {
     game.socket.emit(SOCKET, { event: ACT_EVENT, ...payload });
   }
 
-  static async _onAct({ messageId, index, action, power }) {
+  static async _recordAct({ messageId, index, action, power }) {
     const message = game.messages.get(messageId);
     const duel = foundry.utils.deepClone(message?.flags?.starwarsffg?.[FLAG]);
     if (!duel || duel.over) return;

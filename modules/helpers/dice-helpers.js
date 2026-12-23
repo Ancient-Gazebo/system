@@ -12,7 +12,6 @@ import { VEHICLE_STATUS, attackUpgradesAgainst, findStatusEffect } from "./statu
 import ImprovisedWeapons from "./improvised-weapons.js";
 import TalentCombat from "./talent-combat.js";
 import SpecialAmmo from "../integrations/special-ammo.js";
-import WeaponAmmo from "./weapon-ammo.js";
 import SharedMemories from "./shared-memories.js";
 import { workingAttachments } from "./working-attachments.js";
 import { characteristicDiceFields } from "../config/ffg-modifiers.js";
@@ -244,7 +243,7 @@ export default class DiceHelpers {
       item = obj.actor.token === null ? actor?.items?.get(itemID) : obj.actor.token.actor.items.get(itemID);
     }
 
-    if (WeaponAmmo.isEmpty(item)) return ui.notifications.warn(game.i18n.localize("SWFFG.Pilot.Errors.NoAmmo"));
+    if (SpecialAmmo.refuse(item)) return;
 
     const status = this.getWeaponStatus(item ?? { type: "skill" });
     // getWeaponStatus returns null when the item is too damaged to use (Major); abort the
@@ -501,7 +500,7 @@ export default class DiceHelpers {
     const actorSheet = await actor.sheet.getData();
 
     const item = actor.items.get(itemId);
-    if (WeaponAmmo.isEmpty(item)) return ui.notifications.warn(game.i18n.localize("SWFFG.Pilot.Errors.NoAmmo"));
+    if (SpecialAmmo.refuse(item)) return;
     await item.setFlag("starwarsffg", "uuid", item.uuid);
 
     const status = this.getWeaponStatus(item);

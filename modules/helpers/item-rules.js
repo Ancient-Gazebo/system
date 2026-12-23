@@ -24,7 +24,6 @@ import { applyToTargetActor } from "./gm-bridge.js";
 import { currentCombatant } from "./combat-turns.js";
 import { escapeHTML } from "./html.js";
 import ItemDamage from "./item-damage.js";
-import WeaponAmmo from "./weapon-ammo.js";
 import { characteristicDiceFields } from "../config/ffg-modifiers.js";
 
 const int = (v) => Math.trunc(Number(v)) || 0;
@@ -601,8 +600,7 @@ export default class ItemRules {
       await applyToTargetActor(holder, { type: "next-check", kind: automation.kind ?? "setback", amount: int(automation.amount) || 1 });
       lines.push(game.i18n.format("SWFFG.ItemRules.Spend.Next", { name: holder.name }));
     }
-    if (t === "ir-outOfAmmo" && host instanceof Item && host.isOwner && WeaponAmmo.tracks(host)) {
-      await WeaponAmmo.set(host, 0);
+    if (t === "ir-outOfAmmo" && host instanceof Item && (await (await import("../integrations/special-ammo.js")).default.runDry(host, message?.rolls?.[0]?.specialAmmo?.ammoId ?? null))) {
       lines.push(game.i18n.format("SWFFG.Spend.Summary.OutOfAmmo", { weapon: name }));
     }
     if (t === "ir-drop" && host instanceof Item && host.isOwner) {

@@ -52,7 +52,6 @@ import { toggleSuppressed } from "../helpers/crit-automation.js";
 import { normalizeOggDudeBreaks } from "../helpers/oggdude-markup.js";
 import SpecialAmmo from "../integrations/special-ammo.js";
 import { rollSpeaker } from "../helpers/roll-speaker.js";
-import WeaponAmmo from "../helpers/weapon-ammo.js";
 import CreatureSize from "../helpers/creature-size.js";
 import { skillKeyIn } from "../helpers/skill-keys.js";
 import CareerPowers from "../helpers/career-powers.js";
@@ -742,6 +741,8 @@ export class ActorSheetFFG extends FFGActorSheet {
     super.activateListeners(html);
     // convert jquery element to HTMLElement for usage with Foundry calls
     const htmlElement = html.get(0);
+    // the ammo loaded in each weapon, under its name (integrations/special-ammo.js)
+    SpecialAmmo.decorateActorSheet(this, htmlElement);
 
     // Tabs are bound by FFGDocumentSheet._activateCoreListeners using the
     // DEFAULT_OPTIONS.tabs config and the per-document _activeTabCache. Do not
@@ -2081,6 +2082,14 @@ export class ActorSheetFFG extends FFGActorSheet {
 
       if (!data?.ffgGearOrg || !data.gearKey) return;
 
+      // a grenade dropped on the launcher that takes it is loaded in it, not moved in the list
+      const ammo = this.actor.items.get(data.gearKey);
+      const launcher = SpecialAmmo.rowWeapon(ev, ammo, this.actor);
+      if (launcher) {
+        await SpecialAmmo.dropOn(launcher, ammo);
+        return;
+      }
+
       // when dropped on a row, place before/after based on vertical position
       let beforeKey = null;
       if (targetEl.classList.contains("gear-org-item")) {
@@ -2821,7 +2830,7 @@ export class ActorSheetFFG extends FFGActorSheet {
     // status dice have to be applied here rather than inheriting from that shared path.
     const weaponStatus = DiceHelpers.getWeaponStatus(weapon);
     if (!weaponStatus) return; // too damaged to use; notification already shown
-    if (WeaponAmmo.isEmpty(weapon)) return ui.notifications.warn(game.i18n.localize("SWFFG.Pilot.Errors.NoAmmo"));
+    if (SpecialAmmo.refuse(weapon)) return;
     const ship = this.actor;
     // the silhouettes set the difficulty when a target is set (helpers/attack-modifiers.js); else Average
     const silhouettes = AttackModifiers.ship(ship);
@@ -2836,48 +2845,53 @@ export class ActorSheetFFG extends FFGActorSheet {
         "role": selectedGunner.role,
       }
     }
-    // create the starting pool
-    let pool = new DicePoolFFG(starting_pool);
-    // update the pool with actor data
-    // the weapon is passed so a stored skill/characteristic override on it is honoured
-    pool = get_dice_pool(selectedGunner.actor_id, weaponSkill, pool, weapon, ship);
-    // generic dice/roll/result modifiers carried by the weapon and its attachments
-    pool = await DiceHelpers.getModifiers(pool, weapon);
-    // skill-targeted modifiers on the weapon and its attachments (e.g. a targeting array installed on
-    // the weapon granting "Skill Add Upgrade: Gunnery"). getModifiers only handles the generic Dice/Roll
-    // /Result modtypes, so these skill-scoped ones are gathered separately.
-    const gunnerSkills = game.actors.get(selectedGunner.actor_id)?.system?.skills;
-    const gunneryCharacteristic = gunnerSkills?.[skillKeyIn(gunnerSkills, weaponSkill)]?.characteristic ?? null;
-    pool = DiceHelpers.applySkillModifiers(pool, weaponSkill, weapon, gunneryCharacteristic);
-    // ...and those of the special ammo loaded in it (integrations/special-ammo.js)
-    pool = SpecialAmmo.applySkills(pool, weaponSkill, weapon, (p, s, c) => DiceHelpers.applySkillModifiers(p, s, c, gunneryCharacteristic));
-    // vehicle-wide ship attachments (e.g. a targeting array installed on the hull rather than on the
-    // weapon) also benefit the gunner. The gunner is a separate actor, so the vehicle's attachment
-    // modifiers never reach them via the actor's own skills - gather them here. Only attachments
-    // flagged as installed/equipped apply, so spare/uninstalled attachments kept on the vehicle don't
-    // contribute (toggle installed via the ship-attachment list on the vehicle sheet).
-    for (const shipAttachment of ship.items.filter((i) => i.type === "shipattachment")) {
-      if (!shipAttachment.system?.equippable?.equipped) continue;
-      // generic modifiers: base mods on the attachment plus its active optional modifications
-      pool = await ModifierHelpers.getDicePoolModifiers(pool, shipAttachment, []);
-      for (const modifier of (shipAttachment.system?.itemmodifier ?? []).filter((m) => m?.system?.active)) {
-        pool = await ModifierHelpers.getDicePoolModifiers(pool, modifier, []);
+    // built again when other ammo is picked in the roll dialog (integrations/special-ammo.js)
+    const buildPool = async () => {
+      // create the starting pool
+      let pool = new DicePoolFFG({ ...starting_pool });
+      // update the pool with actor data
+      // the weapon is passed so a stored skill/characteristic override on it is honoured
+      pool = get_dice_pool(selectedGunner.actor_id, weaponSkill, pool, weapon, ship);
+      // generic dice/roll/result modifiers carried by the weapon and its attachments
+      pool = await DiceHelpers.getModifiers(pool, weapon);
+      // skill-targeted modifiers on the weapon and its attachments (e.g. a targeting array installed on
+      // the weapon granting "Skill Add Upgrade: Gunnery"). getModifiers only handles the generic Dice/Roll
+      // /Result modtypes, so these skill-scoped ones are gathered separately.
+      const gunnerSkills = game.actors.get(selectedGunner.actor_id)?.system?.skills;
+      const gunneryCharacteristic = gunnerSkills?.[skillKeyIn(gunnerSkills, weaponSkill)]?.characteristic ?? null;
+      pool = DiceHelpers.applySkillModifiers(pool, weaponSkill, weapon, gunneryCharacteristic);
+      // ...and those of the special ammo loaded in it (integrations/special-ammo.js)
+      pool = SpecialAmmo.applySkills(pool, weaponSkill, weapon, (p, s, c) => DiceHelpers.applySkillModifiers(p, s, c, gunneryCharacteristic));
+      // vehicle-wide ship attachments (e.g. a targeting array installed on the hull rather than on the
+      // weapon) also benefit the gunner. The gunner is a separate actor, so the vehicle's attachment
+      // modifiers never reach them via the actor's own skills - gather them here. Only attachments
+      // flagged as installed/equipped apply, so spare/uninstalled attachments kept on the vehicle don't
+      // contribute (toggle installed via the ship-attachment list on the vehicle sheet).
+      for (const shipAttachment of ship.items.filter((i) => i.type === "shipattachment")) {
+        if (!shipAttachment.system?.equippable?.equipped) continue;
+        // generic modifiers: base mods on the attachment plus its active optional modifications
+        pool = await ModifierHelpers.getDicePoolModifiers(pool, shipAttachment, []);
+        for (const modifier of (shipAttachment.system?.itemmodifier ?? []).filter((m) => m?.system?.active)) {
+          pool = await ModifierHelpers.getDicePoolModifiers(pool, modifier, []);
+        }
+        // skill-targeted modifiers (recurses into the attachment's own mods/sub-attachments)
+        pool = DiceHelpers.applySkillModifiers(pool, weaponSkill, shipAttachment, gunneryCharacteristic);
       }
-      // skill-targeted modifiers (recurses into the attachment's own mods/sub-attachments)
-      pool = DiceHelpers.applySkillModifiers(pool, weaponSkill, shipAttachment, gunneryCharacteristic);
-    }
-    // apply the weapon's damage-condition dice (Minor -> +1 Setback, Moderate -> +1 Difficulty)
-    pool.setback += weaponStatus.setback;
-    pool.difficulty += weaponStatus.difficulty;
-    // Target defence. The personal-weapon path picks this up inside DiceHelpers.rollSkill/rollItem,
-    // but this pool is assembled by hand (same reason the status dice are applied here), so the
-    // targeted actor's ranged defence never reached a gunnery roll. getDefenseDice reads the skill
-    // name off `.value`, and weaponSkill here is the bare name.
-    pool.setback += DiceHelpers.getDefenseDice({ value: weaponSkill }, weapon);
-    // the target's attack-upgrade statuses (a pilot's evasive flying, Dodge), last, as in assemblePool
-    pool.upgradeDifficulty(DiceHelpers.getDefenseUpgrades({ value: weaponSkill }, weapon));
-    // Stay on Target (the firing vessel's or the target's), see DiceHelpers.vehicleManeuvers
-    pool.upgrade(DiceHelpers.getAbilityUpgrades({ value: weaponSkill }, weapon));
+      // apply the weapon's damage-condition dice (Minor -> +1 Setback, Moderate -> +1 Difficulty)
+      pool.setback += weaponStatus.setback;
+      pool.difficulty += weaponStatus.difficulty;
+      // Target defence. The personal-weapon path picks this up inside DiceHelpers.rollSkill/rollItem,
+      // but this pool is assembled by hand (same reason the status dice are applied here), so the
+      // targeted actor's ranged defence never reached a gunnery roll. getDefenseDice reads the skill
+      // name off `.value`, and weaponSkill here is the bare name.
+      pool.setback += DiceHelpers.getDefenseDice({ value: weaponSkill }, weapon);
+      // the target's attack-upgrade statuses (a pilot's evasive flying, Dodge), last, as in assemblePool
+      pool.upgradeDifficulty(DiceHelpers.getDefenseUpgrades({ value: weaponSkill }, weapon));
+      // Stay on Target (the firing vessel's or the target's), see DiceHelpers.vehicleManeuvers
+      pool.upgrade(DiceHelpers.getAbilityUpgrades({ value: weaponSkill }, weapon));
+      return pool;
+    };
+    const pool = await buildPool();
     // display the roll dialog
     await DiceHelpers.displayRollDialog(
       crewSheet,
@@ -2887,7 +2901,7 @@ export class ActorSheetFFG extends FFGActorSheet {
       foundry.utils.mergeObject(weapon, card_data),
       undefined,
       undefined,
-      { rangeNotice: silhouettes }
+      { rangeNotice: silhouettes, ammoRebuild: buildPool }
     );
   }
 
@@ -4151,7 +4165,12 @@ export class ActorSheetFFG extends FFGActorSheet {
     }
 
     // Dropped back onto the same actor: reorder the inventory item rather than no-op.
-    if (data.actorId === this.actor.id) return this._onSortInventoryItem(event, item);
+    if (data.actorId === this.actor.id) {
+      // ammo dropped on a weapon's row is loaded in it (integrations/special-ammo.js)
+      const weapon = SpecialAmmo.rowWeapon(event, item, this.actor);
+      if (weapon) return SpecialAmmo.dropOn(weapon, item);
+      return this._onSortInventoryItem(event, item);
+    }
 
     try {
       // Copy only -- the source actor keeps its item. See the note above about trading.

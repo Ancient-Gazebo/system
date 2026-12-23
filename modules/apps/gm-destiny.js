@@ -27,7 +27,7 @@ import DestinySession from "../helpers/destiny-session.js";
 import DiceHelpers from "../helpers/dice-helpers.js";
 import PcForms from "../helpers/pc-forms.js";
 import TalentTactics from "../helpers/talent-tactics.js";
-import WeaponAmmo from "../helpers/weapon-ammo.js";
+import SpecialAmmo from "../integrations/special-ammo.js";
 import { critKey, isCrit, turnRestrictions } from "../helpers/crit-automation.js";
 import { ATTACK_UPGRADE, STATUS, findStatusEffect, temporaryStatusEffects } from "../helpers/status-effects.js";
 import { activeCombat, combatantHidden, currentCombatant, slotClaimant, usesSlots } from "../helpers/combat-turns.js";
@@ -291,7 +291,7 @@ export default class GmDestiny extends ApplicationV2 {
     const cost = this.attackCost(actor);
     const item = actor.items.get(itemId);
     if (!cost || !item || !this._canPay(cost) || !this._mayAct(actor)) return;
-    if (WeaponAmmo.isEmpty(item)) return ui.notifications.warn(game.i18n.localize("SWFFG.Pilot.Errors.NoAmmo"));
+    if (SpecialAmmo.refuse(item)) return;
     if (!(await this._confirmMoment())) return;
     return DiceHelpers.rollItem(item.id, actor, undefined, undefined, {
       onRolled: () => this._pay(actor, cost, t("Line.Attack", { name: nameOf(actor), weapon: item.name })),

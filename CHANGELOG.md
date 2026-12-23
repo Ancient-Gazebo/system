@@ -32,6 +32,51 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.0`
+* New:
+  * Special Ammo (with FFG Star Wars Enhancements 3.1.4 and Crafting Wizard 0.5.36) no longer needs names typed into the weapon:
+    * The roll dialog has an Ammo dropdown for the weapon, its second weapon and a vehicle's guns. Changing it rebuilds the dice, and the weapon stays loaded with it. The weapon's row on the character, NPC or vehicle sheet shows what is loaded and changes it too.
+    * Weapons accept types of ammo (Simple, Solid, Smart, Anti-Material, Micro-Rocket, Grenade, Mortar, Missile, Torpedo), and each ammo item has one. Name filters already typed in keep working.
+    * Drag ammo onto a weapon, on its row or its sheet, to load it. That switches Special Ammo on and adds the type or name when it is missing.
+    * Ammo is unlimited while at least one is carried, unless the ammo has Limited Ammo, or the weapon does: one item then holds that many shots. An ammo Threshold (a magazine) and the Unlimited box work as before.
+    * When the loaded item is gone, another stack of the same name is used. Otherwise the weapon asks for other ammo.
+* Changes:
+  * A weapon with nothing to fire cannot be fired, and Overpowered's free attack needs a round too. A weapon that takes only Anti-Material, Micro-Rocket, Grenade, Mortar, Missile or Torpedo ammo needs some loaded; the others also have their Standard Rounds.
+  * Running out of ammunition through threat or despair stops the weapon from firing that ammo for the rest of the encounter. Before, it did something only on weapons with Enable Ammo. Reload, on the weapon's row and in the roll dialog, clears it, and other ammo can still be fired.
+  * NPC Generator: the Talents and Equipment box no longer shrinks to a line and a half. It grows with what is in it, up to 45% of the window, and the bar above it can be dragged to any height (remembered per user; double-click the bar for automatic).
+  * The roll dialogs of fear checks and hazards name the character who is rolling.
+* Fixes:
+  * Double-clicking Roll made two rolls from one dialog, and charged its ammo, strain and one-time statuses twice.
+  * A fear check on several characters the GM rolls for only showed the last one's roll dialog, and the others stayed on "waiting for the roll". The dialogs now open one after another. Falls on several characters did the same.
+  * Two fear check results, or both duelists' rolls in a Force duel, arriving at the same moment no longer erase each other on the card.
+  * A weapon or armour with an empty Damage, Critical or other number box, or a modifier with no value, showed NaN and dealt no usable damage. An empty box now counts as 0.
+  * A weapon whose damage is reduced to exactly 0 (a base of 3 with -3) dealt its base damage. It now deals 0 plus the successes, on the card, in Apply Damage, Spend Results, Two-Weapon Combat and Attack Boosts, and the sheet's weapon list shows the 0. The same goes for a Critical rating.
+  * Use as Gear and Use as Weapon no longer log a deprecation warning.
+  * Losing Power to Shields and Shields Down ask which defence zone was hit. Pressing Cancel there still took a point off every zone (Shields Down) or left an effect that did nothing. It now changes nothing and says so in chat.
+  * The two guided tours, Actor Guide and Edit Mode, could not be started.
+  * Flyn's Echo:
+    * An echo used up before a fight was missing for the whole fight. It now comes back when a combat starts, as well as when an encounter ends.
+    * A roll dialog already open when an echo was applied or removed kept showing the old pips (the roll itself was right).
+    * An echo switched off by hand was deleted by the character's next Force check, and left behind beside a new one at the end of the encounter.
+    * A session roll and the end of an encounter landing at the same moment gave a character the same echo twice (two icons, one pip).
+  * A vehicle sheet's backup hyperdrive was lost as soon as it was typed. It is now saved.
+  * The Character Pilot's ranges, and anything else measured between tokens, used a token's old position until its move had finished on screen.
+  * Crafting Wizard checks (with Crafting Wizard 0.5.34): Master Cyberneticist and Eye for Detail were offered a second time, in the roll dialog and on the roll card, beside the wizard's own.
+  * OggDude import:
+    * Importing over an existing import could add an entry a second time (a duplicate "Comlink (handheld)", for example).
+    * About 40 attachments showed OggDude's codes in place of names. SUBQUALINACCURATE is now "Reduce Inaccurate by 1", REMQUALSUNDER "Remove Sunder" and QUICKDR "Quick Draw".
+    * The Meditation Focus, Demon Mask and Talisman of Iron Fists named themselves in their Base Mods in place of their rule.
+    * A modifier with an empty key lost its text (the Grappler 213 Tactical Tractor Beam's rule).
+    * Vehicles:
+      * Every mounted weapon was imported as one, whatever the data said (a Victory-class has 20 of one). The number is now kept.
+      * Weapons of personal scale (the repeating blaster on a 74-Z) and weapons described in the vehicle's own entry (the Vulture's Walker Legs) were left out. Personal-scale ones are listed with the cargo as "(Mounted)" and take up no room.
+      * A quality the vehicle gives a weapon replaces the weapon's own one of the same name (it had both Limited Ammo 3 and Limited Ammo 6).
+      * Consumables always said one month, hyperdrive classes of 0.8 and 1.5 lost their fraction, and Restricted was not set.
+      * Crew, maximum altitude, built-in attachments and special rules are added to the description.
+      * A vehicle whose data has a silhouette picture failed to import.
+      * Importing over existing vehicles does not touch the weapons on them. Tick Delete Existing Compendiums to get the corrected weapons.
+    * The class "The High and Mighty" and the hook "A Higher Calling" share a key and overwrote each other. Both are now imported, and Review Updates no longer offers to turn one into the other.
+
 `5.0.28`
 * New:
   * More of the table's house rules:

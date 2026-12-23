@@ -38,6 +38,8 @@ import SharedMemories from "./shared-memories.js";
 import PassedDice, { NEXT_CHARACTER } from "./passed-dice.js";
 import { FFGFormApplication } from "../apps/ffg-form-application.js";
 import TalentReactions from "./talent-reactions.js";
+import TalentMystic from "./talent-mystic.js";
+import TalentSpy from "./talent-spy.js";
 import PcAbilities from "./pc-abilities.js";
 import ItemRules from "./item-rules.js";
 import ItemDamage from "./item-damage.js";
@@ -470,7 +472,17 @@ export default class SpendResults {
           rollerToken: this.rollerToken(message),
           targetActor: this.targetChoices(message, "target")[0]?.actor ?? null,
           history: this.state(message).history.map((entry) => entry.option),
-        })
+        }),
+        // Sphere of Influence (Improved), Overwhelming Visions (helpers/talent-mystic.js)
+        ...TalentMystic.spendOptions(message, {
+          attack,
+          roller: this.rollerActor(message),
+          rollerToken: this.rollerToken(message),
+          targetActor: this.targetChoices(message, "target")[0]?.actor ?? null,
+          history: this.state(message).history.map((entry) => entry.option),
+        }),
+        // Under The Gun (Improved), Compromised, False Trail (helpers/talent-spy.js)
+        ...TalentSpy.spendOptions(message, { roller: this.rollerActor(message), targetActor: this.targetChoices(message, "target")[0]?.actor ?? null })
       );
     }
     // the player characters' unique abilities and flaws (helpers/pc-abilities.js)
@@ -676,6 +688,8 @@ export default class SpendResults {
     if (automation.type === "assassinate") return TalentCombat.automate(message, automation, target);
     if (String(automation.type).startsWith("ir-")) return ItemRules.automate(message, automation, target, this.rollerActor(message), this.rollerToken(message));
     if (String(automation.type).startsWith("ua-")) return PcAbilities.automate(message, automation, target, this.rollerActor(message));
+    if (String(automation.type).startsWith("tm-")) return TalentMystic.automate(message, automation, target, this.rollerActor(message));
+    if (String(automation.type).startsWith("ts-")) return TalentSpy.automate(message, automation, target, this.rollerActor(message));
     if (String(automation.type).startsWith("tr-")) return TalentReactions.automate(message, automation, target, this.rollerActor(message));
     if (String(automation.type).startsWith("tb-")) return TalentAttacks.automate(message, automation, target, this.rollerActor(message), this.rollerToken(message));
     if (["willbreaker", "willbreakerImproved", "masterOfArmsAction", "masterOfArmsMalfunction"].includes(automation.type)) return TalentActions.automate(message, automation, target, this.rollerActor(message));

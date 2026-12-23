@@ -20,6 +20,7 @@ import ItemRules from "../helpers/item-rules.js";
 import ImprovisedWeapons from "../helpers/improvised-weapons.js";
 import Caretaker from "../helpers/caretaker.js";
 import { actionStrainDue, adjustRollPool, chargeActionStrain } from "../helpers/crit-automation.js";
+import TalentMystic from "../helpers/talent-mystic.js";
 import { applyToTargetActor, forcePowerEffectIds, onceEffectIds } from "../helpers/gm-bridge.js";
 import { skillKeyIn } from "../helpers/skill-keys.js";
 import SpecialAmmo from "../integrations/special-ammo.js";
@@ -645,6 +646,9 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       }
 
 
+      // Doomed To Fail on this check, read before the one-time statuses are used up (helpers/talent-mystic.js)
+      const mystic = TalentMystic.beforeRoll(this);
+
       // Caretaker's reroll (helpers/caretaker.js), read before the one-time statuses are used up below
       let caretakerFlags = {};
       try {
@@ -831,6 +835,12 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
         await ItemRules.afterRoll(this, message, roll);
       } catch (error) {
         CONFIG.logger.warn("Settling the items' rules failed", error);
+      }
+      // Doomed To Fail on a failure, Overwhelming Visions' strain (helpers/talent-mystic.js)
+      try {
+        await TalentMystic.afterAnyRoll(mystic, this, message, roll);
+      } catch (error) {
+        CONFIG.logger.warn("Settling the Mystic talents failed", error);
       }
 
       await this.close();

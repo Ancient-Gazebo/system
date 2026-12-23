@@ -25,6 +25,7 @@ import RollRequestApp from "./roll-request.js";
 import ForcePoints from "../helpers/force-points.js";
 import TalentAutomation from "../helpers/talent-automation.js";
 import PcAbilities from "../helpers/pc-abilities.js";
+import TalentMystic from "../helpers/talent-mystic.js";
 import { payDestiny } from "../helpers/talent-combat.js";
 import DestinySession from "../helpers/destiny-session.js";
 import { MARKER, applyStatusLocal, strainTrack } from "../helpers/status-effects.js";
@@ -279,11 +280,15 @@ export default class FearCheck extends ApplicationV2 {
     const skill = actor.system?.skills?.[request.skill] ? request.skill : SKILLS.find((key) => actor.system?.skills?.[key]) ?? request.skill;
     // Confidence makes a Discipline check against fear easier, before the dread upgrades it
     const confidence = TalentAutomation.confidence(actor, skill);
-    const rolled = await DiceHelpers.assemblePool({ actorData: actor.system, baseSkillKey: skill, baseDifficulty: Math.max(0, n(request.difficulty) - confidence) });
+    const assemble = async (overrides) => {
+      const assembled = await DiceHelpers.assemblePool({ actorData: actor.system, baseSkillKey: skill, overrides, baseDifficulty: Math.max(0, n(request.difficulty) - confidence) });
+      assembled.dicePool.upgradeDifficulty(n(request.upgrades));
+      assembled.dicePool.boost += n(request.boost) + boost;
+      assembled.dicePool.setback += n(request.setback);
+      return assembled;
+    };
+    const rolled = await assemble(null);
     const pool = rolled.dicePool;
-    pool.upgradeDifficulty(n(request.upgrades));
-    pool.boost += n(request.boost) + boost;
-    pool.setback += n(request.setback);
     const label = game.i18n.localize(rolled.label ?? skill);
     await DiceHelpers.displayRollDialog(
       await actor.sheet.getData(),
@@ -296,6 +301,8 @@ export default class FearCheck extends ApplicationV2 {
       undefined,
       {
         rollMode: request.rollMode,
+        // Force of Personality rolls Discipline with Presence (helpers/talent-mystic.js)
+        ...(TalentMystic.swapsDiscipline(actor, skill) ? { profile: DiceHelpers.buildProfileOptions(actor.system, null, rolled, assemble) } : {}),
         messageFlags: { [ROLL_FLAG]: { actorUuid: actor.uuid, cardId: fear?.cardId ?? null } },
         onRolled: (message, roll) => this.apply(actor, fear, roll ?? message?.rolls?.[0]),
       }

@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `6.0.4`, compatibility minimum 14 /
+(`system.json`: id `starwarsffg`, version `6.0.5`, compatibility minimum 14 /
 verified `"14.371"` — **V14 only**; V13 support was dropped in 5.0.27). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -242,8 +242,20 @@ on purpose — they are not build output to be regenerated.
     Spend Results options on a foe's roll (`talent-tr-...` ids, `tr-` automations), Apply Damage soak talents and a
     reaction card after the damage (`.ffg-talent-reaction`, capture listener), crit-card offers merged into
     talent-attacks' `_critOffers`, initiative / recovery / Medicine hooks, Lateral Thinking in Talent Reroll.
-    Martyrdom and Test of Mettle rewrite the attack's stored roll, a player's through the
+    Martyrdom upgrades nearby allies' next check (from the card or the Pilot); Test of Mettle rewrites the attack's stored roll, a player's through the
     `starwarsffg.talentRollRewrite` query. Rebuke uses TalentUses' code-only "turn" period),
+    `helpers/talent-mystic.js` (same toggle: the Mystic beta folios' talents, written to the Rene set's wording but found by
+    name, so any set's. "tm-..." entries, markers `MMARK` ("talent-tm-..."). "Force rating" there is the UNCOMMITTED dice; a
+    talent that commits dice raises `forcePool.value` and its marker holds `flags.starwarsffg.dice`, dropped when the dice are
+    taken back on the sheet. `checkExtras` / `notice` serve checks opened outside `rollSkill` (roll requests, talent checks);
+    Nature's Balance's Critical rides `RollFFG#critReduction` (first-strike.js); Spiritual Weapon (Supreme)'s qualities go
+    through `TalentAttacks.addQualities`, recorded on the card as `spiritualQualities`),
+    `helpers/talent-spy.js` (same toggle: the Spy talents reworded in December 2026, "ts-..." entries, markers `SMARK`. Whether
+    a check is an interrogation or uses a contact network is the table's call, so everything is offered, nothing applied by
+    itself. A Talents panel option may carry `data`, which `chosen` hands to its own helper (False Trail's card flag
+    `falseTrail`). Results are changed through `_rewrite`; a player changes a card they do not own over the
+    `starwarsffg.accordingToMyDesign` query. Its and the Mystic helper's `connect(SpendResults)` run at INIT: the chat log
+    draws its cards before `ready`, and before the canvas can measure a range, hence `_redrawCards`),
     `apps/import-review.js` + `helpers/copy-sync.js` (Review Updates after an OggDude import: copies in
     the Items directory and on sheets that the import left out of date, approved by the GM and updated in
     place. A three-way compare: the importer records a hash of each changed field's old value in the entry's

@@ -40,6 +40,7 @@ import { MARK, askCount, chargeStrain, marker, mayUse, outOfCombatLifetime, payD
 import { skillKeyIn } from "./skill-keys.js";
 import { escapeHTML } from "./html.js";
 import TalentReactions from "./talent-reactions.js";
+import TalentMystic from "./talent-mystic.js";
 
 const { DialogV2 } = foundry.applications.api;
 
@@ -419,6 +420,16 @@ export default class TalentAttacks {
 
   /** Heavy Hitter: Breach 1 more on the attack, written into the stored roll's Attack Boosts. */
   static async _addBreach(message) {
+    return this.addQualities(message, [{ name: "Breach", rank: 1 }], "Heavy Hitter");
+  }
+
+  /**
+   * Put qualities on an attack already rolled, written into the stored roll's Attack Boosts.
+   * @param {ChatMessage} message
+   * @param {{name: string, rank: number}[]} list  ranks add to the same quality on the weapon
+   * @param {string} source  what gave them
+   */
+  static async addQualities(message, list, source) {
     const { default: AttackBoosts } = await import("./attack-boosts.js");
     const rolls = (message._source.rolls ?? []).map((source) => (typeof source === "string" ? source : JSON.stringify(source)));
     const index = rolls.findIndex((source) => {
@@ -430,16 +441,19 @@ export default class TalentAttacks {
     });
     if (index < 0) throw new Error(t("Errors.NoWeapon"));
     const data = JSON.parse(rolls[index]);
-    const found = await AttackBoosts.lookupQuality("Breach");
-    const breach = { name: "Breach", rank: 1, description: found?.description ?? "", img: found?.img ?? null };
+    const added = [];
+    for (const entry of list) {
+      const found = await AttackBoosts.lookupQuality(entry.name);
+      added.push({ name: entry.name, rank: entry.rank, description: found?.description ?? "", img: found?.img ?? null });
+    }
     const before = AttackBoosts.normalize(data.attackBoosts) ?? { damage: 0, crit: 0, qualities: [], note: "" };
-    const merged = AttackBoosts.normalize({ ...before, qualities: [...before.qualities, breach], note: [before.note, "Heavy Hitter"].filter(Boolean).join(", ") });
+    const merged = AttackBoosts.normalize({ ...before, qualities: [...before.qualities, ...added], note: [before.note, source].filter(Boolean).join(", ") });
     data.attackBoosts = merged;
     // the stored weapon copy already carries the earlier boosts: lay only the new one over it
     if (data.data) {
       const marks = data.data.flags?.starwarsffg ?? {};
       delete marks.attackBoostsApplied;
-      data.data = AttackBoosts.applyToItemData(data.data, { qualities: [breach], note: "Heavy Hitter" });
+      data.data = AttackBoosts.applyToItemData(data.data, { qualities: added, note: source });
       data.data.flags.starwarsffg.attackBoosts = { summary: AttackBoosts.summary(merged), note: merged.note };
     }
     rolls[index] = JSON.stringify(data);
@@ -665,19 +679,24 @@ export default class TalentAttacks {
       const damage = entry.characteristic ? characteristic(attacker, entry.characteristic) : skillRank(attacker, entry.skill);
       if (damage > 0) rows.push({ key: entry.key, talent: entry.talent, damage, label: t("Damage.OneHit", { count: damage }) });
     }
+    // Power From Beyond: no Destiny Point, a committed Force die (helpers/talent-mystic.js)
+    const beyond = TalentMystic.damageRow(message, attacker);
+    if (beyond) rows.push(beyond);
     return rows;
   }
 
   /** Apply Damage's rows for {@link damageTalents}. */
   static damageTalentsHTML(rows) {
     if (!rows.length) return "";
-    const lines = rows
+    const lines = (free) => rows
+      .filter((row) => Boolean(row.free) === free)
       .map((row) => {
         const allies = row.perAlly ? ` <input type="number" name="talentdmg-allies-${row.key}" value="1" min="0" style="width:3.5em;" title="${escapeHTML(t("Damage.AlliesHint"))}" />` : "";
-        return `<label style="display:flex;gap:0.4em;align-items:center;"><input type="checkbox" name="talentdmg-${row.key}" /> <strong>${escapeHTML(row.talent)}</strong> ${escapeHTML(row.label)}${allies}</label>`;
+        return `<label style="display:flex;gap:0.4em;align-items:center;"><input type="checkbox" name="talentdmg-${row.key}" ${row.checked ? "checked" : ""} /> <strong>${escapeHTML(row.talent)}</strong> ${escapeHTML(row.label)}${allies}</label>`;
       })
       .join("");
-    return `<fieldset style="margin-top:6px;"><legend>${escapeHTML(t("Damage.Legend"))}</legend>${lines}</fieldset>`;
+    const section = (legend, body) => (body ? `<fieldset style="margin-top:6px;"><legend>${escapeHTML(legend)}</legend>${body}</fieldset>` : "");
+    return section(t("Damage.Legend"), lines(false)) + section(t("Damage.LegendFree"), lines(true));
   }
 
   /** What was ticked in Apply Damage: `{total, chosen: [{talent, damage}]}`. */
@@ -687,15 +706,19 @@ export default class TalentAttacks {
       if (!root.querySelector(`[name="talentdmg-${row.key}"]`)?.checked) continue;
       const allies = row.perAlly ? Math.max(0, parseInt(root.querySelector(`[name="talentdmg-allies-${row.key}"]`)?.value, 10) || 0) : 0;
       const damage = row.perAlly ? row.perAlly * allies : row.damage;
-      if (damage > 0) chosen.push({ key: row.key, talent: row.talent, damage, perRound: Boolean(row.perAlly) });
+      if (damage > 0) chosen.push({ key: row.key, talent: row.talent, damage, perRound: Boolean(row.perAlly), free: Boolean(row.free) });
     }
     return { total: chosen.reduce((sum, entry) => sum + entry.damage, 0), chosen };
   }
 
   /** Pay the Destiny Points for the ticked talents (before the damage lands). @returns {Promise<string[]>} */
-  static async payDamageTalents(attacker, chosen) {
+  static async payDamageTalents(attacker, chosen, message = null) {
     const lines = [];
     for (const entry of chosen) {
+      if (entry.free) {
+        lines.push(await TalentMystic.damageRowUsed(message, attacker, entry.damage));
+        continue;
+      }
       const paid = await payDestiny(attacker);
       lines.push(t("Damage.Paid", { name: attacker.name, talent: entry.talent, count: entry.damage }), DestinySession.spentText(paid.side, paid.pool));
       if (entry.perRound) await stampUse(attacker, entry.talent, "round");

@@ -116,6 +116,8 @@ import TalentAutomation from "./helpers/talent-automation.js";
 import TalentCombat, { payDestiny } from "./helpers/talent-combat.js";
 import TalentActions from "./helpers/talent-actions.js";
 import TalentReactions from "./helpers/talent-reactions.js";
+import TalentMystic from "./helpers/talent-mystic.js";
+import TalentSpy from "./helpers/talent-spy.js";
 import CharacteristicAbilities from "./helpers/characteristic-abilities.js";
 import PcAbilities from "./helpers/pc-abilities.js";
 import PcForms from "./helpers/pc-forms.js";
@@ -159,6 +161,9 @@ Hooks.on("setup", function (){
 });
 
 Hooks.once("init", async function () {
+  // before the chat log draws its first cards: their buttons read what a roll has left to spend
+  TalentMystic.connect(SpendResults);
+  TalentSpy.connect(SpendResults);
   console.log(`Initializing SWFFG System`);
 
   // "Damage Breakdown" in the chat-message context menu: the applied-damage card carries the
@@ -2318,6 +2323,8 @@ Hooks.once("ready", async () => {
   TalentAttacks.register(TalentAutomation.enabled);
   TalentActions.register();
   TalentReactions.register();
+  TalentMystic.register();
+  TalentSpy.register();
   CharacteristicAbilities.register();
   PcForms.register();
   ForceDuel.register();

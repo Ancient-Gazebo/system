@@ -3528,6 +3528,13 @@ li.item.ffg-improvised-broken .ffg-improvised-badge {
   margin-top: 4px;
   cursor: pointer;
 }
+/* long talent names (helpers/talent-spy.js): the button grows with its label */
+.ffg-chat-actions .ffg-talent-action-button {
+  height: auto !important;
+  min-height: var(--button-size, 28px);
+  line-height: 1.2 !important;
+  white-space: normal;
+}
 .ffg-chat-actions .ffg-talent-action-button i,
 .chat-message .ffg-precision-strike i {
   margin-right: 4px;

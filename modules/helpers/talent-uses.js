@@ -31,6 +31,8 @@ const PATTERNS = [
 
 const slug = (name) => String(name ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 const plain = (html) => String(html ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+/** "A character may only be targeted by Doomed To Fail once per session" limits the target, not the talent. */
+const TARGET_LIMIT = /[^.]*\b(?:be targeted by|be the target of)\b[^.]*\bonce per (?:game )?(?:session|encounter|round)\b[^.]*\.?/gi;
 
 export default class TalentUses {
   static get enabled() {
@@ -43,7 +45,7 @@ export default class TalentUses {
    * @returns {?("session"|"encounter"|"round")} the first limit the text names
    */
   static frequency(talent) {
-    const text = plain(talent?.description ?? talent?.system?.description);
+    const text = plain(talent?.description ?? talent?.system?.description).replace(TARGET_LIMIT, "");
     let found = null;
     for (const [kind, pattern] of PATTERNS) {
       const match = pattern.exec(text);

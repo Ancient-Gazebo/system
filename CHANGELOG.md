@@ -32,6 +32,24 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.5`
+* New, with Talent Automation on (the new Mystic specializations' talents, found by name):
+  * Character Pilot: Close Confidant, Strong Roots, Doomed To Fail, Overwhelming Visions, Nature's Balance, Power From Beyond, Primal Wrath, Spiritual Weapon, Sphere of Influence and Naturopath (Improved), with their higher versions. Primal Wrath is also offered on the card after Apply Damage, and Naturopath (Improved) after a Medicine check.
+  * Roll dialog, Talents panel: Alone With The Force and Force of Personality (also on fear checks and roll requests).
+  * Roll cards: Reversal of Fate, Display of Power and the qualities Spiritual Weapon (Supreme) grants. Spend Results: Sphere of Influence (Improved) and Overwhelming Visions.
+  * Recover Strain: Unnatural Vitality rolls Force dice and spends Force points on wounds, or on a Critical Injury with the Improved version.
+  * Committed Force dice end their talent when they are taken back on the sheet.
+* New, with Talent Automation on (Spy talents, with their December 2026 wording):
+  * Roll dialog, Talents panel: Under The Gun (rolls a wielded weapon's skill on a social check), Bedside Manners, Package Secured and False Trail. A target's False Trail is offered on the roll of whoever is checking them, minions included, and the Improved version can upgrade the difficulty instead.
+  * Character Pilot: Compromised, and Package Secured for a check somebody else is about to make.
+  * Roll cards, for an hour after the check: According to My Design on a check with a despair (your own, or an ally's within medium range), and No Loose Ends on your own check that failed or has threat left.
+  * Spend Results: Under The Gun (Improved), Compromised, False Trail and False Trail (Improved).
+* Changes:
+  * Martyrdom follows its new reSpecialized wording: for 3 strain, every ally within medium range upgrades the ability of their next check once. It no longer adds a despair to the attack, and it is no longer limited to once per encounter. The card after Apply Damage still offers it, and the Character Pilot now lists it for a hit that was soaked or an injury from something else.
+* Fixes:
+  * Talents that limit how often one target can be affected (Doomed To Fail, Tear Asunder) no longer show as used up for the character after one use.
+  * Unticking Valuable Facts in the roll dialog takes its triumph back out of the pool.
+
 `6.0.4`
 * Fixes:
   * The sidebar fix from 6.0.3 no longer leaves a leftover behind on tabs a player cannot see, which could have clashed with a module that changes the same tab.

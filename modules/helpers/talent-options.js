@@ -45,9 +45,11 @@ import TalentTactics from "./talent-tactics.js";
 import DestinySession from "./destiny-session.js";
 import CharacteristicAbilities from "./characteristic-abilities.js";
 import PcAbilities from "./pc-abilities.js";
+import TalentMystic from "./talent-mystic.js";
+import TalentSpy from "./talent-spy.js";
 import { payDestiny } from "./talent-combat.js";
 
-const FIELDS = ["proficiency", "ability", "challenge", "difficulty", "boost", "setback", "success", "advantage", "threat"];
+const FIELDS = ["proficiency", "ability", "challenge", "difficulty", "boost", "setback", "success", "advantage", "threat", "triumph", "despair", "light", "dark"];
 const SOCIAL = ["charm", "coercion", "deception", "leadership", "negotiation"];
 const ITEM_STEPS = ["None", "Minor", "Moderate", "Major"];
 
@@ -123,7 +125,7 @@ export default class TalentOptions {
    */
   static optionsFor(app) {
     const actor = rollerOf(app);
-    if (!this.enabled || !actor || !["character", "nemesis", "rival"].includes(actor.type)) return [];
+    if (!this.enabled || !actor || !["character", "nemesis", "rival", "minion"].includes(actor.type)) return [];
     const item = app.roll?.item;
     const weapon = item?.type === "weapon" ? item : null;
     const skill = baseSkillOf(app, actor);
@@ -131,6 +133,11 @@ export default class TalentOptions {
     const ranks = (name) => talentRanks(actor, name);
     const options = [];
     const add = (option) => options.push({ strain: 0, kind: "check", period: null, actorUuid: actor.uuid, ...option });
+    // minions have no talents: only what the character they are checking may do to the check (False Trail)
+    if (actor.type === "minion") {
+      TalentSpy.options({ app, actor, item, skill, add: (option) => add({ ...option, prefix: true }) });
+      return options;
+    }
 
     if (weapon && kind === "brawl" && ranks("Martial Grace") > 0) {
       const damage = skillRank(actor, "Coordination");
@@ -209,6 +216,10 @@ export default class TalentOptions {
     // characteristic-abilities.js); some show only while the check uses a certain characteristic (`visible`)
     PcAbilities.options({ app, actor, item, skill, add: (option) => add({ ...option, prefix: true }) });
     CharacteristicAbilities.options({ app, actor, skill, add: (option) => add({ ...option, prefix: true }) });
+    // the Mystic folios' talents (helpers/talent-mystic.js)
+    TalentMystic.options({ app, actor, item, skill, add: (option) => add({ ...option, prefix: true }) });
+    // the Spy talents (helpers/talent-spy.js), also False Trail on somebody the roller is checking
+    TalentSpy.options({ app, actor, item, skill, add: (option) => add({ ...option, prefix: true }) });
     return options;
   }
 
@@ -440,6 +451,8 @@ export default class TalentOptions {
           characteristicUse: option.characteristicUse ?? null,
           // a secret's option says nothing in the chat (Double Agent)
           quiet: Boolean(option.quiet),
+          // whatever else the talent's own helper reads back (False Trail)
+          data: option.data ?? null,
         };
       })
       .filter(Boolean);
@@ -491,6 +504,8 @@ export default class TalentOptions {
     if (exceed) out.exceedSpecs = { itemUuid: exceed.itemUuid };
     // what was ticked, for the spends that depend on it (Merciful Shot (Improved), Sarlacc Sweep: talent-attacks.js)
     if (list.length) out.talentOptions = list.map((choice) => choice.key);
+    // whose False Trail was on the check, for its spends (helpers/talent-spy.js)
+    Object.assign(out, TalentSpy.messageFlags(list));
     // Hunter's Critical Injury bonus, for Apply Crit
     const crit = list.filter((choice) => choice.critBonus > 0);
     if (crit.length) out.talentCritBonus = { amount: crit.reduce((sum, choice) => sum + choice.critBonus, 0), from: crit.map((choice) => choice.talent).join(", ") };

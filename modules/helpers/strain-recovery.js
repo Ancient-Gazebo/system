@@ -3,6 +3,7 @@ import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
 import EncounterRecovery from "./encounter-recovery.js";
 import Medicine from "./medicine.js";
 import TalentReactions from "./talent-reactions.js";
+import TalentMystic from "./talent-mystic.js";
 
 /** The skills the rules name for the check. */
 const SKILLS = ["Cool", "Discipline"];
@@ -178,10 +179,11 @@ export default class StrainRecovery {
    * @param {boolean} [options.override]  a GM has allowed a further check this encounter
    */
   static async roll(actor, skill, { override = false } = {}) {
-    const balance = this.balanceDice(actor);
+    // Balance and Unnatural Vitality both roll up to the Force rating: the same dice, once
+    const force = Math.max(this.balanceDice(actor), TalentMystic.vitalityDice(actor));
     const assemble = async (overrides) => {
       const assembled = await DiceHelpers.assemblePool({ actorData: actor.system, baseSkillKey: skill, overrides, baseDifficulty: 0 });
-      assembled.dicePool.force += balance;
+      assembled.dicePool.force += force;
       return assembled;
     };
     const rolled = await assemble(null);
@@ -262,5 +264,7 @@ export default class StrainRecovery {
       // a check rolled privately reports privately
       whisper: message?.whisper ?? [],
     });
+    // Unnatural Vitality: Force points into wounds, or a Critical Injury (helpers/talent-mystic.js)
+    await TalentMystic.afterStrainRecovery(actor, message, ffg);
   }
 }

@@ -47,6 +47,8 @@ import TalentTactics from "./talent-tactics.js";
 import TalentReactions from "./talent-reactions.js";
 import CharacteristicAbilities from "./characteristic-abilities.js";
 import PcAbilities from "./pc-abilities.js";
+import TalentMystic from "./talent-mystic.js";
+import TalentSpy from "./talent-spy.js";
 import { hasAbility } from "./unique-abilities.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { markDeleted } from "./update-operators.js";
@@ -144,7 +146,7 @@ export default class TalentActions {
     // a grabbed minion may still try to break free (Swing 'Em Right Round)
     if (this.enabled && actor?.type === "minion") return PcAbilities.pilotEntries(actor);
     if (!this.enabled || !actor || !["character", "nemesis", "rival"].includes(actor.type)) return [];
-    return [...TalentCombat.pilotEntries(actor), ...TalentAttacks.pilotEntries(actor), ...this.pilotEntries(actor), ...TalentTactics.pilotEntries(actor), ...TalentReactions.pilotEntries(actor), ...PcAbilities.pilotEntries(actor), ...CharacteristicAbilities.pilotEntries(actor)];
+    return [...TalentCombat.pilotEntries(actor), ...TalentAttacks.pilotEntries(actor), ...this.pilotEntries(actor), ...TalentTactics.pilotEntries(actor), ...TalentReactions.pilotEntries(actor), ...PcAbilities.pilotEntries(actor), ...CharacteristicAbilities.pilotEntries(actor), ...TalentMystic.pilotEntries(actor), ...TalentSpy.pilotEntries(actor)];
   }
 
   /** The automated entry for a talent name, if any (Talent Use Tracking's Use button runs it). */
@@ -185,6 +187,8 @@ export default class TalentActions {
     if (TalentReactions.handles(key)) return TalentReactions.run(actor, key, pilot);
     if (PcAbilities.handles(key)) return PcAbilities.run(actor, key, pilot);
     if (CharacteristicAbilities.handles(key)) return CharacteristicAbilities.run(actor, key, pilot);
+    if (TalentMystic.handles(key)) return TalentMystic.run(actor, key, pilot);
+    if (TalentSpy.handles(key)) return TalentSpy.run(actor, key);
     switch (key) {
       case "masterOfArms":
         if (!(await mayUse(actor, "Master of Arms", "encounter"))) return;
@@ -368,7 +372,9 @@ export default class TalentActions {
     const flag = message?.flags?.starwarsffg?.[FLAG];
     if (!this.enabled || !flag || flag.done || message.flags?.starwarsffg?.destinyRerolledAs) return null;
     if (message.isContentVisible === false) return null;
-    if (!(Number(ffgOf(message)?.success) > 0)) return null;
+    // a roll of Force dice alone (Nature's Balance) is read from its pips, not from successes
+    const ffg = ffgOf(message);
+    if (!(flag.pips ? (Number(ffg?.light) || 0) + (Number(ffg?.dark) || 0) > 0 : Number(ffg?.success) > 0)) return null;
     const actor = fromUuidSync(flag.actorUuid, { strict: false });
     if (!(game.user.isGM || actor?.isOwner)) return null;
     return { flag, actor };
@@ -401,6 +407,7 @@ export default class TalentActions {
     const action = this._cardAction(message);
     if (action) buttons.push(`<button type="button" class="ffg-talent-action-button" data-talent-action="apply"><i class="fa-solid fa-star"></i> ${escapeHTML(t("Card.Apply", { talent: action.flag.talent }))}</button>`);
     if (this._eyeForDetail(message)) buttons.push(`<button type="button" class="ffg-talent-action-button" data-talent-action="eyeForDetail"><i class="fa-solid fa-eye"></i> ${escapeHTML(t("Card.EyeForDetail"))}</button>`);
+    for (const entry of [...TalentMystic.cardButtons(message), ...TalentSpy.cardButtons(message)]) buttons.push(`<button type="button" class="ffg-talent-action-button" data-talent-action="${escapeHTML(entry.key)}"><i class="${entry.icon}"></i> ${escapeHTML(entry.label)}</button>`);
     if (!buttons.length) return;
     const actions = document.createElement("div");
     actions.className = "ffg-chat-actions ffg-talent-actions";
@@ -410,6 +417,8 @@ export default class TalentActions {
 
   static async _onCardButton(message, which) {
     if (which === "eyeForDetail") return this._applyEyeForDetail(message);
+    if (TalentMystic.handles(which)) return TalentMystic.onCardButton(message, which);
+    if (TalentSpy.handles(which)) return TalentSpy.onCardButton(message, which);
     const action = this._cardAction(message);
     if (!action) return;
     const { flag, actor } = action;
@@ -442,6 +451,8 @@ export default class TalentActions {
         if (TalentTactics.handles(flag.key)) done = await TalentTactics.apply(message, actor, flag, ffg);
         else if (TalentReactions.handles(flag.key)) done = await TalentReactions.apply(message, actor, flag, ffg);
         else if (PcAbilities.handles(flag.key)) done = await PcAbilities.apply(message, actor, flag, ffg);
+        else if (TalentMystic.handles(flag.key)) done = await TalentMystic.apply(message, actor, flag, ffg);
+        else if (TalentSpy.handles(flag.key)) done = await TalentSpy.apply(message, actor, flag);
     }
     if (!done) return;
     if (message.isOwner) await message.update({ [`flags.starwarsffg.${FLAG}.done`]: true, ...(done.flags ?? {}) });

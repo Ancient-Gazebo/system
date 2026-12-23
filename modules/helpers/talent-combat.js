@@ -51,6 +51,7 @@ import TalentAttacks from "./talent-attacks.js";
 import TalentTactics from "./talent-tactics.js";
 import TalentReactions from "./talent-reactions.js";
 import PcAbilities from "./pc-abilities.js";
+import TalentMystic from "./talent-mystic.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { NEXT_CHECK, findStatusEffect, strainTrack } from "./status-effects.js";
 import { activeCombat } from "./combat-turns.js";
@@ -314,8 +315,10 @@ export default class TalentCombat {
       TalentReactions.situation(actor, weapon, kind, targets, skill, out);
       // the player characters' unique abilities (helpers/pc-abilities.js)
       PcAbilities.situation(actor, weapon, kind, targets, skill, out);
+      // the Mystic folios' talents (helpers/talent-mystic.js)
+      TalentMystic.situation(actor, weapon, kind, targets, skill, out);
 
-      const empty = !TalentTactics.anything(out) && !out.testOfMettle && !out.upgrade && !out.upgradeDifficulty && !out.downgrade && !out.failure && !out.boost && !out.defence && !out.lowBlow && !out.hotSwap && !out.finishTheFight && !out.damage && !out.persistent && !out.pierce && !out.dodges.length && !out.consumeTargets.length && !out.consumeOwn.length && !out.lines.length && !out.warnings.length;
+      const empty = !TalentTactics.anything(out) && !TalentMystic.anything(out) && !out.testOfMettle && !out.upgrade && !out.upgradeDifficulty && !out.downgrade && !out.failure && !out.boost && !out.defence && !out.lowBlow && !out.hotSwap && !out.finishTheFight && !out.damage && !out.persistent && !out.pierce && !out.dodges.length && !out.consumeTargets.length && !out.consumeOwn.length && !out.lines.length && !out.warnings.length;
       return empty ? null : out;
     } catch (err) {
       CONFIG.logger?.warn?.("Talent Automation: could not read the talents around a check", err);
@@ -460,6 +463,7 @@ export default class TalentCombat {
       pool.difficulty += 1;
     }
     TalentTactics.applyExtras(pool, extras);
+    TalentMystic.applyExtras(pool, extras);
   }
 
   /** The roll dialog's notice for the extras. */
@@ -510,14 +514,14 @@ export default class TalentCombat {
       const found = await AttackBoosts.lookupQuality("Pierce");
       qualities.push({ name: "Pierce", rank: pierce, description: found?.description ?? "", img: found?.img ?? null });
     }
-    const note = [boosts?.note, fight ? "Finish the Fight" : null, ...added.map((entry) => `${entry.name} ${entry.rank}`), ...(passive ? app.talentCombat.damageFrom ?? [] : []), ...(pierce ? app.talentCombat.pierceFrom ?? [] : [])].filter(Boolean).join(", ");
+    const note = [boosts?.note, fight ? "Finish the Fight" : null, ...added.map((entry) => (entry.rank ? `${entry.name} ${entry.rank}` : entry.name)), ...(passive ? app.talentCombat.damageFrom ?? [] : []), ...(pierce ? app.talentCombat.pierceFrom ?? [] : [])].filter(Boolean).join(", ");
     return AttackBoosts.normalize({ damage: (boosts?.damage ?? 0) + damage, crit: boosts?.crit ?? 0, qualities, note });
   }
 
   /** Extra message flags: Finish the Fight (Improved)'s Critical bonus, for Apply Crit. */
   static messageFlags(app) {
     const crit = app?.talentCombat?.finishTheFight?.crit ?? 0;
-    return crit ? { finishTheFight: { crit } } : {};
+    return { ...(crit ? { finishTheFight: { crit } } : {}), ...TalentMystic.messageFlags(app) };
   }
 
   /** Apply Crit: the bonus the attack carries (Finish the Fight (Improved)). */
@@ -581,6 +585,7 @@ export default class TalentCombat {
     // tiers C and D: Honorbound counted down, Fearless Diversion's strain, Test of Mettle's success
     lines.push(...(await TalentTactics.afterRoll(extras, attacker, message).catch(() => [])));
     lines.push(...(await TalentReactions.afterRoll(extras, attacker, message).catch(() => [])));
+    lines.push(...(await TalentMystic.afterRoll(extras, attacker, message).catch(() => [])));
 
     if (lines.length) await postLines(lines, { speaker: message?.speaker, whisperLike: message, icon: "fa-solid fa-shield-halved" });
   }

@@ -697,6 +697,13 @@ export default class Medicine {
       } catch (err) {
         CONFIG.logger?.warn?.("Knowledgeable Healing failed", err);
       }
+      // Naturopath (Improved): a Destiny Point for healing every turn (helpers/talent-mystic.js)
+      try {
+        const { default: TalentMystic } = await import("./talent-mystic.js");
+        await TalentMystic.naturopathOffer(healer, (await fromUuid(patient.uuid)) ?? patient);
+      } catch (err) {
+        CONFIG.logger?.warn?.("Naturopath (Improved) failed", err);
+      }
     }
   }
 

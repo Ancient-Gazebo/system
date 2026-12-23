@@ -16,6 +16,8 @@
 import DiceHelpers from "../helpers/dice-helpers.js";
 import { DicePoolFFG } from "../dice/pool.js";
 import { escapeHTML } from "../helpers/html.js";
+import TalentMystic from "../helpers/talent-mystic.js";
+import TalentSpy from "../helpers/talent-spy.js";
 import { GuardedDialogV2 as DialogV2 } from "../helpers/dialog-helpers.js";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
@@ -406,15 +408,23 @@ export default class RollRequestApp extends HandlebarsApplicationMixin(Applicati
     if (!actor.isOwner) return ui.notifications.warn(game.i18n.localize("SWFFG.RollRequest.Errors.NotOwner"));
 
     const sheetData = await actor.sheet.getData();
-    const rolled = await DiceHelpers.assemblePool({
-      actorData: actor.system,
-      baseSkillKey: request.skill,
-      baseDifficulty: request.difficulty,
-    });
+    // Sphere of Influence and Close Confidant on a social check (helpers/talent-mystic.js)
+    const talentExtras = TalentMystic.checkExtras(actor, request.skill);
+    const assemble = async (overrides) => {
+      const assembled = await DiceHelpers.assemblePool({
+        actorData: actor.system,
+        baseSkillKey: request.skill,
+        overrides,
+        baseDifficulty: request.difficulty,
+        talentExtras,
+      });
+      assembled.dicePool.upgradeDifficulty(request.upgrades);
+      assembled.dicePool.boost += request.boost;
+      assembled.dicePool.setback += request.setback;
+      return assembled;
+    };
+    const rolled = await assemble(null);
     const pool = rolled.dicePool;
-    pool.upgradeDifficulty(request.upgrades);
-    pool.boost += request.boost;
-    pool.setback += request.setback;
 
     const label = game.i18n.localize(rolled.label ?? request.skillLabel ?? request.skill);
     await DiceHelpers.displayRollDialog(
@@ -425,7 +435,14 @@ export default class RollRequestApp extends HandlebarsApplicationMixin(Applicati
       { name: label, type: "skill" },
       request.label || undefined,
       undefined,
-      { rollMode: request.rollMode, skillKey: rolled.profile?.skill }
+      {
+        rollMode: request.rollMode,
+        skillKey: rolled.profile?.skill,
+        talentCombat: talentExtras,
+        rangeNotice: TalentMystic.notice(talentExtras),
+        // Force of Personality rolls Discipline with Presence; Under The Gun a social check with a weapon's skill
+        ...(TalentMystic.swapsDiscipline(actor, request.skill) || TalentSpy.swapsSocial(actor, request.skill) ? { profile: DiceHelpers.buildProfileOptions(actor.system, null, rolled, assemble) } : {}),
+      }
     );
   }
 

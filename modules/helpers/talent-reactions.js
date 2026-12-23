@@ -11,7 +11,8 @@
  *                         that foe this encounter adds a triumph.
  *   Heroic Resilience / Stronger Than Flesh (Supreme) / Hold Together   Apply Damage tick boxes (a Destiny Point each).
  *   Stronger Than Flesh, Savage Response, Return Fire!   crit card buttons (helpers/talent-attacks.js draws them).
- *   Mind Bleed, Martyrdom, Return Fire! on an incapacitation   a reactions card posted after Apply Damage.
+ *   Mind Bleed, Martyrdom, Return Fire! on an incapacitation   a reactions card posted after Apply Damage. Martyrdom is a
+ *                         Pilot entry too: the GM may allow it for a soaked hit, or an injury from something else.
  *   Lateral Thinking      a Talent Reroll entry for the defender (helpers/talent-rerolls.js).
  * Spend Results, from an enemy's roll: Overbalance, Unarmed Parry (Improved), Rebuke, Side Step (Improved), Twisted
  *   Words, Respond In Kind.
@@ -36,6 +37,7 @@ import { AE_MODES } from "../config/ffg-active-effect-modes.js";
 import { escapeHTML } from "./html.js";
 import CharacteristicAbilities from "./characteristic-abilities.js";
 import PcAbilities from "./pc-abilities.js";
+import TalentMystic from "./talent-mystic.js";
 import { resolveHitDamage, scaleProfile } from "./apply-damage.js";
 import { shownStat } from "./shown-stat.js";
 
@@ -142,7 +144,7 @@ async function pickWeapon(title, weapons) {
 /**
  * Change a stored roll's result: here when the user owns the card, else through the active GM.
  * @param {ChatMessage} message
- * @param {"martyrdom"|"testOfMettle"|"agilityMiss"} op
+ * @param {"testOfMettle"|"agilityMiss"} op
  */
 export async function rewriteRoll(message, op, actorUuid) {
   if (message.isOwner) return TalentReactions._rewriteLocal(message, op);
@@ -182,6 +184,7 @@ export default class TalentReactions {
     if (has("Personal Body Guard") && PcAbilities.bodyGuardRanks(actor) > 0) entry("personalBodyGuard", "Personal Body Guard", "fa-solid fa-user-shield", { used: used("Personal Body Guard", "encounter") });
     if (has("Unnatural Reflexes")) entry("unnaturalReflexes", "Unnatural Reflexes", "fa-solid fa-bolt", { used: used("Unnatural Reflexes", "round"), active: !!marker(actor, RMARK.unnaturalReflexes) });
     if (has("Test of Mettle")) entry("testOfMettle", "Test of Mettle", "fa-solid fa-hand-fist", { used: used("Test of Mettle", "encounter"), active: !!marker(actor, RMARK.testOfMettle) });
+    if (has("Martyrdom")) entry("martyrdom", "Martyrdom", "fa-solid fa-heart-crack");
     if (has("Lighten the Mood")) entry("lightenTheMood", "Lighten the Mood", "fa-solid fa-face-laugh-beam");
     return out;
   }
@@ -229,6 +232,10 @@ export default class TalentReactions {
         await stampUse(actor, "Test of Mettle", "encounter");
         return postLines([t("Done.TestOfMettle", { name: actor.name }), DestinySession.spentText(paid.side, paid.pool)], { speaker, icon: "fa-solid fa-hand-fist" });
       }
+      case "martyrdom": {
+        const line = await this._martyrdom(actor);
+        return line ? postLines([line], { speaker, icon: "fa-solid fa-heart-crack" }) : null;
+      }
       case "lightenTheMood":
         return rollTalentCheck(actor, { key: fullKey, talent: "Lighten the Mood", skills: ["Charm"], difficulty: 2, pilot: {} });
     }
@@ -237,6 +244,22 @@ export default class TalentReactions {
 
   static handles(key) {
     return String(key ?? "").startsWith("tr-");
+  }
+
+  /**
+   * Martyrdom (reSpecialized): 3 strain, and every ally within medium range upgrades the ability of their next check.
+   * @returns {Promise<?string>} the line for the chat, or null when there was nobody to help (nothing is paid)
+   */
+  static async _martyrdom(actor) {
+    const own = tokenOf(actor);
+    const allies = own ? tokensNear(own, { side: "ally", band: "medium" }).filter((token) => token.actor.type !== "vehicle") : [];
+    if (!allies.length) {
+      ui.notifications.warn(t("Errors.NoAllyMedium"));
+      return null;
+    }
+    const track = await chargeStrain(actor, 3);
+    for (const token of allies) await applyToTargetActor(token.actor, { type: "next-check", kind: "upgradeAbility", amount: 1 });
+    return t(track === "wounds" ? "Done.MartyrdomWounds" : "Done.Martyrdom", { name: actor.name, allies: allies.map((token) => token.name).join(", ") });
   }
 
   /** A successful check's Apply button (Lighten the Mood, Full Throttle, Push the Specs, Mustafar Special). */
@@ -374,11 +397,7 @@ export default class TalentReactions {
     const data = JSON.parse(rolls[index]);
     const ffg = data.ffg ?? {};
     const added = [];
-    if (op === "martyrdom") {
-      // the despair's own failure is left out
-      ffg.despair = (Math.trunc(Number(ffg.despair)) || 0) + 1;
-      added.push({ type: "Despair", symbol: "[DE]", value: 1, negative: false, source: "talent", postRoll: true });
-    } else if (op === "testOfMettle") {
+    if (op === "testOfMettle") {
       const net = (Math.trunc(Number(ffg.success)) || 0) - (Math.trunc(Number(ffg.failure)) || 0);
       if (net >= 1) return true;
       added.push({ type: "Success", symbol: "[SU]", value: 1 - net, negative: false, source: "talent", postRoll: true });
@@ -625,7 +644,7 @@ export default class TalentReactions {
     const actor = target.actor;
     const rows = [];
     if (pool !== "strain" && talentRanks(actor, "Mind Bleed") > 0 && strainTrack(actor, true) === "strain") rows.push({ reaction: "mindBleed", actorUuid: actor.uuid, label: t("Card.MindBleed", { name: target.name, count: applied }) });
-    if (talentRanks(actor, "Martyrdom") > 0 && !(TalentUses.enabled && TalentUses.used(actor, slug("Martyrdom"), "encounter"))) rows.push({ reaction: "martyrdom", actorUuid: actor.uuid, label: t("Card.Martyrdom", { name: target.name }) });
+    if (talentRanks(actor, "Martyrdom") > 0) rows.push({ reaction: "martyrdom", actorUuid: actor.uuid, label: t("Card.Martyrdom", { name: target.name }) });
     const placeable = target.object ?? target;
     if (incapacitated(actor) && placeable?.document) {
       for (const ally of tokensNear(placeable, { side: "ally", band: "short" })) {
@@ -633,7 +652,7 @@ export default class TalentReactions {
       }
     }
     // the characteristics' special abilities and the characters' unique ones
-    rows.push(...CharacteristicAbilities.damageRows(message, { target }), ...PcAbilities.damageRows(message, { attacker, target, applied, pool }));
+    rows.push(...CharacteristicAbilities.damageRows(message, { target }), ...PcAbilities.damageRows(message, { attacker, target, applied, pool }), ...TalentMystic.damageRows(message, { target }));
     await postReactions(rows, { speaker: ChatMessage.getSpeaker({ token: target.document ?? target }), sourceMessageId: message.id, attackerUuid: attacker.uuid, wounds: applied, pool });
   }
 
@@ -666,17 +685,17 @@ export default class TalentReactions {
       await applyToTargetActor(attacker, { type: "damage", path: "system.stats.wounds.value", delta: count });
       lines.push(t("Done.MindBleed", { name: actor.name, foe: attacker.name, count }));
     } else if (row.reaction === "martyrdom") {
-      if (!(await mayUse(actor, "Martyrdom", "encounter"))) return;
-      const source = game.messages.get(data.sourceMessageId);
-      if (!source) return ui.notifications.warn(t("Errors.NoAttack"));
-      await rewriteRoll(source, "martyrdom", actor.uuid);
-      const track = await chargeStrain(actor, 3);
-      await stampUse(actor, "Martyrdom", "encounter");
-      lines.push(t(track === "wounds" ? "Done.MartyrdomWounds" : "Done.Martyrdom", { name: actor.name }));
+      const line = await this._martyrdom(actor);
+      if (!line) return;
+      lines.push(line);
     } else if (row.reaction === "returnFire") {
       await this._returnFire(actor.uuid, attacker);
     } else if (CharacteristicAbilities.handles(row.reaction) || PcAbilities.handles(row.reaction)) {
       const done = CharacteristicAbilities.handles(row.reaction) ? await CharacteristicAbilities.react(row, actor, data) : await PcAbilities.react(row, actor);
+      if (done === false) return;
+      lines.push(...done);
+    } else if (TalentMystic.handles(row.reaction)) {
+      const done = await TalentMystic.react(row, actor);
       if (done === false) return;
       lines.push(...done);
     }
@@ -965,7 +984,7 @@ export default class TalentReactions {
       // only a check aimed at the asking player's character
       const targets = message.flags?.starwarsffg?.attack?.targets ?? [];
       if (!targets.some((uuid) => fromUuidSync(uuid, { strict: false })?.actor?.uuid === actor.uuid)) throw new Error("Not allowed");
-      if (!["martyrdom", "testOfMettle", "agilityMiss"].includes(op)) throw new Error("Not allowed");
+      if (!["testOfMettle", "agilityMiss"].includes(op)) throw new Error("Not allowed");
       return this._rewriteLocal(message, op);
     };
     if (!this.enabled) return;

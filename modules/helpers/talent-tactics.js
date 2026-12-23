@@ -63,6 +63,8 @@ import DestinySession from "./destiny-session.js";
 import TalentAutomation, { talentRanks } from "./talent-automation.js";
 import TalentUses from "./talent-uses.js";
 import TalentAttacks from "./talent-attacks.js";
+import TalentMystic from "./talent-mystic.js";
+import TalentSpy from "./talent-spy.js";
 import { askChoices, askCount, chargeStrain, marker, mayUse, payDestiny, postLines, slug, stampUse, targetsOf, tokenOf, tokensNear } from "./talent-combat.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { MARKER, NEXT_CHECK, STATUS, applyNextCheckLocal, findMarkerEffect, findStatusEffect, strainTrack } from "./status-effects.js";
@@ -242,9 +244,10 @@ export async function askAmounts({ title, hint = "", tokens, rows, extra = 0, ex
 
 /**
  * Roll a talent's check through the roll dialog, flagged so its card gets the Apply button. An opposed check
- * takes its difficulty from the opponent's characteristic and ranks.
+ * takes its difficulty from the opponent's characteristic and ranks. `swap` lets the dialog change the skill or
+ * characteristic (Force of Personality), `after` runs once the check is rolled.
  */
-export async function rollTalentCheck(actor, { key, talent, skills, difficulty = 2, opposed = null, characteristic = null, force = 0, period = null, pilot = {}, data = {}, asManeuver = false }) {
+export async function rollTalentCheck(actor, { key, talent, skills, difficulty = 2, opposed = null, characteristic = null, force = 0, period = null, pilot = {}, data = {}, asManeuver = false, swap = false, after = null }) {
   // alternatives may name the same skill ("Knowledge (Science)" and "Science"): offer it once
   const keys = [...new Set(skills.map((name) => skillKeyOf(actor, name)).filter(Boolean))];
   let chosen = keys[0] ?? null;
@@ -270,15 +273,26 @@ export async function rollTalentCheck(actor, { key, talent, skills, difficulty =
     upgrades = Math.min(c, r);
   }
   if (asManeuver && !(await (pilot.spendManeuver ?? (async () => true))())) return null;
-  const rolled = await DiceHelpers.assemblePool({ actorData: actor.system, baseSkillKey: chosen, baseDifficulty: base, overrides: characteristic ? { characteristic } : null });
-  if (upgrades) rolled.dicePool.upgradeDifficulty(upgrades);
-  if (force) rolled.dicePool.force = (Number(rolled.dicePool.force) || 0) + force;
+  // Sphere of Influence and Close Confidant on a talent's own social check (helpers/talent-mystic.js)
+  const talentExtras = TalentMystic.checkExtras(actor, chosen);
+  const assemble = async (overrides) => {
+    const assembled = await DiceHelpers.assemblePool({ actorData: actor.system, baseSkillKey: chosen, baseDifficulty: base, overrides: overrides?.skill || overrides?.characteristic ? overrides : characteristic ? { characteristic } : null, talentExtras });
+    if (upgrades) assembled.dicePool.upgradeDifficulty(upgrades);
+    if (force) assembled.dicePool.force = (Number(assembled.dicePool.force) || 0) + force;
+    return assembled;
+  };
+  const rolled = await assemble(null);
   const label = game.i18n.localize(rolled.label);
   const sheetData = await actor.sheet.getData();
   return DiceHelpers.displayRollDialog(sheetData, rolled.dicePool, `${game.i18n.localize("SWFFG.Rolling")} ${label}`, rolled.label, { name: label, type: "skill" }, talent, undefined, {
-    messageFlags: { [FLAG]: { key, talent, actorUuid: actor.uuid, ...data } },
-    onRolled: async () => {
+    // Under The Gun may roll a talent's own social check with a weapon's skill (helpers/talent-spy.js)
+    ...(swap || TalentSpy.swapsSocial(actor, chosen) ? { profile: DiceHelpers.buildProfileOptions(actor.system, null, rolled, assemble) } : {}),
+    talentCombat: talentExtras,
+    rangeNotice: TalentMystic.notice(talentExtras),
+    messageFlags: { [FLAG]: { key, talent, actorUuid: actor.uuid, ...(asManeuver ? { asManeuver: true } : {}), ...data } },
+    onRolled: async (message, roll) => {
       if (period) await stampUse(actor, talent, period);
+      if (after) await after(message, roll);
       if (!asManeuver) await pilot.spendAction?.();
     },
   });
@@ -299,7 +313,7 @@ async function askManeuver(talent, label) {
 }
 
 /** The single targeted token, warned about when there is not exactly one. */
-function oneTarget(actor) {
+export function oneTarget(actor) {
   const targets = targetsOf(actor);
   if (targets.length !== 1) {
     ui.notifications.warn(game.i18n.localize("SWFFG.TalentActions.Errors.OneTarget"));
@@ -309,7 +323,7 @@ function oneTarget(actor) {
 }
 
 /** Warn (not refuse) when a target is beyond a band. */
-function warnBand(actor, token, band) {
+export function warnBand(actor, token, band) {
   const own = tokenOf(actor);
   if (own && token && !tokensNear(own, { side: "any", band }).includes(token)) ui.notifications.warn(t("Errors.Range", { name: token.name, band: game.i18n.localize(`SWFFG.TalentActions.Band.${band}`) }));
 }
@@ -341,7 +355,7 @@ const CHECKS = {
  * Only with the Force Points tool on: without it the pips are simply counted.
  * @returns {Promise<string[]>} chat lines
  */
-async function spendForcePips(message, actor, pips, count) {
+export async function spendForcePips(message, actor, pips, count) {
   if (!ForcePoints.enabled || !message || count <= 0) return [];
   const darkSide = ForcePoints.isDarkSide(actor);
   const ownSide = darkSide ? "dark" : "light";

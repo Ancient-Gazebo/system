@@ -22,6 +22,8 @@ const WEAPON_TYPES = ["weapon", "shipweapon"];
 export const QUICK_STRIKE = "Quick Strike";
 export const SORRY_ABOUT_THE_MESS = "Sorry About the Mess";
 export const SHOOT_FIRST = "Shoot First";
+/** The marker Nature's Balance leaves (MMARK in helpers/talent-mystic.js). */
+const NATURES_BALANCE_CRIT = "talent-tm-natures-balance-crit";
 /** The roll dialog's Shoot First tick box (an attack option, see AttackModifiers). */
 export const SHOOT_FIRST_OPTION = "shootFirst";
 
@@ -80,10 +82,13 @@ export default class FirstStrike {
     // a vehicle's ram (helpers/ramming.js) has no Critical rating to lower
     if (!WEAPON_TYPES.includes(item?.type) || item?.flags?.starwarsffg?.ram) return null;
     const actor = app.roll.data?.document instanceof Actor ? app.roll.data.document : item.parent;
-    if (!(actor instanceof Actor) || talentRanks(actor, SORRY_ABOUT_THE_MESS) <= 0) return null;
+    if (!(actor instanceof Actor)) return null;
+    const sources = [];
     const shootFirst = SHOOT_FIRST_OPTION in (app._attackChoices ?? {});
-    if (!shootFirst && !allFresh(game.user.targets)) return null;
-    return { amount: 1, source: SORRY_ABOUT_THE_MESS };
+    if (talentRanks(actor, SORRY_ABOUT_THE_MESS) > 0 && (shootFirst || allFresh(game.user.targets))) sources.push(SORRY_ABOUT_THE_MESS);
+    // Nature's Balance's dark side, for the encounter (helpers/talent-mystic.js)
+    if (actor.effects.some((effect) => !effect.disabled && effect.flags?.starwarsffg?.tool === NATURES_BALANCE_CRIT)) sources.push("Nature's Balance");
+    return sources.length ? { amount: sources.length, source: sources.join(", ") } : null;
   }
 
   /**
@@ -108,7 +113,7 @@ export default class FirstStrike {
     const next = Math.max(1, crit - amount);
     system.crit = { ...(system.crit ?? {}), value: next, adjusted: next };
     data.flags.starwarsffg.critReduction = {
-      summary: game.i18n.format("SWFFG.FirstStrike.CardLine", { source: reduction.source ?? SORRY_ABOUT_THE_MESS, from: crit, to: next }),
+      summary: game.i18n.format(String(reduction.source ?? SORRY_ABOUT_THE_MESS).includes(SORRY_ABOUT_THE_MESS) ? "SWFFG.FirstStrike.CardLine" : "SWFFG.FirstStrike.CardLinePlain", { source: reduction.source ?? SORRY_ABOUT_THE_MESS, from: crit, to: next }),
     };
     return data;
   }

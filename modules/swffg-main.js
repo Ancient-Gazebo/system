@@ -72,6 +72,7 @@ import { registerAutoAnimationsShim } from "./integrations/autoanimations.js";
 import { registerCinematicCutInsShim } from "./integrations/cinematic-cut-ins.js";
 import { registerChromiumAudioFix } from "./helpers/chromium-audio-fix.js";
 import { registerProseMirrorTypingFix } from "./helpers/prosemirror-typing-fix.js";
+import { registerSidebarFreezeFix } from "./helpers/sidebar-freeze-fix.js";
 import { relinkCareers, relinkSpecies, repairCareerSkills } from "./helpers/career-relink.js";
 import {register_system_tours} from "./helpers/tours.js";
 import CriticalRollerFFG from "./helpers/critical-roller.js";
@@ -183,6 +184,8 @@ Hooks.once("init", async function () {
   // Chromium sticks at the end of some audio buffers (no loop, no `ended`); trim those by a frame.
   registerChromiumAudioFix();
   registerProseMirrorTypingFix();
+  // Chat images still loading must not lock the sidebar's tabs.
+  registerSidebarFreezeFix();
 
   // Place our classes in their own namespace for later reference.
   game.ffg = {

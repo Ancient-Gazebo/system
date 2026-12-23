@@ -32,6 +32,10 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.3`
+* Fixes:
+  * The sidebar's tabs could stop responding after first loading into a world, leaving you stuck on Chat until a reload. It happened when a chat message arrived while images in the chat log were still loading (a Foundry bug). The tabs also no longer wait for those images before they respond.
+
 `6.0.2`
 * Changes:
   * Specialization, Force power and signature ability trees are compact again: one long talent no longer makes every box in its row as tall as itself. Texts up to six lines show in full. A longer one shows five lines and a Show More link, which opens it over the boxes below without moving the rest of the tree. One box is open at a time.

@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `6.0.2`, compatibility minimum 14 /
+(`system.json`: id `starwarsffg`, version `6.0.3`, compatibility minimum 14 /
 verified `"14.371"` — **V14 only**; V13 support was dropped in 5.0.27). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -549,6 +549,10 @@ npx eslint modules
   ProseMirror calls it on the editor's own DOM after each keystroke, spacer images included, so one letter typed into a
   paragraph holding `<br><br>` deleted it. `helpers/prosemirror-typing-fix.js` skips that step on live DOM (`pmViewDesc`).
   Only REAL typing shows such a bug: a dispatched transaction does not go through the DOM. Test editors with key presses.
+- **An app that never finishes rendering ignores its tabs, silently.** ApplicationV2 queues `changeTab` until its render is over,
+  and the sidebar's first render waits for every tab's. Core's `waitForImages` keeps its callbacks in `img.onload`, so a chat
+  message posted while chat images loaded left the sidebar dead until a reload. `helpers/sidebar-freeze-fix.js` fixes that, and
+  warns in the console naming any tab that hangs its first render for 30 s. Never await images or the network in a tab's render.
 - **Never edit `lib/`.** It's vendored and shipped; fixes belong in `modules/`,
   not in third-party code.
 

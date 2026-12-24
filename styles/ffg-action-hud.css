@@ -270,8 +270,12 @@
 
 /* ---- the card ---- */
 
-:is(#ib-hud-layer, #sah-gm-list).theme-ffg-datapad .ib-card {
+/* on the container, where a width set in the module's settings replaces it */
+:is(#ib-hud-layer, #sah-gm-list).theme-ffg-datapad {
   --card-width: 300px;
+}
+
+:is(#ib-hud-layer, #sah-gm-list).theme-ffg-datapad .ib-card {
   display: flex;
   align-items: stretch;
   min-height: 92px;
@@ -537,6 +541,20 @@
   max-width: var(--ffg-ah-room, 100vw);
   transform: translateX(-50%) scale(calc(var(--global-scale, 1) * var(--ffg-ah-fit, 1)));
   transform-origin: bottom center;
+}
+#interface.ffg-ah-centered #ib-hud-layer.theme-ffg-datapad.layout-stack:not(.edit-mode) {
+  --card-width: var(--ffg-ah-card, 300px);
+}
+/* a full table: narrower cards. The bars are told apart by colour, and name themselves in their tooltip. */
+#interface.ffg-ah-centered.ffg-ah-narrow #ib-hud-layer.theme-ffg-datapad.layout-stack:not(.edit-mode) {
+  & .ib-portrait-wrapper { width: min(var(--portrait-width, 54px), 54px); }
+  & .ib-stats-box { min-width: 0; padding: 7px 7px 8px; }
+  & .ib-name-text { font-size: 16px; }
+  & .ib-bar-row .ib-label { display: none; }
+  & .ib-numbers-wrapper { gap: 2px 6px; }
+  & .ib-number-row { gap: 3px; }
+  & .ib-number-label { font-size: calc(10px * var(--label-font-size, 1)); }
+  & .ib-number-value { font-size: calc(12px * var(--value-font-size, 1)); }
 }
 /* "top: auto" (which the browser may write as "inset: auto ..."): the module anchors the menu by its foot. While it is dragged it has a top, and is not ours to hold. */
 #interface.ffg-ah-raised #ib-action-root.theme-ffg-datapad:is([style*="top: auto"], [style*="inset: auto"]):not(.edit-mode) {

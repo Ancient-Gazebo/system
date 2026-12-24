@@ -640,6 +640,22 @@ function adapterClass(BaseSystemAdapter) {
   };
 }
 
+/**
+ * The module stores what a card shows once, the first time it runs in a world, and never fills an empty list again.
+ * Switched on before the system had this adapter, it stored no rows (and none of our menu): cards with a name and
+ * nothing else. Both are given then. A GM who empties the list later still has our menu stored, and is left alone.
+ */
+async function fillEmptyCards() {
+  if (!game.users.activeGM?.isSelf) return;
+  const api = game.modules.get(HUD_ID)?.api;
+  const adapter = window.stylishActionHUD?.adapter;
+  if (!api?.updateConfiguration || adapter?.systemId !== "starwarsffg") return;
+  const { globalAttributes, customMenu } = game.settings.get(HUD_ID, "configuration") ?? {};
+  if (!Array.isArray(globalAttributes) || globalAttributes.length) return;
+  if (Array.isArray(customMenu) && customMenu.some((entry) => OWN.has(entry?.systemId))) return;
+  await api.updateConfiguration({ globalAttributes: adapter.getDefaultAttributes(), customMenu: adapter.getDefaultLayout() });
+}
+
 /* -------------------------------------------- */
 /*  Turns                                       */
 /* -------------------------------------------- */
@@ -693,8 +709,11 @@ function drawStrip() {
   const actor = window.StylishAction?.currentActor ?? null;
   const combat = activeCombat();
   if (!combat || !isPerson(actor) || !combat.combatants.some((c) => c.actor?.uuid === actor.uuid)) return old?.remove();
-  const { own, counted, state, granted, capacity } = turnView(actor);
+  const { own, counted, state: last, granted } = turnView(actor);
   const slot = slotChoice(actor, combat);
+  // the record of the last turn stays until the next one starts: whoever may claim now has a whole turn to come
+  const state = slot === "claim" && !own ? { actionUsed: false, actionConverted: false, maneuversUsed: 0, extraManeuvers: 0 } : last;
+  const capacity = CharacterPilot.capacity(actor, state);
   const left = Math.max(0, capacity - state.maneuversUsed);
   const pip = (on, kind) => `<i class="ffg-ah-pip ${kind}${on ? " on" : ""}"></i>`;
   const turn = counted
@@ -731,7 +750,9 @@ const MENU_PLACE = { offsetX: 388, highest: 160 };
 /** Room kept at the left for the players list and the destiny points. */
 const LEFT_COLUMN = 230;
 /** Cards shrink to at most this much of their size to stay in one row; past it they wrap upwards. */
-const SMALLEST_FIT = 0.8;
+const SMALLEST_FIT = 0.6;
+/** Cards give up width before the row is made smaller; under NARROW they drop the bars' names and part of the picture. */
+const CARD = { widest: 300, narrow: 250, least: 200 };
 let centered = false;
 
 /** What this user moved: kept by the module per world, in older versions for all worlds together. */
@@ -815,7 +836,7 @@ function placeRow() {
   centered =
     config.theme === THEME && (config.layoutMode ?? "stack") === "stack" && unmoved && !layer?.matches(".sah-mirrored, .overlay-mode");
   frame.classList.toggle("ffg-ah-centered", centered);
-  if (!centered || !layer) return void frame.classList.remove("ffg-ah-raised");
+  if (!centered || !layer) return void frame.classList.remove("ffg-ah-raised", "ffg-ah-narrow");
 
   const bar = document.getElementById("hotbar")?.getBoundingClientRect();
   const barShown = !!bar?.height && bar.top > window.innerHeight / 2;
@@ -828,13 +849,19 @@ function placeRow() {
 
   const scale = Number.parseFloat(layer.style.getPropertyValue("--global-scale")) || 1;
   const gap = Number.parseFloat(layer.style.getPropertyValue("--hud-gap")) || 0;
-  const cards = [...layer.querySelectorAll(":scope > .ib-card")];
+  const set = (name, value) => frame.style.setProperty(`--ffg-ah-${name}`, value);
+  const cards = [...layer.querySelectorAll(":scope > .ib-card")].filter((card) => card.offsetWidth);
+  const each = Math.floor((room / scale - gap * (cards.length - 1)) / Math.max(1, cards.length));
+  const width = Math.max(CARD.least, Math.min(CARD.widest, each));
+  set("card", `${width}px`);
+  frame.classList.toggle("ffg-ah-narrow", width < CARD.narrow);
+  // measured, since a card may have a width or a scale of its own
   const wide = scale * (cards.reduce((sum, card) => sum + card.offsetWidth, 0) + gap * Math.max(0, cards.length - 1));
-  const fit = wide > room && room / wide >= SMALLEST_FIT ? (room - 2) / wide : 1;
+  // a crowd too large for one readable row makes two
+  const fit = wide <= room ? 1 : room / wide >= SMALLEST_FIT ? (room - 2) / wide : 0.8;
   // in the middle, or as near to it as the row has room
   const half = Math.min(wide, room) / 2;
   const x = Math.max(LEFT_COLUMN + half, Math.min(middle, right - half));
-  const set = (name, value) => frame.style.setProperty(`--ffg-ah-${name}`, value);
   set("x", `${Math.round(x)}px`);
   set("bottom", `${Math.round(bottom)}px`);
   set("fit", fit.toFixed(3));
@@ -946,9 +973,15 @@ export function registerStylishActionHud() {
     window.addEventListener("resize", touchUp);
     Hooks.on("renderHotbar", touchUp);
     for (const hook of ["collapseSidebar", "changeSidebarTab"]) Hooks.on(hook, () => [50, 300, 600].forEach((delay) => setTimeout(touchUp, delay)));
-    const hotbar = document.getElementById("hotbar");
-    if (hotbar) new ResizeObserver(touchUp).observe(hotbar);
+    const resized = new ResizeObserver(touchUp);
+    for (const id of ["hotbar", "sidebar", "sidebar-content"]) {
+      const element = document.getElementById(id);
+      if (element) resized.observe(element);
+    }
+    document.getElementById("sidebar")?.addEventListener("transitionend", touchUp);
     touchUp();
     setTimeout(touchUp, 1500);
+    // after the module has read, or written, its first settings
+    setTimeout(() => fillEmptyCards().catch((err) => CONFIG.logger?.warn?.("Action HUD: could not fill the empty cards", err)), 2500);
   });
 }

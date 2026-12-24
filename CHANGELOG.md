@@ -32,6 +32,13 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.12`
+* Fixed: Stylish Action HUD cards showed only a name and picture in a world where the HUD was switched on before the system supported it. The missing wounds, strain, soak and defence are filled in the next time a GM loads the world. A list you empty yourself later is left alone.
+* The Datapad cards stay in one row with six or more characters. They get narrower first, then the row shrinks a little; the narrowest cards leave out the words Wounds and Strain. Only a real crowd makes a second row.
+* Fixed: the card row could stay behind the sidebar when it opened slowly.
+* Fixed: in a new round, the strip under the action menu showed the action and maneuvers of a character who had yet to act as used.
+* A card width set in the HUD's own settings now works with the Datapad theme.
+
 `6.0.11`
 * New: the system works with the Stylish Action HUD module (not included). With the module off, nothing changes.
   * Party cards show wounds, strain, soak, defence and statuses with their stacks. A ship's card shows hull trauma, system strain and armour. Wounds and strain can go past the threshold. Their bars start full and run down as wounds and strain are taken; the figures still count up.

@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `6.0.13`, compatibility minimum 14 /
+(`system.json`: id `starwarsffg`, version `6.0.14`, compatibility minimum 14 /
 verified `"14.371"` — **V14 only**; V13 support was dropped in 5.0.27). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -81,7 +81,7 @@ on purpose — they are not build output to be regenerated.
   - `integrations/stylish-action-hud.js` (6.0.11; soft dependency) — adapter (cards, action menu) and "Datapad" theme for the Stylish
     Action HUD module, through its public hooks only: the module is protected, so never edit or copy its files. Rows are rebuilt for every
     drawing and click, each with a `run` that goes through `CharacterPilot.act` / `DiceHelpers`, so never add a second way to do something
-    there. Row ids sit inside inline handlers: only letters, digits and "-%._" (`rowId`). The module takes the slot's roller for whoever acts;
+    there. Row ids sit inside inline handlers: only letters, digits and "-%._" (`rowId`). Item and talent lists follow the sheet's order and tabs (`sheetGroups`, `underHeaders`). The module takes the slot's roller for whoever acts;
     `fixTurn`, `drawStrip` and `onEndTurn` go by the claimant, redrawn from MutationObservers since the module announces no redraw.
     `styles/ffg-action-hud.css` is appended as a `<link>`, NOT listed in system.json: the module's styles are in a stronger CSS layer. Its
     layered `!important` rules still win over ours. What a card shows is stored once, when the module first runs in a world, and an empty list is never filled again: `fillEmptyCards` does. The module replaces its whole card layer on a refresh, so the place of the row above

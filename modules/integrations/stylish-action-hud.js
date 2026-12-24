@@ -8,6 +8,7 @@
  *            with their stacks
  *   menu     Attacks, Skills, Maneuvers, Talents, Force, Gear and Turn. Everything goes through what the sheet and the
  *            Character Pilot use, so an attack from here counts the action and opens the same roll dialog
+ *            and lists weapons, armour, gear and talents in the order and under the tabs of the sheet (`sheetGroups`)
  *   turn     the module takes the initiative slot's roller for whoever acts. The lit card, the End Turn button and
  *            the strip under the menu go by who claimed the slot (helpers/combat-turns.js)
  *   place    with the Datapad theme, the cards stand in a row above the hotbar until somebody moves them (`placeRow`)
@@ -23,6 +24,8 @@ import CharacterPilot from "../apps/character-pilot.js";
 import { DicePoolFFG } from "../dice-pool-ffg.js";
 import PopoutEditor from "../popout-editor.js";
 import { activeCombat, combatantDisposition, currentCombatant, isActorsTurn, usesSlots } from "../helpers/combat-turns.js";
+import AbilityOrganization from "../helpers/ability-organization.js";
+import ArmorOrganization from "../helpers/armor-organization.js";
 import { turnRestrictions } from "../helpers/crit-automation.js";
 import DiceHelpers from "../helpers/dice-helpers.js";
 import { GuardedDialogV2 as DialogV2 } from "../helpers/dialog-helpers.js";
@@ -31,6 +34,7 @@ import Flashback from "../helpers/flashback.js";
 import ForceChecks from "../helpers/force-checks.js";
 import ForceEffects from "../helpers/force-effects.js";
 import ForcePowers from "../helpers/force-powers.js";
+import GearOrganization from "../helpers/gear-organization.js";
 import { escapeHTML, loc } from "../helpers/html.js";
 import MedicalItems from "../helpers/medical-items.js";
 import Medicine from "../helpers/medicine.js";
@@ -38,8 +42,10 @@ import PcForms from "../helpers/pc-forms.js";
 import { shownStat } from "../helpers/shown-stat.js";
 import { STATUS, findStatusEffect, stackCount, strainTrack, temporaryStatusEffects } from "../helpers/status-effects.js";
 import TalentActions from "../helpers/talent-actions.js";
+import TalentOrganization from "../helpers/talent-organization.js";
 import TalentUses from "../helpers/talent-uses.js";
 import WeaponAmmo from "../helpers/weapon-ammo.js";
+import WeaponOrganization from "../helpers/weapon-organization.js";
 import SpecialAmmo from "./special-ammo.js";
 
 export const HUD_ID = "stylish-action-hud";
@@ -61,6 +67,9 @@ const OWN = new Set(CATEGORIES.map((category) => category.systemId));
 const DICE = ["proficiency", "ability", "boost", "force", "setback"];
 const SKILL_TABS = ["General", "Social", "Combat", "Knowledge", "Magic"];
 
+/** The sheet lists that can be sorted into tabs of the player's own. */
+const ORGANIZED = { weapon: WeaponOrganization, armour: ArmorOrganization, gear: GearOrganization, ability: AbilityOrganization };
+
 const L = "SWFFG.ActionHud";
 const t = (key, data) => (data ? game.i18n.format(`${L}.${key}`, data) : game.i18n.localize(`${L}.${key}`));
 const pilotText = (key, data) => (data ? game.i18n.format(`SWFFG.Pilot.${key}`, data) : game.i18n.localize(`SWFFG.Pilot.${key}`));
@@ -78,6 +87,31 @@ const pips = (kind, count) => `<i class="ffg-ah-die ${kind}"></i>`.repeat(Math.m
 /* -------------------------------------------- */
 
 /**
+ * The actor's items of a type as its sheet lists them: under the player's own tabs, or one group in the order they were
+ * dragged into. Always of the whole list: an item never dragged takes its place from where it stands in it.
+ * @returns {{name: string, isDefault: boolean, items: Item[]}[]}
+ */
+function sheetGroups(actor, type) {
+  const items = actor.items.filter((item) => item.type === type).sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name));
+  const { enabled, groups } = ORGANIZED[type].buildGroups(actor, items);
+  return enabled ? groups : [{ name: game.i18n.localize(`${ORGANIZED[type].LOC}.DefaultTab`), isDefault: true, items }];
+}
+
+/** Groups of rows as one list, each under its name. Groups of one name are one; a lone default group needs no name. */
+function underHeaders(groups, { always = false } = {}) {
+  const named = new Map();
+  for (const { name, isDefault, rows } of groups) {
+    if (!rows.length) continue;
+    const key = `${isDefault ? "default" : "tab"}:${name}`;
+    if (!named.has(key)) named.set(key, { name, isDefault, rows: [] });
+    named.get(key).rows.push(...rows);
+  }
+  const shown = [...named.values()];
+  const headers = always || shown.length > 1 || shown.some((group) => !group.isDefault);
+  return shown.flatMap(({ name, rows }) => (headers ? [header(name), ...rows] : rows));
+}
+
+/**
  * A row is what the module draws ({id, name, img | iconClass, cost, description, isExhausted, ...}) and `run`, what a
  * click does. They are built anew for each drawing and each click, so a click never acts on an old state.
  */
@@ -85,9 +119,9 @@ function attackRows(actor) {
   // as on the Character Pilot: what is in hand, or everything carried for adversaries and the empty-handed
   const carried = actor.items.filter((item) => item.type === "weapon" && item.system?.equippable?.carried !== false);
   const equipped = carried.filter((item) => item.system?.equippable?.equipped);
-  const weapons = actor.type === "character" && equipped.length ? equipped : carried;
+  const weapons = new Set(actor.type === "character" && equipped.length ? equipped : carried);
   const stopped = !!activeCombat() && CharacterPilot.enabled && turnRestrictions(actor).noAction && !CharacterPilot.turnState(actor).actionUsed;
-  return weapons.map((item) => {
+  const attack = (item) => {
     const crit = Number(shownStat(item.system.crit)) || 0;
     const ammo = WeaponAmmo.tracks(item) ? Number(WeaponAmmo.of(item)?.value) || 0 : null;
     const parts = [
@@ -106,7 +140,8 @@ function attackRows(actor) {
       ...meta(parts.filter(Boolean).join("")),
       run: () => CharacterPilot.act(actor, "attack", { itemId: item.id }),
     };
-  });
+  };
+  return underHeaders(sheetGroups(actor, "weapon").map(({ items, ...group }) => ({ ...group, rows: items.filter((item) => weapons.has(item)).map(attack) })));
 }
 
 /** The dice of a skill's own side: no difficulty, no target. */
@@ -212,11 +247,33 @@ function maneuverRows(actor) {
   return rows;
 }
 
+/** The rows of the Use tab as the sheet has their talents and abilities, when either list is organized there. */
+function organizedUse(actor, rows, talents) {
+  const abilities = AbilityOrganization.isEnabled(actor);
+  if (!talents.enabled && !abilities) return null;
+  const lists = [
+    ...(talents.enabled ? talents.groups.map((group) => ({ ...group, entries: group.talents })) : [{ name: game.i18n.localize("SWFFG.TalentOrganization.DefaultTab"), isDefault: true, entries: actor.talentList ?? [] }]),
+    ...sheetGroups(actor, "ability").map((group) => ({ ...group, entries: group.items })),
+  ];
+  const left = new Set(rows);
+  const groups = lists.map(({ name, isDefault, entries }) => ({
+    name,
+    isDefault,
+    rows: entries.flatMap((entry) => {
+      const found = [...left].filter((row) => plain(row.talent) === plain(entry.name));
+      found.forEach((row) => left.delete(row));
+      return found;
+    }),
+  }));
+  return underHeaders([...groups, { name: t("Other"), isDefault: true, rows: [...left] }]);
+}
+
 function talentTabs(actor) {
   const { blocked, noManeuver } = turnView(actor);
   const automated = TalentActions.entries(actor);
   const names = new Set(automated.map((entry) => plain(entry.talent)));
   const use = automated.map((entry) => ({
+    talent: entry.talent,
     id: rowId("ffg-talents", entry.key),
     name: escapeHTML(entry.label),
     tooltipName: escapeHTML(entry.label),
@@ -231,6 +288,7 @@ function talentTabs(actor) {
     use.push(header(pilotText("Sections.Talents")));
     for (const entry of limited) {
       use.push({
+        talent: entry.name,
         id: rowId("ffg-talents", `use:${entry.name}`),
         name: escapeHTML(entry.name),
         tooltipName: escapeHTML(entry.name),
@@ -242,7 +300,7 @@ function talentTabs(actor) {
     }
   }
   // every talent, to read and to send to chat
-  const all = (actor.talentList ?? []).map((talent, index) => ({
+  const card = (talent, index) => ({
     id: rowId("ffg-talents", `card:${index}:${talent.name}`),
     name: escapeHTML(talent.name),
     tooltipName: escapeHTML(talent.name),
@@ -250,9 +308,14 @@ function talentTabs(actor) {
     description: render(talent.description),
     ...meta(talent.isRanked && Number(talent.rank) > 0 ? badge(t("Rank", { rank: Number(talent.rank) })) : ""),
     run: () => actor.sheet?._itemDetailsToChat?.(talent.itemId, talent.name, !actor.items.get(talent.itemId)),
-  }));
+  });
+  const organized = TalentOrganization.buildGroups(actor, actor.talentList);
+  // `_index` is the talent's place in the unsorted list, so that a favorite keeps its row when the sheet is rearranged
+  const all = organized.enabled
+    ? underHeaders(organized.groups.map(({ name, isDefault, talents }) => ({ name, isDefault, rows: talents.map((talent) => card(talent, talent._index)) })))
+    : (actor.talentList ?? []).map(card);
   const items = {};
-  if (use.length) items.use = use;
+  if (use.length) items.use = organizedUse(actor, use.filter((row) => !row.isHeader), organized) ?? use;
   if (all.length) items.all = all;
   return { items, labels: { use: t("TalentTabs.Use"), all: t("TalentTabs.All") } };
 }
@@ -323,7 +386,8 @@ function gearRows(actor) {
   const { blocked, state, limits } = turnView(actor);
   const rows = [];
   const recovery = [];
-  for (const item of actor.items) {
+  const lists = { weapon: sheetGroups(actor, "weapon"), armour: sheetGroups(actor, "armour"), gear: sheetGroups(actor, "gear") };
+  for (const item of new Set([...lists.gear.flatMap((group) => group.items), ...actor.items])) {
     const kind = item.system?.equippable?.carried === false ? null : MedicalItems.kind(item);
     if (!kind || !MedicalItems.enabled(actor, kind)) continue;
     const count = Number(item.system?.quantity?.value) || 0;
@@ -375,12 +439,12 @@ function gearRows(actor) {
   }
   if (recovery.length) rows.push(header(pilotText("Sections.Recovery")), ...recovery);
 
-  const byName = (a, b) => a.name.localeCompare(b.name, game.i18n.lang);
-  const worn = actor.items.filter((item) => ["weapon", "armour"].includes(item.type) && item.system?.equippable?.carried !== false).sort(byName);
-  if (worn.length) rows.push(header(t("Equipment")));
-  for (const item of worn) {
+  // the sheet's own groups under our two names, the player's tabs after them
+  const listed = (groups, name, use, row) =>
+    underHeaders(groups.map((group) => ({ ...group, name: group.isDefault ? name : group.name, rows: group.items.filter((item) => item.system?.equippable?.carried !== false && use(item)).map(row) })), { always: true });
+  const worn = (item) => {
     const equipped = !!item.system.equippable?.equipped;
-    rows.push({
+    return {
       id: `${item.id}_equip`,
       name: escapeHTML(item.name),
       tooltipName: escapeHTML(item.name),
@@ -388,21 +452,22 @@ function gearRows(actor) {
       ...meta(badge(t(equipped ? "Equipped" : "Stowed"), equipped ? "on" : "")),
       // the two keys the sheet's toggle writes: equipping implies carrying
       run: () => item.update(equipped ? { "system.equippable.equipped": false } : { "system.equippable.equipped": true, "system.equippable.carried": true }),
-    });
-  }
-  const gear = actor.items.filter((item) => item.type === "gear" && item.system?.equippable?.carried !== false && !MedicalItems.kind(item)).sort(byName);
-  if (gear.length) rows.push(header(t("Items")));
-  for (const item of gear) {
+    };
+  };
+  const gear = (item) => {
     const count = Number(item.system?.quantity?.value) || 0;
-    rows.push({
+    return {
       id: `${item.id}_gear`,
       name: escapeHTML(item.name),
       tooltipName: escapeHTML(item.name),
       img: item.img,
       ...meta(count > 1 ? `<small>×${count}</small>` : ""),
       run: () => actor.sheet?._itemDetailsToChat?.(item.id, item.name),
-    });
-  }
+    };
+  };
+  // the two default groups first, so that Equipment is one list
+  const equipment = [...lists.weapon, ...lists.armour].sort((a, b) => !!b.isDefault - !!a.isDefault);
+  rows.push(...listed(equipment, t("Equipment"), () => true, worn), ...listed(lists.gear, t("Items"), (item) => !MedicalItems.kind(item), gear));
   return rows;
 }
 

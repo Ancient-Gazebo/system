@@ -5860,6 +5860,7 @@
   "SWFFG.ActionHud.Equipped": "Equipped",
   "SWFFG.ActionHud.Stowed": "Stowed",
   "SWFFG.ActionHud.Items": "Items",
+  "SWFFG.ActionHud.Other": "Other",
   "SWFFG.ActionHud.Waiting": "Waiting",
   "SWFFG.ActionHud.Gone": "That is no longer there.",
   "SWFFG.ActionHud.NotNow": "{name} cannot be used right now.",

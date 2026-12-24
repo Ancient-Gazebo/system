@@ -32,6 +32,9 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.14`
+* Stylish Action HUD: the action menu follows how a character's sheet is organized. Attacks, equipment, gear and talents are listed in the order they were dragged into on the sheet, and tabs made there show up as headings in the menu, in the same order. The Use list of talents is grouped the same way, with unique abilities after the talents.
+
 `6.0.13`
 * Fixed: with the Datapad theme, the Stylish Action HUD's menu could sit on top of the last party card instead of above the row. In some worlds the HUD has an old default position stored, which was taken for one somebody had chosen.
 

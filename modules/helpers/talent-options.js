@@ -166,9 +166,11 @@ export default class TalentOptions {
       powers();
       return options;
     }
-    // minions have no talents: only what the character they are checking may do to the check (False Trail)
+    // minions have no talents: only what the character they are checking may do to the check (False Trail), and
+    // what an ability has left on them (Poor Standing)
     if (actor.type === "minion") {
       TalentSpy.options({ app, actor, item, skill, add: (option) => add({ ...option, prefix: true }) });
+      powers();
       return options;
     }
 

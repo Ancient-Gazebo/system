@@ -28,6 +28,9 @@ import { skillKeyIn } from "../helpers/skill-keys.js";
 import SpecialAmmo from "../integrations/special-ammo.js";
 import { rollSpeaker } from "../helpers/roll-speaker.js";
 import WeaponAmmo from "../helpers/weapon-ammo.js";
+import DefensePrompt from "../helpers/defense-prompt.js";
+import AttackMinimum from "../helpers/attack-minimum.js";
+import DiceHelpers from "../helpers/dice-helpers.js";
 
 /**
  * The per-skill dice fields Active Effects write (ActorFFG.SKILL_DICE_FIELDS, without damage), which
@@ -141,6 +144,8 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
      * roll - changes the skill, not this pool, and the Roll button then used the status up without
      * its dice. {@link RollBuilderFFG#_syncSkillDice} adds the difference.
      */
+    /** The skill a check was rolled from on a sheet: one the GM set to face defence makes it an attack (helpers/attack-minimum.js). */
+    this._attackSkill = rollOptions?.attackSkill ?? null;
     this._statusSkill = rollOptions?.skillKey ?? this.profile?.skillKey ?? null;
     this._skillDice = this._readSkillDice();
   }
@@ -516,6 +521,9 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       if (SpecialAmmo.refuseRoll(this)) return;
       this._rolling = true;
       try {
+        // the targets' Dodge and the like, asked for each attack; a pool sent to players asks when one of them rolls it
+        const sentTo = html.find(".user-selection")?.[0]?.value;
+        if (!sentTo && !(await DefensePrompt.before(this))) return;
         await performRoll();
       } finally {
         this._rolling = false;
@@ -1051,6 +1059,11 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
     poolDiv.innerHTML = "";
     const pool = this._effectivePool();
     pool.renderPreview(poolDiv);
+    // the die an attack always has is not in the edited pool, but its box counts it, so clicks go on from there
+    const short = AttackMinimum.short(this.dicePool);
+    AttackMinimum.paint(poolDiv, short);
+    const box = html.find('.pool-value input[name="difficulty"]')[0];
+    if (box) box.value = short ? this.dicePool.minDifficulty : this.dicePool.difficulty;
     this._updateSimulationPreview(pool);
   }
 
@@ -1108,6 +1121,7 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       triumph:     this.dicePool.triumph,
       despair:     this.dicePool.despair,
       upgrades:    this.dicePool.upgrades,
+      minDifficulty: this.dicePool.minDifficulty,
     });
   }
 
@@ -1119,6 +1133,7 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
    * the two modes can be toggled back and forth freely.
    */
   _effectivePool({ echo = true, passed = true } = {}) {
+    this._readAttackMinimum();
     const ranks = this._appliedAdversaryRanks();
     const adversaryActive = this._adversaryMode && ranks > 0 && this._hasDifficultyDice();
     let pool = this.dicePool;
@@ -1135,7 +1150,24 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
     // pips and symbols Force powers and talents bring to a check with Force dice (helpers/force-effects.js)
     if (echo) pool = ForceEffects.layer(this, pool);
     // dice passed on to the next character to roll, out of combat (helpers/passed-dice.js)
-    return passed ? PassedDice.layer(this, pool) : pool;
+    if (passed) pool = PassedDice.layer(this, pool);
+    // the attack's one difficulty die, once everything that could lower the difficulty is in, on a copy
+    if (AttackMinimum.short(pool)) {
+      const source = pool.source;
+      if (pool === this.dicePool) pool = this._clonePool();
+      pool.source = source;
+      pool.difficulty = pool.minDifficulty - pool.challenge;
+    }
+    return pool;
+  }
+
+  /** Note on the pool whether this is an attack that needs a difficulty die: the targets may have changed. */
+  _readAttackMinimum() {
+    const item = this.roll.item;
+    // a bare skill check counts only as rolled from a sheet, not one a tool asks for (a roll request, a talent)
+    const attack = this._attackSkill || item?.type === "weapon" || item?.type === "shipweapon";
+    const kind = attack ? DiceHelpers.attackKind({ value: this._attackSkill ?? this.roll.skillName }, item) : null;
+    this.dicePool.minDifficulty = AttackMinimum.forAttack(kind, this._roller());
   }
 
   /**
@@ -1148,7 +1180,7 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
    * that point, which read as a difficulty die vanishing from the preview.
    */
   _hasDifficultyDice() {
-    return this.dicePool.difficulty > 0 || this.dicePool.challenge > 0;
+    return this.dicePool.difficulty > 0 || this.dicePool.challenge > 0 || this.dicePool.minDifficulty > 0;
   }
 
   /**

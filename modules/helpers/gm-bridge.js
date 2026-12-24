@@ -69,7 +69,7 @@ const APPLY_EVENT = "ffgApplyToTarget";
  * is allowed to modify.
  * @param {Actor} actor
  * @param {object} op
- * @param {"damage"|"crit"|"heal-crit"|"crit-attempt"|"medicine"|"kill-minion"|"destroy-ship"|"next-check"|"status"|"remove-status"|"remove-marker"|"vehicle-pilot"|"roll-costs"|"ion-item"|"improvised-broken"} op.type
+ * @param {"damage"|"crit"|"heal-crit"|"crit-attempt"|"medicine"|"kill-minion"|"destroy-ship"|"next-check"|"status"|"remove-status"|"remove-marker"|"vehicle-pilot"|"roll-costs"|"ion-item"|"improvised-broken"|"grant-maneuver"} op.type
  * @param {string} [op.path]    For "damage": the numeric system path to bump.
  * @param {number} [op.delta]   For "damage": the amount to add to the current value.
  * @param {{path: string, delta: number}[]} [op.deltas] For "damage": several paths to bump in a
@@ -81,6 +81,7 @@ const APPLY_EVENT = "ffgApplyToTarget";
  * @param {string[]} [op.itemIds] For "heal-crit": ids of the healed crit items to remove. Anything
  *   that is not a Critical Injury / Critical Damage item is ignored, so the socket cannot be used to
  *   delete arbitrary items off actors the sender does not own.
+ * @param {boolean} [op.withinLimit]  For "grant-maneuver": the turn's maneuver limit still applies (apps/character-pilot.js).
  * @param {boolean} [op.undone]  For "heal-crit": a talent replaced or cancelled the injury, it was never suffered
  *   (the Death Tracker takes its dot back, helpers/last-stand.js).
  * @param {string} [op.itemId]  For "crit-attempt": the crit item a failed Medicine check was made on.
@@ -160,6 +161,9 @@ async function performApply(actor, op) {
       if (op.caretaker) update["flags.starwarsffg.recovery.caretaker"] = encounter;
     }
     if (Object.keys(update).length) await actor.update(update);
+  } else if (op.type === "grant-maneuver") {
+    // looked up at call time: the Pilot imports this file
+    await game.ffg.CharacterPilot?.grantManeuver(actor, { withinLimit: !!op.withinLimit });
   } else if (op.type === "kill-minion") {
     await killMinion(actor);
   } else if (op.type === "destroy-ship") {

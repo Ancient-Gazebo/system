@@ -32,6 +32,38 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.9`
+* Signature abilities can be used from their card on the Talents tab, or from the Character Pilot on your turn. Use asks for the skill when there is a choice, opens the check with the right difficulty, boost and setback, and once it is rolled spends the Destiny Points and counts the use. The card shows how many uses are left this session; a GM can right-click it for Give a Use Back.
+* The chat card of a used ability has its base text and every learned upgrade as chips to open, and buttons for its effects (part of Talent Automation). Applied effects can be ended from the card, and otherwise last as long as the ability says.
+  * Effects on checks: difficulty, upgrades, boost and setback for the user, allies or foes, or a tick box in the roll dialog where the table has to decide whether it applies (Calling In A Favor, On the Hunt, Prophecy, My City...).
+  * Changing dice already rolled: Unmatched Calibration, Fortune, Destiny and Tradecraft pick the dice from the card and post the changed check. Adjacent faces are left to the table.
+  * Damage and Criticals: The Bigger They Are ignores soak, Unmatched Protection halves hits, Peerless Interception adds to Parry and Reflect, Finish the Job adds damage, The Harder They Fall opens the Critical roller by itself, Unexpected Demise takes a rival out, and Deadly Crescendo and Unmatched Survivability change the Critical roll.
+  * Also: Much to Learn lends a talent, Unmatched Ingenuity puts a quality on an item, Unmatched Mobility gives the Pilot its maneuvers, Last One Standing removes the minions, Rousing Oratory heals strain and fills up minion groups, and duels warn when somebody breaks them.
+  * Attacks with a ship weapon count them too: Full Salvo's added difficulty, Violent Consequences, and the duel warnings of This One is Mine.
+* Fixed: clicking a signature ability's card also opened the ability's own window.
+* The Force tab lists the character's Active Powers: every effect they keep up on anybody and the dice committed to it, each with an End button. It works when the chat card is buried or deleted. Ending a conjured item removes it and takes back its die; so does deleting the item from the Combat or Gear tab.
+* Conjure: a weapon takes one quality for each activation of Protective Weapon and Dangerous Weapon, and no more can be ticked. Upgrades activated after the item was made are added with Improve Conjured Item, and Strength is divided among the objects conjured.
+* Fixed: Force power upgrades that are not repeatable could be activated several times on one roll by a GM. They are now once per roll for everybody, and dice cannot be committed twice to the same upgrade. A GM may still go past a limit per round, encounter or session.
+* Fixed: one roll of a two-sided power (Heal / Harm, Battle Meditation, Imbue / Exhaust, Protect / Unleash, Valor / Horrify) could be used for both sides. Imbue / Exhaust's Transference still allows it.
+* Fixed: some upgrades had the wrong repeat rule: Endure's Magnitude (Improved) is not repeatable; Range of Influence and Sense, Seek's Magnitude and Strength, Heal / Harm's Duration, Imbue / Exhaust's Duration (Improved) and Suppress's Total Suppression are.
+* Fixed: Burst of Speed's Mastery did not end with the dice committed to it, Endure could ignore Criticals above the character's Brawn, and Imbue / Exhaust accepted a skill not linked to the chosen characteristic.
+* A difficulty die showing two threats is no longer called "1 threats" (also in German, Portuguese and Ukrainian).
+* New: Dodge is asked for on each attack. When a personal weapon attack is rolled at someone with Dodge, Coordination Dodge or Unnatural Reflexes, their player (or the GM) gets a window to use it before the dice are rolled. The strain or Destiny Point is paid and the pool adjusted by itself. The attacker can press Roll Now instead of waiting. Can be switched off under Table Tools (Ask for Dodge on Each Attack).
+* The Character Pilot has a Grant Maneuver button, for when a talent, a spent result or the GM gives an extra one. A granted maneuver does not count against the limit, can be taken outside the character's turn, and is gone at the end of the round.
+* Spend Results: Free Maneuver and Opponent's Free Maneuver add the maneuver to the Character Pilot in combat.
+* Talents and abilities sent to chat have a Use button that runs their automation, or marks a once per session / encounter / round talent used. The same is on the character sheet as a bolt on the talent's row and as Use Talent in its right-click menu.
+* New: characters can send each other Glass. The paper plane on the sheet's Glass box asks who gets it, how much, and for an optional note. The money moves at once, without the other player having to accept, and a chat card only the two players and the GM can see records it. It works with no GM online as long as the other player is. Any other currency the GM has set up has the same button.
+* New house rule (Table Tools, Minimum Attack Difficulty): an attack on a targeted character, adversary or vehicle always has at least one difficulty die, whatever lowers it. A die upgraded to a challenge die counts, and upgrades such as Adversary and Dodge upgrade that die.
+* Fixed: an open character sheet could put an old Glass balance back. Money that arrived just before another field was changed, or before the sheet was closed, could be lost.
+* The Character Pilot opens from a button in the character sheet's title bar, and from a key once one is assigned in Configure Controls.
+* Swing 'Em Right Round: anyone defeated or unconscious can be picked up for one maneuver and no check, nemeses included. The offer after a hit that takes someone down covers them too.
+* Fixed: a boost passed to the next ally was lost when that initiative slot was never claimed, which is common for NPCs. It now waits for the next character of that side to act, over the end of the round too, and reaches an NPC that rolls without claiming the slot. Spending after the turn was already ended no longer skips the ally whose turn it is.
+* Fixed: Monk's Combat Details threw an error, and skipped its round markers and sounds, on turns whose initiative slot has no token.
+* New: Update NPC Items (Configure Settings, GM only) brings the items of older NPCs up to date. Cybernetics, gear, talents, attachments, weapons and armour get the modifiers of their current version, qualities such as Accurate and Defensive take effect, cybernetics are installed, and armour gives its soak and defence.
+  * The numbers on every sheet stay as they are, and on tokens already on the map: what an item now adds is taken out of the number stored underneath. Any number can be let go instead (Let It Become ...).
+  * Everything is listed first, per NPC and per change, and each change can be left out. Modifiers and qualities an NPC's item already has are never touched. An NPC whose numbers do not come out as planned is put back, and every update can be undone.
+  * Left for the GM to tick: equipping carried gear and weapons, and adding qualities the current version has and the NPC's copy does not.
+
 `6.0.8`
 * Signature abilities on the Talents tab are cards like the Force powers': each folds open to its text, shows what using it takes with the
   learned upgrades counted in (action, Destiny Points, check, uses per session), and has its upgrades as chips that open their text and can

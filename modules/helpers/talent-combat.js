@@ -54,6 +54,7 @@ import PcAbilities from "./pc-abilities.js";
 import TalentMystic from "./talent-mystic.js";
 import ForceEffects from "./force-effects.js";
 import ForceTalents from "./force-talents.js";
+import SignatureRules from "./signature-rules.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { NEXT_CHECK, findStatusEffect, strainTrack } from "./status-effects.js";
 import { activeCombat } from "./combat-turns.js";
@@ -93,7 +94,7 @@ export const slug = (name) => String(name ?? "").toLowerCase().replace(/[^a-z0-9
 const t = (key, data) => (data ? game.i18n.format(`SWFFG.TalentCombat.${key}`, data) : game.i18n.localize(`SWFFG.TalentCombat.${key}`));
 
 /** @returns {?("ranged"|"melee")} */
-function skillKind(skill) {
+export function skillKind(skill) {
   const key = normalize(skill);
   if (["rangedlight", "rangedheavy", "gunnery"].includes(key)) return "ranged";
   if (["melee", "brawl", "lightsaber"].includes(key)) return "melee";
@@ -281,29 +282,7 @@ export default class TalentCombat {
     try {
       if (!(this.enabled || ForceEffects.enabled) || !actor) return null;
       const targets = targetsOf(actor);
-      const out = {
-        attackerUuid: actor.uuid,
-        targets: targets.map((token) => token.document?.uuid).filter(Boolean),
-        upgrade: 0,
-        upgradeDifficulty: 0,
-        downgrade: 0,
-        failure: 0,
-        boost: 0,
-        defence: 0,
-        lowBlow: 0,
-        hotSwap: null,
-        finishTheFight: null,
-        damage: 0,
-        damageFrom: [],
-        persistent: null,
-        pierce: 0,
-        pierceFrom: [],
-        dodges: [],
-        consumeTargets: [],
-        consumeOwn: [],
-        lines: [],
-        warnings: [],
-      };
+      const out = this._blankExtras(actor, targets);
       const weapon = item?.type === "weapon" ? item : null;
 
       const kind = weapon ? skillKind(weapon.system?.skill?.value ?? weapon.system?.skill) : null;
@@ -324,11 +303,59 @@ export default class TalentCombat {
       }
       // what Force powers and committed dice have put on those involved (helpers/force-effects.js)
       ForceEffects.situation(actor, weapon, kind, targets, skill, out);
+      // signature abilities' duels and Unmatched Vigilance (helpers/signature-rules.js)
+      if (this.enabled) SignatureRules.situation(actor, weapon, targets, out);
 
       const empty = !ForceEffects.anything(out) && !TalentTactics.anything(out) && !TalentMystic.anything(out) && !out.testOfMettle && !out.upgrade && !out.upgradeDifficulty && !out.downgrade && !out.failure && !out.boost && !out.defence && !out.lowBlow && !out.hotSwap && !out.finishTheFight && !out.damage && !out.persistent && !out.pierce && !out.dodges.length && !out.consumeTargets.length && !out.consumeOwn.length && !out.lines.length && !out.warnings.length;
       return empty ? null : out;
     } catch (err) {
       CONFIG.logger?.warn?.("Talent Automation: could not read the talents around a check", err);
+      return null;
+    }
+  }
+
+  static _blankExtras(actor, targets) {
+    return {
+      attackerUuid: actor.uuid,
+      targets: targets.map((token) => token.document?.uuid).filter(Boolean),
+      upgrade: 0,
+      upgradeDifficulty: 0,
+      downgrade: 0,
+      failure: 0,
+      boost: 0,
+      defence: 0,
+      lowBlow: 0,
+      hotSwap: null,
+      finishTheFight: null,
+      damage: 0,
+      damageFrom: [],
+      persistent: null,
+      pierce: 0,
+      pierceFrom: [],
+      dodges: [],
+      consumeTargets: [],
+      consumeOwn: [],
+      lines: [],
+      warnings: [],
+    };
+  }
+
+  /**
+   * The same for a ship weapon fired by a crew member, whose pool the vehicle's sheet builds itself: what signature
+   * abilities do to it (Full Salvo's further attacks, Ignore Defenses, Violent Consequences, a duel between ships). The
+   * talents are about personal weapons and stay out of it.
+   * @returns {?object} the extras, or null when nothing applies
+   */
+  static gunnery(gunner, weapon, skillName) {
+    try {
+      if (!this.enabled || !gunner || !weapon) return null;
+      const targets = targetsOf(gunner).filter((token) => token.actor.uuid !== weapon.actor?.uuid);
+      const out = this._blankExtras(gunner, targets);
+      ForceEffects.situation(gunner, weapon, "ranged", targets, normalize(skillName), out, (effect) => effect.flags?.starwarsffg?.signatureFx);
+      SignatureRules.situation(gunner, weapon, targets, out);
+      return out.lines.length || out.warnings.length ? out : null;
+    } catch (err) {
+      CONFIG.logger?.warn?.("Talent Automation: could not read the abilities around a ship weapon", err);
       return null;
     }
   }
@@ -460,6 +487,7 @@ export default class TalentCombat {
    */
   static applyExtras(pool, extras) {
     if (!extras) return;
+    ForceEffects.applyDifficulty(pool, extras);
     if (extras.boost) pool.boost += extras.boost;
     if (extras.failure) pool.failure = (Number(pool.failure) || 0) + extras.failure;
     if (extras.upgrade) pool.upgrade(extras.upgrade);
@@ -556,7 +584,8 @@ export default class TalentCombat {
       const target = await fromUuid(dodge.actorUuid).catch(() => null);
       if (!target) continue;
       await applyToTargetActor(target, { type: "remove-marker", key: MARK.dodge });
-      lines.push(t("Done.Dodge", { name: dodge.name }));
+      // one made at the prompt was announced when it was paid for (helpers/defense-prompt.js)
+      if (!dodge.asked) lines.push(t("Done.Dodge", { name: dodge.name }));
       if (!hit && attacker && talentRanks(target, "Tactical Dodge") > 0 && dodge.count > 0) {
         await applyToTargetActor(target, {
           type: "status",

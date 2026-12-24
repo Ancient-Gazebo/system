@@ -51,6 +51,7 @@ import TalentMystic from "../helpers/talent-mystic.js";
 import ForceEffects from "../helpers/force-effects.js";
 import TalentAttacks from "../helpers/talent-attacks.js";
 import CharacteristicAbilities from "../helpers/characteristic-abilities.js";
+import SignatureRules from "../helpers/signature-rules.js";
 import PcForms from "../helpers/pc-forms.js";
 import Flashback from "../helpers/flashback.js";
 import VehiclePilot from "./vehicle-pilot.js";
@@ -146,6 +147,11 @@ export default class CharacterPilot extends ApplicationV2 {
     return game.settings.get("starwarsffg", "enableCharacterPilot");
   }
 
+  /** Whether this user may run the actor from the panel. */
+  static canPilot(actor) {
+    return canPilot(actor);
+  }
+
   /**
    * Open the panel, optionally on a specific actor.
    * @param {?Actor} [actor]
@@ -156,6 +162,21 @@ export default class CharacterPilot extends ApplicationV2 {
     else if (canPilot(actor)) this.instance.actorUuid = actor.uuid;
     this.instance.render({ force: true });
     return this.instance;
+  }
+
+  /** A key for the panel, assigned by whoever wants one: open it on the character in hand, or close it. Call at init. */
+  static registerKeybinding() {
+    game.keybindings.register("starwarsffg", "characterPilot", {
+      name: "SWFFG.Pilot.Keybinding",
+      hint: "SWFFG.Pilot.KeybindingHint",
+      editable: [],
+      onDown: () => {
+        if (!this.enabled) return false;
+        if (this.instance?.rendered) this.instance.close();
+        else this.open(preferredActor());
+        return true;
+      },
+    });
   }
 
   static refresh() {
@@ -187,8 +208,8 @@ export default class CharacterPilot extends ApplicationV2 {
 
   static maxManeuvers(actor) {
     const stored = Math.trunc(Number(actor.getFlag("starwarsffg", FLAG)?.maxManeuvers));
-    // Agility's special ability: three maneuvers this round
-    return Math.max(Number.isFinite(stored) && stored >= DEFAULT_MAX_MANEUVERS ? stored : DEFAULT_MAX_MANEUVERS, CharacteristicAbilities.maxManeuvers(actor));
+    // Agility's special ability and Unmatched Mobility: three maneuvers
+    return Math.max(Number.isFinite(stored) && stored >= DEFAULT_MAX_MANEUVERS ? stored : DEFAULT_MAX_MANEUVERS, CharacteristicAbilities.maxManeuvers(actor), SignatureRules.maneuvers(actor).max);
   }
 
   /**
@@ -212,9 +233,9 @@ export default class CharacterPilot extends ApplicationV2 {
     };
   }
 
-  /** The free maneuver: one, unless a critical injury has taken it away. */
+  /** The free maneuver: one, unless a critical injury has taken it away, and those of Unmatched Mobility. */
   static freeManeuvers(actor) {
-    return turnRestrictions(actor).noFreeManeuver ? 0 : 1;
+    return (turnRestrictions(actor).noFreeManeuver ? 0 : 1) + SignatureRules.maneuvers(actor).free;
   }
 
   /** The most maneuvers this turn may hold: the character's limit, or less for a critical injury. */
@@ -236,6 +257,52 @@ export default class CharacterPilot extends ApplicationV2 {
     return false;
   }
 
+  /** Whether this turn already holds as many maneuvers as the character's limit allows, spent or not. */
+  static atManeuverLimit(actor) {
+    return this.capacity(actor, this.turnState(actor)) >= this.maneuverLimit(actor);
+  }
+
+  /** What a granted maneuver is tied to: it is gone with the round it was granted in. */
+  static _grantKey() {
+    const combat = activeCombat();
+    return combat ? `${combat.id}:${combat.round}` : FREE_KEY;
+  }
+
+  /**
+   * Maneuvers granted on top of the turn's own (`flags.starwarsffg.pilot.granted`): an ally's talent, a spent result, the
+   * GM's call. They may be taken outside the character's turn and do not count against its limit.
+   * @returns {number} how many are left
+   */
+  static grantedManeuvers(actor) {
+    const stored = actor?.getFlag("starwarsffg", FLAG)?.granted;
+    return stored?.key === this._grantKey() ? Math.max(0, Math.trunc(Number(stored.count)) || 0) : 0;
+  }
+
+  static async _setGranted(actor, count) {
+    await actor.setFlag("starwarsffg", FLAG, { granted: { key: this._grantKey(), count: Math.max(0, count) } });
+  }
+
+  /**
+   * Grant one maneuver.
+   * @param {Actor} actor
+   * @param {object} [options]
+   * @param {boolean} [options.withinLimit]  on the character's own turn, one of the turn's own maneuvers at no cost (the
+   *   Free Maneuver of spent advantage, which keeps to the limit) instead of one on top of them
+   */
+  static async grantManeuver(actor, { withinLimit = false } = {}) {
+    if (withinLimit && activeCombat() && isActorsTurn(actor) && !this.atManeuverLimit(actor)) {
+      const state = this.turnState(actor);
+      state.extraManeuvers += 1;
+      return this.saveTurn(actor, state);
+    }
+    return this._setGranted(actor, this.grantedManeuvers(actor) + 1);
+  }
+
+  /** Whether the character may take a maneuver now: on its turn, or at any time with one granted. Warns otherwise. */
+  static canManeuver(actor) {
+    return this.grantedManeuvers(actor) > 0 || this.canAct(actor);
+  }
+
   static async saveTurn(actor, state) {
     await actor.setFlag("starwarsffg", FLAG, { turn: state });
   }
@@ -249,14 +316,19 @@ export default class CharacterPilot extends ApplicationV2 {
 
   /** Spend one maneuver. @returns {Promise<boolean>} whether there was one to spend */
   static async spendManeuver(actor) {
-    if (!this.canAct(actor)) return false;
+    if (!this.canManeuver(actor)) return false;
     const state = this.turnState(actor);
-    if (state.maneuversUsed >= this.capacity(actor, state)) {
+    const granted = this.grantedManeuvers(actor);
+    // the turn's own first; a granted one is all there is outside the character's turn
+    if ((!activeCombat() || isActorsTurn(actor)) && state.maneuversUsed < this.capacity(actor, state)) {
+      state.maneuversUsed += 1;
+      await this.saveTurn(actor, state);
+    } else if (granted) {
+      await this._setGranted(actor, granted - 1);
+    } else {
       ui.notifications.warn(game.i18n.localize("SWFFG.Pilot.Errors.NoManeuver"));
       return false;
     }
-    state.maneuversUsed += 1;
-    await this.saveTurn(actor, state);
     // Reach For the Sky: a maneuver costs the marked character 1 strain (helpers/talent-tactics.js)
     await TalentTactics.onManeuver(actor).catch((err) => CONFIG.logger?.warn?.("Reach For the Sky failed", err));
     // Strength of the Ancients: every maneuver of the large form costs 1 strain (helpers/pc-forms.js)
@@ -325,6 +397,22 @@ export default class CharacterPilot extends ApplicationV2 {
         return weapon.update(update);
       }
     }
+  }
+
+  /**
+   * Use an automated talent (helpers/talent-actions.js) with the turn's bookkeeping: from the panel, the sheet or a card
+   * in chat. With the Pilot switched off there is none to keep.
+   * @param {Actor} actor
+   * @param {string} key
+   */
+  static async runTalent(actor, key) {
+    const entry = TalentActions.entries(actor).find((candidate) => candidate.key === key);
+    if (!entry) return;
+    if (!this.enabled) return TalentActions.run(actor, entry.key, {});
+    // an action or maneuver waits for the character's turn; the action is marked when the check is rolled
+    if (entry.action && !(this.canAct(actor) && this.mayTakeAction(actor))) return;
+    if (entry.maneuver && !this.canManeuver(actor)) return;
+    return TalentActions.run(actor, entry.key, { spendManeuver: () => this.spendManeuver(actor), spendAction: () => this.spendAction(actor) });
   }
 
   /** Mark the action as used. Never blocks: the roll it accompanies has usually already been made. */
@@ -409,6 +497,9 @@ export default class CharacterPilot extends ApplicationV2 {
     const strainKey = strainTrack(actor, true);
     const strain = strainKey ? actor.system.stats[strainKey] : null;
     const blocked = !!combat && !ownTurn;
+    const granted = CharacterPilot.grantedManeuvers(actor);
+    // a granted maneuver may be taken outside the turn
+    const noManeuver = blocked && !granted;
 
     const button = (action, label, icon, { disabled = false, active = false, data = "" } = {}) =>
       `<button type="button" data-pilot="${action}" ${data} class="${active ? "active" : ""}" ${disabled ? "disabled" : ""}><i class="${icon}"></i><span>${escapeHTML(label)}</span></button>`;
@@ -547,7 +638,7 @@ export default class CharacterPilot extends ApplicationV2 {
         <div class="ffg-pilot-grid">${automated
           .map((entry) =>
             button("talent-action", entry.used ? `${entry.label} (${t("Talents.Used")})` : entry.label, entry.used ? "fa-solid fa-hourglass-end" : entry.icon, {
-              disabled: blocked && (entry.action || entry.maneuver),
+              disabled: (blocked && entry.action) || (noManeuver && entry.maneuver),
               active: !!entry.active,
               data: `data-key="${escapeHTML(entry.key)}" data-tooltip="${escapeHTML(entry.tooltip ?? "")}"`,
             })
@@ -599,7 +690,7 @@ export default class CharacterPilot extends ApplicationV2 {
 
       <section class="ffg-pilot-state">
         <div class="ffg-pilot-stat ${state.actionUsed ? "spent" : "ready"}"><span>${loc("SWFFG.Pilot.Action")}</span><strong>${loc(state.actionUsed ? "SWFFG.Pilot.Used" : "SWFFG.Pilot.Available")}</strong></div>
-        <div class="ffg-pilot-stat ${state.maneuversUsed < capacity ? "ready" : "spent"}"><span>${loc("SWFFG.Pilot.Maneuvers")}</span><strong>${state.maneuversUsed} / ${capacity}</strong><small>${loc("SWFFG.Pilot.Limit", { max })}</small></div>
+        <div class="ffg-pilot-stat ${granted || state.maneuversUsed < capacity ? "ready" : "spent"}"><span>${loc("SWFFG.Pilot.Maneuvers")}</span><strong>${state.maneuversUsed} / ${capacity}</strong><small>${loc("SWFFG.Pilot.Limit", { max })}</small>${granted ? `<small class="ffg-pilot-granted">${loc("SWFFG.Pilot.Granted", { count: granted })}</small>` : ""}</div>
         <div class="ffg-pilot-stat"><span>${loc(strainKey === "wounds" ? "SWFFG.Wounds" : "SWFFG.Strain")}</span><strong>${strain ? `${Number(strain.value) || 0} / ${Number(strain.max) || 0}` : "&mdash;"}</strong></div>
       </section>
 
@@ -609,6 +700,7 @@ export default class CharacterPilot extends ApplicationV2 {
           ${button("toggle-action", t(state.actionUsed ? "Turn.RestoreAction" : "Turn.UseAction"), "fa-solid fa-burst", { disabled: blocked || (!state.actionUsed && limits.noAction) })}
           ${button("convert-action", t("Turn.ActionToManeuver"), "fa-solid fa-arrow-right-arrow-left", { disabled: blocked || state.actionUsed || capacity >= max || limits.noAction })}
           ${button("extra-maneuver", t(strainKey === "wounds" ? "Turn.ExtraManeuverWounds" : "Turn.ExtraManeuver", { cost: PcForms.extraManeuverStrain(actor, EXTRA_MANEUVER_STRAIN) }), "fa-solid fa-forward", { disabled: blocked || capacity >= max || !strain || limits.noStrainManeuver })}
+          ${button("grant-maneuver", t("Turn.GrantManeuver"), "fa-solid fa-gift", { data: `data-tooltip="${loc("SWFFG.Pilot.Turn.GrantManeuverHint")}"` })}
           ${button("reset-turn", t("Turn.Reset"), "fa-solid fa-rotate-left")}
           ${Flashback.mayUse(actor) ? button("flashback", game.i18n.localize("SWFFG.Flashback.Button"), "fa-solid fa-clock-rotate-left", { data: `data-tooltip="${loc("SWFFG.Flashback.Hint")}"` }) : ""}
         </div>
@@ -617,13 +709,13 @@ export default class CharacterPilot extends ApplicationV2 {
       <section class="ffg-pilot-section">
         <h3><i class="fa-solid fa-person-running"></i> ${loc("SWFFG.Pilot.Sections.Maneuvers")}</h3>
         <div class="ffg-pilot-grid three">
-          ${button("aim", t("Maneuver.Aim"), "fa-solid fa-crosshairs", { disabled: blocked })}
-          ${button("guarded", t("Maneuver.GuardedStance"), "fa-solid fa-shield-halved", { disabled: blocked || guarded, active: guarded })}
-          ${button("cover", t(cover ? "Maneuver.LeaveCover" : "Maneuver.TakeCover"), "fa-solid fa-shield", { disabled: blocked && !cover, active: cover })}
-          ${button("stand-up", t("Maneuver.StandUp"), "fa-solid fa-person", { disabled: blocked || !prone })}
-          ${button("assist", t("Maneuver.Assist"), "fa-solid fa-handshake-angle", { disabled: blocked })}
-          ${button("move", t("Maneuver.Move"), "fa-solid fa-person-walking", { disabled: blocked })}
-          ${button("gear", t("Maneuver.Gear"), "fa-solid fa-gun", { disabled: blocked })}
+          ${button("aim", t("Maneuver.Aim"), "fa-solid fa-crosshairs", { disabled: noManeuver })}
+          ${button("guarded", t("Maneuver.GuardedStance"), "fa-solid fa-shield-halved", { disabled: noManeuver || guarded, active: guarded })}
+          ${button("cover", t(cover ? "Maneuver.LeaveCover" : "Maneuver.TakeCover"), "fa-solid fa-shield", { disabled: noManeuver && !cover, active: cover })}
+          ${button("stand-up", t("Maneuver.StandUp"), "fa-solid fa-person", { disabled: noManeuver || !prone })}
+          ${button("assist", t("Maneuver.Assist"), "fa-solid fa-handshake-angle", { disabled: noManeuver })}
+          ${button("move", t("Maneuver.Move"), "fa-solid fa-person-walking", { disabled: noManeuver })}
+          ${button("gear", t("Maneuver.Gear"), "fa-solid fa-gun", { disabled: noManeuver })}
         </div>
       </section>
 
@@ -714,14 +806,7 @@ export default class CharacterPilot extends ApplicationV2 {
     const Pilot = CharacterPilot;
     if (action.startsWith("vehicle-")) return VehiclePilot.onAction(action, data, actor);
     if (action === "use-talent") return TalentUses.use(actor, data.talent);
-    if (action === "talent-action") {
-      const entry = TalentActions.entries(actor).find((candidate) => candidate.key === data.key);
-      if (!entry) return;
-      // an action or maneuver waits for the character's turn; the action is marked when the check is rolled
-      if ((entry.action || entry.maneuver) && !Pilot.canAct(actor)) return;
-      if (entry.action && !Pilot.mayTakeAction(actor)) return;
-      return TalentActions.run(actor, entry.key, { spendManeuver: () => Pilot.spendManeuver(actor), spendAction: () => Pilot.spendAction(actor) });
-    }
+    if (action === "talent-action") return Pilot.runTalent(actor, data.key);
 
     switch (action) {
       case "sheet":
@@ -790,8 +875,12 @@ export default class CharacterPilot extends ApplicationV2 {
       case "reset-turn": {
         const combat = activeCombat();
         const key = combat ? (isActorsTurn(actor, combat) ? turnKey(combat) : Pilot.turnState(actor).key) : FREE_KEY;
+        await Pilot._setGranted(actor, 0);
         return Pilot.saveTurn(actor, { key, actionUsed: false, actionConverted: false, maneuversUsed: 0, extraManeuvers: 0 });
       }
+
+      case "grant-maneuver":
+        return Pilot.grantManeuver(actor);
 
       case "aim":
       case "guarded":
@@ -800,7 +889,7 @@ export default class CharacterPilot extends ApplicationV2 {
       case "move":
       case "assist":
       case "gear":
-        return Pilot.performManeuver(actor, action, { pay: () => Pilot.spendManeuver(actor), ready: () => Pilot.canAct(actor) });
+        return Pilot.performManeuver(actor, action, { pay: () => Pilot.spendManeuver(actor), ready: () => Pilot.canManeuver(actor) });
 
       case "attack": {
         const item = actor.items.get(data.itemId);

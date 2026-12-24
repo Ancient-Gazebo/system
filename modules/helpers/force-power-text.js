@@ -75,8 +75,9 @@ function costsIn(sentence) {
   const out = [];
   for (const match of sentence.matchAll(POINTS)) out.push({ at: match.index, points: amount(match[2]), dice: 0, more: /more|additional|any number/i.test(match[1] ?? "") });
   for (const match of sentence.matchAll(DICE)) {
-    const variable = /more|number of/i.test(match[1] ?? "");
-    out.push({ at: match.index, points: 0, dice: amount(match[2]), variable, more: /additional/i.test(match[1] ?? "") });
+    // "additional [FO]" is any number of them; "one additional [FO]" is one, once
+    const variable = /more|number of|^additional/i.test(match[1] ?? "");
+    out.push({ at: match.index, points: 0, dice: amount(match[2]), variable, more: /(?<!one )additional/i.test(match[1] ?? "") });
   }
   out.sort((a, b) => a.at - b.at);
   const strain = Number(STRAIN.exec(sentence)?.[1]) || 0;
@@ -169,6 +170,57 @@ export function parsePower(html) {
   if (options.length === 1) options[0].card = options[0].text = lines.join("\n");
   const group = options.some((option) => option.points || option.strain || option.destiny) ? "spend" : options.length ? "commit" : "passive";
   return { lines, group, options };
+}
+
+/** "Battle Meditation (Respec)" -> "battlemeditation", "Protect_Unleash" -> "protectunleash". */
+export const powerKind = (name) => plain(String(name ?? "").replace(/\((?:re)?spec\w*\)|basic power/gi, ""));
+const plain = (value) => String(value ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/**
+ * Whether an upgrade may be activated several times on one check, where its text does not say so but the reSpecialized
+ * rules' design documents do ("Repeatable" / "Non-Repeatable" on every upgrade), by power and upgrade name.
+ */
+const REPEATS = {
+  endure: { magnitudeimproved: false },
+  healharm: { duration: true },
+  imbueexhaust: { durationimproved: true },
+  influence: { range: true },
+  seek: { magnitude: true, strength: true },
+  sense: { range: true },
+  suppress: { totalsuppression: true },
+};
+
+/**
+ * What a power's texts leave unsaid about repeating an upgrade. The books' own powers never mention it in their short
+ * texts: their Range, Magnitude and Strength may be activated several times.
+ * @param {string} power
+ * @param {string} name     the upgrade's
+ * @param {string} text     the upgrade's
+ * @param {boolean} silent  no text of this power says "multiple times"
+ * @returns {?boolean} null: what the text itself says stands
+ */
+export function repeatRule(power, name, text, silent) {
+  const upgrade = plain(name);
+  const known = REPEATS[powerKind(power)]?.[upgrade];
+  if (known !== undefined) return known;
+  const stock = (silent && !/\((?:re)?spec/i.test(power)) || /upgrades? purchased/i.test(text);
+  return stock && /^(?:range|magnitude|strength)/.test(upgrade) ? true : null;
+}
+
+/** Powers with two sides, one of which a single power check is about. */
+const SIDES = {
+  battlemeditation: ["unify", "isolate"],
+  ebbflow: ["ebb", "flow"],
+  healharm: ["heal", "harm"],
+  imbueexhaust: ["imbue", "exhaust"],
+  protectunleash: ["protect", "unleash"],
+  valorhorrify: ["valor", "horrify"],
+};
+
+/** The side of its power an option's label names ("Heal"), or null. */
+export function sideOf(power, label) {
+  const side = plain(label);
+  return SIDES[powerKind(power)]?.includes(side) ? side : null;
 }
 
 /** Words of an option's text that only the pips of one side answer to. */

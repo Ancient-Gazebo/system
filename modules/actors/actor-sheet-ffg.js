@@ -13,6 +13,7 @@ import ActorHelpers, {logDate, purchaseCost, xpLogEarn, xpLogSpend} from "../hel
 import TalentTree from "../helpers/talent-tree.js";
 import ItemHelpers from "../helpers/item-helpers.js";
 import StackHelpers from "../helpers/stack-helpers.js";
+import SendCurrency from "../helpers/send-currency.js";
 import EmbeddedItemHelpers from "../helpers/embeddeditem-helpers.js";
 import EffectHelpers from "../helpers/effects.js";
 import TalentOrganization from "../helpers/talent-organization.js";
@@ -25,6 +26,7 @@ import RollProfiles from "../helpers/roll-profiles.js";
 import StrainRecovery from "../helpers/strain-recovery.js";
 import Medicine from "../helpers/medicine.js";
 import AttackModifiers from "../helpers/attack-modifiers.js";
+import TalentCombat from "../helpers/talent-combat.js";
 import {
   change_role,
   deregister_crew,
@@ -51,10 +53,12 @@ import { GuardedDialogV2 as DialogV2 } from "../helpers/dialog-helpers.js";
 import { toggleSuppressed } from "../helpers/crit-automation.js";
 import SpecialAmmo from "../integrations/special-ammo.js";
 import { rollSpeaker } from "../helpers/roll-speaker.js";
+import AttackMinimum from "../helpers/attack-minimum.js";
 import CreatureSize from "../helpers/creature-size.js";
 import { skillKeyIn } from "../helpers/skill-keys.js";
 import CareerPowers from "../helpers/career-powers.js";
 import ForcePowers from "../helpers/force-powers.js";
+import TalentCards from "../helpers/talent-cards.js";
 import SignatureAbilities from "../helpers/signature-abilities.js";
 
 export class ActorSheetFFG extends FFGActorSheet {
@@ -547,6 +551,8 @@ export class ActorSheetFFG extends FFGActorSheet {
             name: `data.currency.${key}`,
             label: game.i18n.has(labelKey) ? game.i18n.localize(labelKey) : labelKey,
             value: display,
+            // the coin button (helpers/send-currency.js)
+            send: this.actor.isOwner && !this.actor.pack,
           };
         });
         data.data.enrichedBio = await foundry.applications.ux.TextEditor.enrichHTML(this.actor.system.biography, {secrets: !data.limited});
@@ -1086,10 +1092,10 @@ export class ActorSheetFFG extends FFGActorSheet {
       onClick: () => ImprovisedDetonation.open(this.actor),
     };
 
-    this._bindContextMenuOnce(htmlElement, "li.item", [sendToChatContextItem, improvisedDetonationContextItem, giveItemContextItem, duplicateItemContextItem], {jQuery: false});
+    this._bindContextMenuOnce(htmlElement, "li.item", [sendToChatContextItem, TalentCards.contextItem(this.actor), improvisedDetonationContextItem, giveItemContextItem, duplicateItemContextItem], {jQuery: false});
     // drawn over the page: inside a power's card the menu would be cut off or covered by the next row
     this._bindContextMenuOnce(htmlElement, ".ffg-force-tab .ffg-force-head", [sendToChatContextItem, rollForceToChatContextItem], {jQuery: false, fixed: true});
-    this._bindContextMenuOnce(htmlElement, ".ffg-signatures .ffg-force-head", [sendToChatContextItem], {jQuery: false, fixed: true});
+    this._bindContextMenuOnce(htmlElement, ".ffg-signatures .ffg-force-head", [sendToChatContextItem, ...SignatureAbilities.contextItems(this.actor)], {jQuery: false, fixed: true});
     this._bindContextMenuOnce(htmlElement, ".ffg-force-upgrade", [{
       label: game.i18n.localize("SWFFG.SendToChat"),
       icon: '<i class="far fa-comment"></i>',
@@ -1415,6 +1421,11 @@ export class ActorSheetFFG extends FFGActorSheet {
 
     // Medicine (the wounds block's other header button): this character treats someone's wounds or
     // a Critical Injury.
+    html.find(".ffg-send-currency-button").click((ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      SendCurrency.prompt(this.actor, ev.currentTarget.dataset.currency);
+    });
     html.find(".ffg2-medicine").click((ev) => {
       ev.preventDefault();
       Medicine.open(this.actor);
@@ -1561,6 +1572,8 @@ export class ActorSheetFFG extends FFGActorSheet {
       // a force power opened the roll dialog AND rendered the power's tree. Every .item-control in
       // the templates owns a handler, so skip the whole subtree rather than sniffing the target.
       if ($(ev.target).closest(".item-control").length) return;
+      // a power card (signature abilities sit in this tab's list) folds open; its pencil opens the item
+      if ($(ev.target).closest(".ffg-force-power").length) return;
       if (!$(ev.target).hasClass("fa-trash") && !$(ev.target).hasClass("fas") && !$(ev.target).hasClass("rollable")) {
         const li = $(ev.currentTarget);
         if (ev?.originalEvent?.target && !$(ev?.originalEvent?.target).hasClass("item-pill")) {
@@ -2824,10 +2837,12 @@ export class ActorSheetFFG extends FFGActorSheet {
         "role": selectedGunner.role,
       }
     }
+    // signature abilities on the gunner, the ships and the targets (helpers/signature-rules.js)
+    const extras = TalentCombat.gunnery(game.actors.get(selectedGunner.actor_id), weapon, weaponSkill);
     // built again when other ammo is picked in the roll dialog (integrations/special-ammo.js)
     const buildPool = async () => {
       // create the starting pool
-      let pool = new DicePoolFFG({ ...starting_pool });
+      let pool = new DicePoolFFG({ ...starting_pool, minDifficulty: AttackMinimum.forAttack(DiceHelpers.attackKind({ value: weaponSkill }, weapon), ship) });
       // update the pool with actor data
       // the weapon is passed so a stored skill/characteristic override on it is honoured
       pool = get_dice_pool(selectedGunner.actor_id, weaponSkill, pool, weapon, ship);
@@ -2863,11 +2878,12 @@ export class ActorSheetFFG extends FFGActorSheet {
       // but this pool is assembled by hand (same reason the status dice are applied here), so the
       // targeted actor's ranged defence never reached a gunnery roll. getDefenseDice reads the skill
       // name off `.value`, and weaponSkill here is the bare name.
-      pool.setback += DiceHelpers.getDefenseDice({ value: weaponSkill }, weapon);
+      pool.setback += Math.max(0, DiceHelpers.getDefenseDice({ value: weaponSkill }, weapon) - (extras?.defence ?? 0));
       // the target's attack-upgrade statuses (a pilot's evasive flying, Dodge), last, as in assemblePool
       pool.upgradeDifficulty(DiceHelpers.getDefenseUpgrades({ value: weaponSkill }, weapon));
       // Stay on Target (the firing vessel's or the target's), see DiceHelpers.vehicleManeuvers
       pool.upgrade(DiceHelpers.getAbilityUpgrades({ value: weaponSkill }, weapon));
+      TalentCombat.applyExtras(pool, extras);
       return pool;
     };
     const pool = await buildPool();
@@ -2880,7 +2896,7 @@ export class ActorSheetFFG extends FFGActorSheet {
       foundry.utils.mergeObject(weapon, card_data),
       undefined,
       undefined,
-      { rangeNotice: silhouettes, ammoRebuild: buildPool }
+      { rangeNotice: AttackModifiers.mergeNotices(silhouettes, TalentCombat.notice(extras)), talentCombat: extras, ammoRebuild: buildPool }
     );
   }
 
@@ -3065,9 +3081,11 @@ export class ActorSheetFFG extends FFGActorSheet {
       content: html,
       speaker: {
         actor: this.actor.id,
-        token: this.actor.token,
+        token: this.actor.token?.id ?? null,
         alias: this.actor.name,
       },
+      // a talent or ability the system can run gets a Use button on its card (helpers/talent-cards.js)
+      flags: TalentCards.flags(this.actor, item),
     };
     ChatMessage.create(messageData);
   }
@@ -3957,6 +3975,12 @@ export class ActorSheetFFG extends FFGActorSheet {
     // Save persistent sheet height and width for future use.
     this.sheetWidth = this.position.width;
     this.sheetHeight = this.position.height;
+
+    // A save sends every field of the sheet. A money box nobody typed in is left out: money that arrived since the
+    // sheet was drawn (another character's payment, a shop) would be overwritten with the old balance.
+    for (const input of this.form?.querySelectorAll('input[name^="data.currency."]') ?? []) {
+      if (input.value === input.defaultValue) delete formData[input.name];
+    }
 
     await actorUpdate(event, formData, { render });
   }

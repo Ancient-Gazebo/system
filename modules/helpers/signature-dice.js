@@ -30,7 +30,12 @@ const HOW_MANY = 12;
 const t = (key, data) => (data ? game.i18n.format(`SWFFG.Signature.${key}`, data) : game.i18n.localize(`SWFFG.Signature.${key}`));
 const dieName = (cls) => game.i18n.localize(`SWFFG.Dice${NAMES[cls]}`);
 const faces = (cls) => CONFIG.FFG[TABLES[cls]] ?? {};
-const faceLabel = (cls, result) => game.i18n.localize(faces(cls)[result]?.label ?? "");
+/** A face in words; the Force die's have no name of their own. */
+function faceLabel(cls, result) {
+  const face = faces(cls)[result] ?? {};
+  if (face.label) return game.i18n.localize(face.label);
+  return ["light", "dark"].filter((side) => nat(face[side])).map((side) => t(`Dice.${side}`, { count: nat(face[side]) })).join(", ");
+}
 
 /** The dice of a card of the classes wanted. */
 function diceOf(message, classes) {
@@ -170,7 +175,7 @@ async function change(data, pick) {
   const said = (after, cls = pick.cls) => t("Dice.Change", { die: dieName(pick.cls), before, after: cls === pick.cls ? after : `${dieName(cls)}, ${after}` });
   if (pick.way === "remove") {
     term.results[pick.result] = null;
-    return said(t("Dice.Removed"));
+    return t("Dice.Removed", { die: dieName(pick.cls), before });
   }
   if (pick.way.startsWith("face:")) {
     const face = Number(pick.way.slice(5));
@@ -223,9 +228,12 @@ export async function changeDice(ctx, { classes, max, hint, waysOf = () => [{ va
   addSymbols(data, extra.symbols ?? {});
   Caretaker._recount(data);
   lines.push(...(extra.lines ?? []));
-  const created = await Caretaker.repost(message, data, ctx.power.name);
+  const created = await Caretaker.repost(message, data, plainName(ctx));
   return created ? { line: t("Dice.Done", { check: describe(message), changes: lines.join("; ") }), message: created } : null;
 }
+
+/** The ability's name for a card's title, without "(reSpecialized)": the tag it goes in is bracketed itself. */
+const plainName = (ctx) => String(ctx.power.name).replace(/\s*\([^)]*\)/g, "").trim();
 
 /** Symbols added to a card once it was rolled (Unmatched Negotiation's triumph on a failure). */
 export async function addToCard(ctx, { symbols, ...where }) {
@@ -234,7 +242,7 @@ export async function addToCard(ctx, { symbols, ...where }) {
   const data = foundry.utils.deepClone(Caretaker._stored(message).data);
   addSymbols(data, symbols);
   Caretaker._recount(data);
-  const created = await Caretaker.repost(message, data, ctx.power.name);
+  const created = await Caretaker.repost(message, data, plainName(ctx));
   return created ? { line: t("Dice.Added", { check: describe(message) }), message: created } : null;
 }
 

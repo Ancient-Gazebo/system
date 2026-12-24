@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `6.0.8`, compatibility minimum 14 /
+(`system.json`: id `starwarsffg`, version `6.0.9`, compatibility minimum 14 /
 verified `"14.371"` — **V14 only**; V13 support was dropped in 5.0.27). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -46,6 +46,9 @@ on purpose — they are not build output to be regenerated.
     Active Effects pipeline (suppression + apply overrides feed the dice pool).
   - `helpers/`, `apps/`, `config/`, `importer/` (OggDude/SWA import),
     `integrations/`, `settings/`, `tokens/`, `dice/`.
+  - Spend Results' "next ally" grants wait in the combat flag `pendingNextCheck` until someone of that side acts:
+    `_pendingClaimant` (a claim) or `handOver` (a roll dialog opened while that side's current slot is unclaimed).
+  - `integrations/monks-combat-details.js` — wraps the module's `updateCombat` handler, which throws on a slot without a token.
   - `integrations/special-ammo.js` — FFG Star Wars Enhancements' Special Ammo (the module spends the
     rounds; the system applies them). The loaded ammo's Roll / Result / Dice modifiers join the
     weapon's pool in `DiceHelpers.getModifiers` (skill-scoped ones in `assemblePool` / the crew roll),
@@ -88,8 +91,14 @@ on purpose — they are not build output to be regenerated.
     `incomingCritRating` / `incomingCritRoll` / `healDifficulty`; Ion's `ionShielded` / `ionSlowBoot` / `ionReboot`; droid
     actor flags. An item counts only while `working` (equipped, not ion-disabled, not Major damage). Spend Results options also come from carried gear (`carriedGear`), never a cybernetic (`config.countsAsCybernetic`), which works only installed. The "next-dice" GM
     bridge op pushes a `scope: "next"` entry onto another player's actor.
-  - `helpers/signature-abilities.js` (signature ability cards on the Talents tab; `signature-text.js` reads cost, check, uses and duration from the
-    wording). `helpers/signature-dice.js` (changing rolled dice) is written but not used by anything yet.
+  - `helpers/signature-abilities.js` (6.0.9: signature ability cards on the Talents tab, their Use button, and the card it leaves in chat, flag
+    `signature`; what is needed - check, Destiny Points, uses, duration - is read from the wording by `signature-text.js`; uses are counted in
+    `flags.starwarsffg.signatureUses`). What each ability DOES is `helpers/signature-rules.js`, one function per ability, under the Talent
+    Automation toggle: upgrades are found by NAME (older data sets' names are listed beside the current ones), so a renamed upgrade needs a
+    change there. Its markers are "talent-sig-..." with `signatureFx`, never `forceFx` (whatever ends Force powers would end them), and reuse
+    the Force powers' marker flags; its own flags are listed in its header and read by Apply Damage, Apply Crit, the Pilot, item-rules and
+    `ActorFFG#_addGrantedTalents`. `helpers/signature-dice.js` changes dice already rolled (reroll, turn a face, remove), as a new card.
+    The chat strip's class is `ffg-signature-strip`: ForcePoints catches every click in an `ffg-force-strip`.
   - `helpers/item-damage.js` — Minor / Moderate / Major on any item (5.0.26): `system.status` on weapons, armour and ship
     weapons, `flags.starwarsffg.itemDamage` on gear (the Crafting Wizard's older `flags.swffg-crafting.toolDamage` + name
     tag are read and migrated on the next write). Writes go through the "item-damage" GM bridge op, which allows only the
@@ -160,7 +169,13 @@ on purpose — they are not build output to be regenerated.
     creatures only, vehicle-on-vehicle collisions are not automated), `helpers/attack-boosts.js` (the roll dialog's Attack Boosts: one-attack damage /
     Critical / quality changes (a fixed list of 15 qualities), kept on the roll as `RollFFG#attackBoosts` and laid over the
     embedded weapon copy in `render` and `fromData`, so the card, Apply Damage / Crit and Spend Results
-    follow; a marker flag stops a copy being boosted twice), `apps/character-pilot.js` (turn bookkeeping panel),
+    follow; a marker flag stops a copy being boosted twice), `apps/character-pilot.js` (turn bookkeeping panel; maneuvers granted on top
+    of the turn's own are `flags.starwarsffg.pilot.granted` `{key, count}`, given through `grantManeuver` or gm-bridge's
+    "grant-maneuver" op, for the round; an automated talent is run through `CharacterPilot.runTalent`, never `TalentActions.run`
+    directly, so its action or maneuver is counted), `helpers/talent-cards.js` (Use buttons on talent rows and on talent cards
+    in chat, flag `talentCard`; `entriesFor` matches a name to its Pilot entries), `helpers/defense-prompt.js` (Dodge asked for per
+    attack: `before` runs in the roll dialog's Roll click ahead of the pool snapshot, asks over the `starwarsffg.dodgePrompt` query,
+    and the target's own client pays),
     `apps/combat-carousel.js` (initiative strip in `#ui-top`),
     `apps/relationship-web.js` (every Stylish Relationship Tracker bond drawn as one
     web, Fabula Ultima style; reads the tracker only through its public API, and adds
@@ -181,6 +196,10 @@ on purpose — they are not build output to be regenerated.
     merged into the roll's Attack Boosts, Anything Can Kill as a Survival check whose card builds the
     weapon, its Improved version as a roll dialog tick box),
     `settings/defense-skills-settings.js` (extra skills that face defence),
+    `helpers/attack-minimum.js` (house rule: an attack on a targeted actor has at least one difficulty die. Carried as
+    `DicePoolFFG#minDifficulty`, read by `upgradeDifficulty` and laid over the finished pool in `RollBuilderFFG#_effectivePool`,
+    never into the edited `dicePool`; what an attack is comes from `DiceHelpers.attackKind`, so a bare Melee check is none, and a
+    skill set to face defence is one only when rolled from a sheet, `attackSkill`),
     `helpers/two-weapon.js` (Two-Weapon Combat: a Second Weapon dropdown in the roll dialog that
     rebuilds the pool through the dialog's own skill / characteristic swap and adds the extra
     difficulty in `reapply`; the second weapon rides on the roll as `RollFFG#twoWeapon`, its hits are
@@ -321,6 +340,14 @@ on purpose — they are not build output to be regenerated.
     only entries flagged `rolled`, never the GM's picks. A species is copied with its "(inherent)" effect disabled and its
     "attr*" modifiers dropped, since the window's numbers are final; a minion gets only its abilities, talents and
     silhouette. Name lists the GM changed are in the world setting `npcGeneratorNames`),
+    `apps/npc-refit.js` + `helpers/npc-refit.js` (Update NPC Items, a settings menu, `game.ffg.NpcRefit.open()`: gives old NPCs'
+    items the modifiers, working qualities and attachments of their current version (World Item first, then compendium) without
+    moving a shown number. `planActor` lists changes, `resolve` applies them to a copy, prepares it (`simulate`) and lowers the
+    stored bases until `snapshot` reads as before (characteristics, then items, then the rest); a modifier that cannot be made up
+    for is dropped. `applyPlan` measures the live actor afterwards and puts it back when it differs; `levelTokens` does the same
+    for unlinked tokens with numbers of their own. Its writes pass `ffgNpcRefit` (new options object per write: core stores the
+    parent in it), which keeps `ActorFFG#_preUpdate` and `ItemFFG#_onUpdate` out. Undo is the JSON flag `npcRefit`, up to three
+    runs. Rows an item already has in any form are never touched),
     `helpers/crit-automation.js` (applies a Critical Injury / Hit's effects when
     the crit item lands on an actor, matched by name; until-healed modifiers live
     as Active Effects on the crit item, everything else it puts on actors carries
@@ -356,7 +383,11 @@ on purpose — they are not build output to be regenerated.
     are combined with, and made-up attack weapons flagged `forceAttack`) and `helpers/force-talents.js` (talents that touch the Force, Talent
     Automation toggle: tables `JOIN` / `SPENDS` / `CHECKS` / `ROLLS` / `COMMITS`, "tf-..." entries). These import each other in a circle: use nothing
     imported at module scope; `connectRules()` runs at init. A lasting effect either has a lifetime, or `forceSustain` (the marker of the dice that
-    hold it), or `forceKeeps` (outlives the power). Requests through gm-bridge.js run one at a time per actor. `apps/fear-check.js` (fear checks through roll requests;
+    hold it), or `forceKeeps` (outlives the power). The Force tab's Active
+    Powers list (6.0.9) is `ForceEffects.activeList`, read from the markers (`forceFx.user`), never from a card. Which upgrades repeat: the text, else
+    `REPEATS` in force-power-text.js (from the author's design docs); `ForcePowers._spent` binds the GM too. Conjure's picks are counted in the card's
+    `applied[].spent`. What hangs on released dice or on a conjured item is taken off by the active GM (`ForceEffects._onDeleted`): never delete it from
+    the caller as well, the second delete throws on the GM's client. Qualities added to an item that exists need `createMissingModifierEffects`. Requests through gm-bridge.js run one at a time per actor. `apps/fear-check.js` (fear checks through roll requests;
     penalties are encounter markers swept when the Encounter Recovery counter moves),
     `helpers/hazards.js` (falls, fire/acid/corrosive, suffocation, vacuum, drowning; turn-start ticks
     on the active GM), `helpers/talent-uses.js` (once per session/encounter/round talents, stamped
@@ -517,6 +548,9 @@ npx eslint modules
   Overdrive Emitter and Antique Pilot.
 - **In `updateToken`, `tokenDocument.x` / `y` are still the OLD place** (until the move animation ends). Measure from
   `document._source`, as `RangeBands._footprint` does.
+- **Money sent between characters** goes through `helpers/send-currency.js` (`SendCurrency.send`): the sender, the active GM (query
+  `starwarsffg.sendCurrency`) or, with no GM on, the other player's client moves it. `CurrencyManager.transfer` only works for who owns both.
+  An actor sheet's save leaves out a currency box nobody typed in (`ActorSheetFFG#_updateObject`), or it would undo money that just arrived.
 - **A vehicle's backup hyperdrive is `flags.starwarsffg.hyperdriveBackup`**: the model has no `stats.hyperdrive.backup`, so
   the box was pruned on every save until 6.0.0.
 - **Only sweep statuses, never `actor.effects`.** XP purchases, species and

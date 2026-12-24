@@ -1985,6 +1985,13 @@ body > .ffg-combat-carousel {
   color: #d9822b;
   font-weight: 600;
 }
+/* the difficulty die an attack always has (helpers/attack-minimum.js) */
+.ffg-attack-minimum {
+  margin: 2px 0 6px;
+  text-align: center;
+  font-size: 0.85em;
+  font-style: italic;
+}
 /* dice passed on to the next character to roll (helpers/passed-dice.js) */
 .ffg-passed-dice {
   display: flex;
@@ -2295,6 +2302,50 @@ body > .ffg-combat-carousel {
 :is(.ffg-force-tab, .ffg-signatures) .ffg-force-bar-controls button:disabled {
   opacity: 0.4;
 }
+/* What the powers keep up (ForceEffects.activeList) */
+.ffg-force-tab .ffg-force-active-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 10px;
+  border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+  border-radius: 4px;
+}
+.ffg-force-tab .ffg-force-active-title {
+  font-weight: bold;
+}
+.ffg-force-tab .ffg-force-active-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ffg-force-tab .ffg-force-active-row img {
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  border: none;
+  object-fit: contain;
+}
+.ffg-force-tab .ffg-force-active-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+}
+.ffg-force-tab .ffg-force-active-name small {
+  display: block;
+  opacity: 0.8;
+}
+.ffg-force-tab .ffg-force-active-row button {
+  flex: 0 0 auto;
+  position: static;
+  padding: 2px 10px;
+  border: 1px solid color-mix(in srgb, currentColor 40%, transparent);
+  border-radius: 3px;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  color: inherit;
+  font-size: 0.85em;
+}
 :is(.ffg-force-tab, .ffg-signatures) .ffg-force-empty {
   margin: 0;
   opacity: 0.75;
@@ -2372,7 +2423,7 @@ body > .ffg-combat-carousel {
   flex-wrap: wrap;
   gap: 4px;
 }
-:is(:is(.ffg-force-tab, .ffg-signatures) .ffg-force-upgrade, .ffg-force-strip .ffg-force-chip) {
+:is(:is(.ffg-force-tab, .ffg-signatures) .ffg-force-upgrade, :is(.ffg-force-strip, .ffg-signature-strip) .ffg-force-chip) {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -2390,7 +2441,7 @@ body > .ffg-combat-carousel {
   white-space: normal;
 }
 :is(.ffg-force-tab, .ffg-signatures) .ffg-force-upgrade:hover,
-.ffg-force-strip .ffg-force-chip:not(:disabled):hover {
+:is(.ffg-force-strip, .ffg-signature-strip) .ffg-force-chip:not(:disabled):hover {
   background: color-mix(in srgb, currentColor 16%, transparent);
 }
 :is(.ffg-force-tab, .ffg-signatures) .ffg-force-upgrade.passive {
@@ -2454,28 +2505,48 @@ body > .ffg-combat-carousel {
   font-weight: bold;
 }
 
+.ffg-signatures .ffg-signature-uses {
+  padding: 0 7px;
+  border: 1px solid color-mix(in srgb, currentColor 50%, transparent);
+  border-radius: 9px;
+  font-size: 0.85em;
+  white-space: nowrap;
+}
+.ffg-signatures .ffg-signature-uses.spent {
+  opacity: 0.55;
+}
+.ffg-signature-strip .ffg-signature-text {
+  display: none;
+  padding: 5px 8px;
+  border-left: 3px solid #a02320;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+.ffg-signature-strip .ffg-signature-text.open {
+  display: block;
+}
+
 /* A power's upgrades on its roll card */
 .ffg-force-strip .ffg-spend-badges {
   flex-wrap: nowrap;
 }
-.ffg-force-strip .ffg-force-powers {
+:is(.ffg-force-strip, .ffg-signature-strip) .ffg-force-powers {
   display: flex;
   flex: 1 1 100%;
   flex-direction: column;
   gap: 6px;
   min-width: 0;
 }
-.ffg-force-strip .ffg-force-chips {
+:is(.ffg-force-strip, .ffg-signature-strip) .ffg-force-chips {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px;
 }
-.ffg-force-strip .ffg-force-chip:disabled {
+:is(.ffg-force-strip, .ffg-signature-strip) .ffg-force-chip:disabled {
   opacity: 0.4;
   cursor: default;
 }
-.ffg-force-strip .ffg-force-chip.used {
+:is(.ffg-force-strip, .ffg-signature-strip) .ffg-force-chip.used {
   border-color: currentColor;
 }
 .ffg-force-strip .ffg-force-passives {
@@ -2498,20 +2569,20 @@ body > .ffg-combat-carousel {
   min-width: 0;
   height: 24px;
 }
-.ffg-force-strip .ffg-force-activated {
+:is(.ffg-force-strip, .ffg-signature-strip) .ffg-force-activated {
   padding: 5px 8px;
   border-left: 3px solid #a02320;
   background: color-mix(in srgb, currentColor 8%, transparent);
 }
-.ffg-force-strip .ffg-force-activated-head {
+:is(.ffg-force-strip, .ffg-signature-strip) .ffg-force-activated-head {
   display: flex;
   align-items: baseline;
   gap: 6px;
 }
-.ffg-force-strip .ffg-force-activated-head strong {
+:is(.ffg-force-strip, .ffg-signature-strip) .ffg-force-activated-head strong {
   flex: 1;
 }
-.ffg-force-strip .ffg-force-paid {
+:is(.ffg-force-strip, .ffg-signature-strip) .ffg-force-paid {
   font-size: 0.9em;
   opacity: 0.85;
 }
@@ -2522,24 +2593,24 @@ body > .ffg-combat-carousel {
 .ffg-force-strip .ffg-force-undo:hover {
   opacity: 1;
 }
-:is(.ffg-force-strip, .ffg-force-dialog, .ffg-force-tip) p {
+:is(.ffg-force-strip, .ffg-signature-strip, .ffg-force-dialog, .ffg-force-tip) p {
   margin: 0 0 3px;
 }
-.ffg-force-strip .ffg-force-note {
+:is(.ffg-force-strip, .ffg-signature-strip) .ffg-force-note {
   font-size: 0.95em;
   opacity: 0.85;
 }
-.ffg-force-strip .ffg-force-done {
+:is(.ffg-force-strip, .ffg-signature-strip) .ffg-force-done {
   margin-top: 3px;
   font-size: 0.95em;
 }
-.ffg-force-strip .ffg-force-buttons {
+:is(.ffg-force-strip, .ffg-signature-strip) .ffg-force-buttons {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
   margin-top: 4px;
 }
-:is(.ffg-force-strip .ffg-force-apply, .ffg-force-strip .ffg-force-effect) {
+:is(.ffg-force-strip .ffg-force-apply, :is(.ffg-force-strip, .ffg-signature-strip) .ffg-force-effect) {
   width: auto;
   height: auto;
   min-height: 0;
@@ -2548,15 +2619,15 @@ body > .ffg-combat-carousel {
   line-height: 1.4;
 }
 /* what an activated power does: the buttons, and what has been applied */
-.ffg-force-strip .ffg-force-effects {
+:is(.ffg-force-strip, .ffg-signature-strip) .ffg-force-effects {
   margin-top: 6px;
 }
-.ffg-force-strip .ffg-force-failed {
+:is(.ffg-force-strip, .ffg-signature-strip) .ffg-force-failed {
   margin-left: 6px;
   font-size: 0.9em;
   font-style: italic;
 }
-.ffg-force-strip .ffg-force-effect-end {
+:is(.ffg-force-strip, .ffg-signature-strip) .ffg-force-effect-end {
   margin-left: 4px;
   font-size: 0.9em;
   white-space: nowrap;
@@ -2667,6 +2738,67 @@ body > .ffg-combat-carousel {
 }
 .ffg-talent-use-card .ffg-talent-use-text {
   font-size: 0.85em;
+}
+/* automated talents: the bolt on a sheet's row, the Use button on a card in chat */
+.ffg-talent-run {
+  color: #d9a400;
+}
+.ffg-talent-run.used {
+  color: inherit;
+  opacity: 0.45;
+}
+.ffg-talent-card-use {
+  width: 100%;
+  margin-top: 4px;
+}
+
+/* The roll dialog while a target decides about Dodge, and the target's own dialog */
+.ffg-dodge-wait {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid #d9a400;
+  border-radius: 4px;
+}
+.ffg-dodge-wait span {
+  flex: 1;
+}
+.ffg-dodge-wait button {
+  flex: 0 0 auto;
+  width: auto;
+}
+.ffg-dodge-prompt fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ffg-dodge-prompt label.checkbox {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ffg-character-pilot .ffg-pilot-granted {
+  color: #d9a400;
+  opacity: 1;
+}
+
+/* Sending money: the button on the sheet's currency box, and its window */
+.starwarsffg .resource .block-title:has(> .ffg-send-currency-button) {
+  position: relative;
+  padding-inline: 24px;
+}
+.ffg-send-currency .ffg-send-currency-left {
+  margin: 0;
+  text-align: end;
+}
+.ffg-send-currency .ffg-send-currency-left.over {
+  color: #d9534f;
+  opacity: 1;
+}
+.ffg-send-currency button[data-action="send"]:disabled {
+  opacity: 0.45 !important;
+  cursor: not-allowed;
 }
 
 /* Force duel card */
@@ -3716,6 +3848,60 @@ body > .ffg-combat-carousel {
   margin: 2px 0 4px;
   max-height: 120px;
   overflow-y: auto;
+}
+
+/* -------------------------------------------- */
+/*  Update NPC Items (apps/npc-refit.js)        */
+/* -------------------------------------------- */
+
+/* drawn with the import review's classes; only what it adds is here */
+.ffg-npc-refit .ffg-refit-filter {
+  flex: 0 0 200px;
+  width: 200px;
+}
+.ffg-npc-refit details.ffg-review-group > summary img {
+  width: 24px;
+  height: 24px;
+  border: none;
+  object-fit: cover;
+}
+.ffg-npc-refit .ffg-review-count,
+.ffg-npc-refit .ffg-review-tools {
+  white-space: nowrap;
+}
+.ffg-npc-refit [data-id][hidden] {
+  display: none;
+}
+.ffg-npc-refit .ffg-refit-change {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.ffg-npc-refit .ffg-refit-change .ffg-review-chip {
+  flex: 0 0 auto;
+  font-size: 0.92em;
+}
+.ffg-npc-refit .ffg-refit-numbers {
+  padding: 4px 4px 6px 22px;
+}
+.ffg-npc-refit .ffg-refit-numbers p {
+  margin: 0;
+  font-weight: 600;
+}
+.ffg-npc-refit .ffg-refit-numbers ul {
+  margin: 0;
+  font-size: 0.9em;
+}
+.ffg-npc-refit .ffg-refit-numbers a {
+  cursor: pointer;
+  text-decoration: underline dotted;
+}
+.ffg-npc-refit .ffg-refit-numbers li {
+  color: inherit !important; /* the theme's list colour reads like a warning */
+}
+.ffg-npc-refit .ffg-refit-numbers li.ffg-refit-moves {
+  color: var(--color-level-warning, #ee9b3a) !important;
+  font-weight: 600;
 }
 
 /* -------------------------------------------- */

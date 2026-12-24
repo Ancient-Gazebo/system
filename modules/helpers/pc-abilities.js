@@ -29,7 +29,7 @@ import { MARK, askChoices, chargeStrain, marker, mayUse, payDestiny, postLines, 
 import { mark, rankOf, recover, rollTalentCheck, skillKeyOf } from "./talent-tactics.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { activeCombat, currentCombatant } from "./combat-turns.js";
-import { STATUS } from "./status-effects.js";
+import { STATUS, findStatusEffect } from "./status-effects.js";
 import { DicePoolFFG } from "../dice/pool.js";
 import { escapeHTML } from "./html.js";
 
@@ -131,6 +131,14 @@ const within = (band, reach) => {
   const bands = ["engaged", "short", "medium", "long", "extreme"];
   return bands.indexOf(band) >= 0 && bands.indexOf(band) <= bands.indexOf(reach);
 };
+
+/** A body to pick up: defeated, unconscious or past a threshold, whoever it was. */
+function isBody(token) {
+  const actor = token?.actor;
+  if (!actor || !["character", "nemesis", "rival", "minion"].includes(actor.type)) return false;
+  const defeated = CONFIG.specialStatusEffects?.DEFEATED ?? "dead";
+  return incapacitated(actor) || !!token.combatant?.isDefeated || [defeated, "unconscious"].some((status) => findStatusEffect(actor, status));
+}
 
 /** Whether a hit that did this many wounds took someone down: past the threshold, or a minion of a group lost. */
 function tookDown(actor, applied, pool) {
@@ -435,7 +443,10 @@ export default class PcAbilities {
       entry("simulate", `${NAME.insight} (Question)`, t("Label.Simulate"), "fa-solid fa-diagram-project", { used: used(actor, `${NAME.insight} Question`, "encounter") });
     }
     if (has(actor, "swing")) {
-      entry("grab", NAME.swing, t("Label.Grab"), "fa-solid fa-hand-back-fist", { action: true });
+      // someone standing is grabbed with an action and a check, a body is picked up with a maneuver
+      const targets = targetsOf(actor);
+      const body = targets.length === 1 && isBody(targets[0]);
+      entry("grab", NAME.swing, t(body ? "Label.GrabBody" : "Label.Grab"), "fa-solid fa-hand-back-fist", body ? { maneuver: true } : { action: true });
       if (this._swung(actor).length) entry("letGo", `${NAME.swing} (Let Go)`, t("Label.LetGo"), "fa-solid fa-hand");
     }
     if (hasAbility(actor, "Strength of the Ancients")) entry("tree", "Strength of the Ancients (Tree)", t("Label.Tree"), "fa-solid fa-tree-city", { action: true });
@@ -506,6 +517,14 @@ export default class PcAbilities {
       case "grab": {
         const target = oneTarget(actor);
         if (!target) return;
+        if (isBody(target)) {
+          if (this._swung(actor).some((weapon) => weapon.flags.starwarsffg.swung.body === target.actor.uuid)) return ui.notifications.warn(t("Errors.SwingHeld", { name: target.name }));
+          if (!(await (pilot.spendManeuver ?? (async () => true))())) return;
+          // whoever was held while still standing: the struggle is over, the grip is not
+          if (marker(target.actor, UMARK.grabbed)) await this._free(target.actor);
+          const large = await this._swing(actor, target.actor, target.name);
+          return say(t(large ? "Done.GrabBodyLarge" : "Done.GrabBody", { name: actor.name, target: target.name }), "fa-solid fa-hand-back-fist");
+        }
         if (!["minion", "rival"].includes(target.actor.type)) return ui.notifications.warn(t("Errors.SwingWho"));
         const against = await this._resists(target.actor);
         if (!against) return;
@@ -716,7 +735,7 @@ export default class PcAbilities {
     const token = tokenOf(foe);
     const large = (Number(CreatureSize.recorded(foe)) || Math.max(Number(token?.document?.width) || 1, Number(token?.document?.height) || 1)) >= 2;
     const data = await ImprovisedWeapons.weaponData(large ? "large" : "medium", { name: t("SwungName", { name }) });
-    foundry.utils.setProperty(data, "flags.starwarsffg.swung", { victim: alive ? foe.uuid : null, name });
+    foundry.utils.setProperty(data, "flags.starwarsffg.swung", { victim: alive ? foe.uuid : null, body: alive ? null : foe.uuid, name });
     await actor.createEmbeddedDocuments("Item", [data]);
     if (alive) {
       await mark(foe, { key: UMARK.grabbed, name: t("Marker.Grabbed", { name: actor.name }), img: "icons/svg/net.svg", flags: { holder: actor.uuid }, life: { encounter: true } });
@@ -787,7 +806,7 @@ export default class PcAbilities {
     const rows = [];
     if (!this.enabled || !attacker || !actor || !tookDown(actor, applied, pool)) return rows;
     const down = { targetUuid: actor.uuid, targetName: target.name };
-    if (has(attacker, "swing") && ["minion", "rival"].includes(actor.type)) rows.push({ reaction: "ua-swing", actorUuid: attacker.uuid, label: t("Card.Swing", { name: attacker.name, target: target.name }), ...down });
+    if (has(attacker, "swing") && actor.type !== "vehicle") rows.push({ reaction: "ua-swing", actorUuid: attacker.uuid, label: t("Card.Swing", { name: attacker.name, target: target.name }), ...down });
     if (has(attacker, "swing") || has(attacker, "boss")) {
       const foe = target.object ?? target;
       for (const helper of holders("around")) {

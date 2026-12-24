@@ -14,6 +14,9 @@
  *              skill upgrades while dice are committed, and Apply buttons for wounds, strain and Immobilized. What the
  *              costs are is read from the text (helpers/force-power-text.js).
  *
+ * What may be activated twice on a roll is read from the text too, or from repeatRule() where the text does not say, and
+ * binds the GM as well (`_spent`). Only limits per session, encounter or round are a GM's to waive.
+ *
  * Committed dice raise `forcePool.value` and leave a marker on the actor (tool "talent-fp-...", `flags.starwarsffg.dice`
  * and `.forcePower`), which goes when the dice are taken back on the sheet - as helpers/talent-mystic.js does it.
  */
@@ -29,7 +32,7 @@ import { STATUS, strainTrack } from "./status-effects.js";
 import { AE_MODES } from "../config/ffg-active-effect-modes.js";
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
 import { escapeHTML, loc } from "./html.js";
-import { commitEffects, mentionsSide, parsePower } from "./force-power-text.js";
+import { commitEffects, mentionsSide, parsePower, powerKind, repeatRule, sideOf } from "./force-power-text.js";
 import ForceEffects from "./force-effects.js";
 import ForceChecks from "./force-checks.js";
 import ForceTalents from "./force-talents.js";
@@ -113,7 +116,12 @@ export default class ForcePowers {
       if (same) same.rank += 1;
       else out.push({ key, name: box.name ?? "", rank: 1, text: box.description ?? "" });
     }
-    for (const entry of out) Object.assign(entry, parse(entry.text));
+    const silent = !Object.values(boxes).concat({ description: out[0].text }).some((box) => /multiple times/i.test(box?.description ?? ""));
+    for (const entry of out) {
+      Object.assign(entry, parse(entry.text));
+      const repeat = entry.key === BASIC ? null : repeatRule(item?.name ?? "", entry.name, entry.text, silent);
+      if (repeat !== null) entry.options = entry.options.map((option) => (option.repeat === repeat ? option : { ...option, repeat }));
+    }
     // "When activating the Range upgrade, ...": shown with the upgrade it changes
     for (const entry of out) {
       entry.notes = out
@@ -186,6 +194,7 @@ export default class ForcePowers {
       minus: dice.committed > 0,
       plus: dice.free > 0,
     };
+    data.active = ForceEffects.activeList(actor);
     data.powers = powers.map((item) => {
       const entries = this.entries(item);
       const open = state.powers[item.id] ?? powers.length <= 3;
@@ -203,7 +212,7 @@ export default class ForcePowers {
           html: symbols(entry.text),
           open: entry.key === chosen,
           active,
-          commit: this._mayCommit(actor, entry, active),
+          commit: this._mayCommit(actor, item, entry),
         };
       });
       return {
@@ -211,7 +220,7 @@ export default class ForcePowers {
         name: item.name,
         img: item.img,
         open,
-        basic: { key: BASIC, html: symbols(basic.text), cost: this._costLine(basic), active: basicActive, commit: this._mayCommit(actor, basic, basicActive) },
+        basic: { key: BASIC, html: symbols(basic.text), cost: this._costLine(basic), active: basicActive, commit: this._mayCommit(actor, item, basic) },
         count: t(upgrades.length === 1 ? "UpgradeOne" : "UpgradeCount", { count: upgrades.length }),
         groups: GROUPS.map((group) => ({ group, label: t(`Group.${group}`), chips: chips.filter((chip) => chip.group === group) })).filter((entry) => entry.chips.length),
         chips,
@@ -223,8 +232,23 @@ export default class ForcePowers {
   }
 
   /** Once committed, only what can be committed several times is offered again. */
-  static _mayCommit(actor, entry, active) {
-    return actor.isOwner && entry.options.some((option) => option.dice && (!active || option.repeat || option.variable));
+  static _mayCommit(actor, item, entry) {
+    return actor.isOwner && entry.options.some((option) => option.dice && this._roomFor(actor, item, entry, option));
+  }
+
+  /** Whether dice may be committed to an option beside the ones it holds already. */
+  static _roomFor(actor, item, entry, option) {
+    const active = this.commitments(actor, item.id, entry.key).length;
+    if (!active || option.repeat) return true;
+    // "Endure must be separately activated for each Critical Injury", each time with its own Magnitude
+    if (powerKind(item.name) !== "endure") return false;
+    return entry.key === BASIC || (/^magnitude/i.test(entry.name) && active < this.commitments(actor, item.id, BASIC).length);
+  }
+
+  /** The other side of the power is what its dice are committed to ("may not commit to both effects at the same time"). */
+  static _otherSide(actor, item, key, option) {
+    const side = sideOf(item.name, option.label);
+    return !!side && this.commitments(actor, item.id, key).some((effect) => effect.flags.starwarsffg.forcePower.side && effect.flags.starwarsffg.forcePower.side !== side);
   }
 
   /** "◐", or "◐ / ◐◐" for an upgrade with uses of different prices. */
@@ -296,6 +320,7 @@ export default class ForcePowers {
     activate(".ffg-force-check", (button) => guard(ForceChecks.open(actor, itemOf(button), button.dataset.check)));
     activate(".ffg-force-commit", (button) => once(() => this.commitFromSheet(actor, itemOf(button), keyOf(button))));
     activate(".ffg-force-end", (button) => once(() => this.endFromSheet(actor, itemOf(button), keyOf(button))));
+    activate(".ffg-force-active-end", (button) => once(() => ForceEffects.endActive(actor, button.dataset.activeKey)));
   }
 
   /* -------------------------------------------- */
@@ -333,8 +358,9 @@ export default class ForcePowers {
     } else if (effect?.skills) changes = skillChanges(actor, "upgrades", effect.amount, effect.skills.map(normalize));
     // what the upgrade does while the dice stay committed (force-rules.js)
     held ??= commitment(actor, actor.items?.get(itemId), name, { dice, label, text });
+    const side = sideOf(power, label);
     await applyToTargetActor(actor, { type: "damage", path: "system.stats.forcePool.value", delta: dice });
-    await mark(actor, { key: tool, name: t("Marker", { power, name, dice }), img: img || "icons/svg/aura.svg", changes: [...changes, ...(held.changes ?? [])], flags: { ...(held.flags ?? {}), dice, forcePower: { item: itemId, key } } });
+    await mark(actor, { key: tool, name: t("Marker", { power, name, dice }), img: img || "icons/svg/aura.svg", changes: [...changes, ...(held.changes ?? [])], flags: { ...(held.flags ?? {}), dice, forcePower: { item: itemId, key, ...(side ? { side } : {}) } } });
     return tool;
   }
 
@@ -352,8 +378,8 @@ export default class ForcePowers {
     if (!actor?.isOwner || !actor.verifyEditModeIsNotEnabled()) return;
     const entry = item ? this.entries(item).find((candidate) => candidate.key === key) : null;
     const free = dicePool(actor).free;
-    const options = (entry?.options ?? []).filter((option) => option.dice);
-    if (!options.length) return;
+    const options = (entry?.options ?? []).filter((option) => option.dice && this._roomFor(actor, item, entry, option) && !this._otherSide(actor, item, key, option));
+    if (!options.length) return entry?.options.some((option) => option.dice) ? ui.notifications.warn(t("Blocked.Committed")) : undefined;
     if (!options.some((option) => option.dice <= free)) return ui.notifications.warn(t("Errors.NoDice"));
     let choice = { option: options[0], dice: options[0].dice };
     if (options.length > 1 || options[0].variable) {
@@ -440,13 +466,36 @@ export default class ForcePowers {
    */
   static _blocked(message, actor, power, entry, option, index) {
     const remaining = ForcePoints.remaining(message);
+    const { list } = this.record(message);
+    const once = this._spent(actor, power, entry, option, index, list);
+    if (once) return t(once);
     if (option.points > remaining.light + remaining.dark) return t("Blocked.Points");
     if (option.dice > dicePool(actor).free) return t("Blocked.Dice");
-    // the rest is the table's to waive
-    if (game.user.isGM) return null;
-    if (!option.repeat && this.record(message).list.some((record) => record.itemId === power.id && record.key === entry.key && record.option === index)) return t("Blocked.Once");
-    if (option.symbols.length && option.symbols.every((_add, symbol) => this._symbolUsed(this.record(message).list, power, entry, option, index, symbol))) return t("Blocked.Once");
-    if (this._limited(actor, power.name, entry, option, this.record(message).list)) return t("Blocked.Limit", { period: game.i18n.localize(`SWFFG.TalentUses.Period.${option.limit}`) });
+    if (this._combined(message) && option.symbols.length && option.symbols.every((_add, symbol) => this._symbolUsed(list, power, entry, option, index, symbol))) return t("Blocked.Once");
+    // once per session or encounter is the GM's to waive
+    if (!game.user.isGM && this._limited(actor, power.name, entry, option, list)) return t("Blocked.Limit", { period: game.i18n.localize(`SWFFG.TalentUses.Period.${option.limit}`) });
+    return null;
+  }
+
+  /**
+   * Whether what a roll activates leaves no room for an option, for the GM as for anybody: it cannot be repeated and was
+   * activated, its dice are committed already, or the roll is about the other side of the power (Heal, not Harm).
+   * @returns {?string} the reason's key
+   */
+  static _spent(actor, power, entry, option, index, list) {
+    const own = list.filter((record) => record.itemId === power.id);
+    if (!option.repeat && own.some((record) => record.key === entry.key && record.option === index)) return "Blocked.Once";
+    // "each symbol may only be added once": success and advantage, so twice at most, also where the card does not add them
+    if (option.eachOnce && own.filter((record) => record.key === entry.key && record.option === index).length >= 2) return "Blocked.Once";
+    // a Duration committed again holds another use of the power
+    if (option.dice && !/^duration/i.test(entry.name) && !this._roomFor(actor, power, entry, option)) return "Blocked.Committed";
+    if (option.dice && this._otherSide(actor, power, entry.key, option)) return "Blocked.Side";
+    const kind = powerKind(power.name);
+    const both = kind === "imbueexhaust" && own.some((record) => normalize(record.name) === "transference");
+    const side = both ? null : sideOf(power.name, option.label);
+    if (side && own.some((record) => (sideOf(power.name, record.label) ?? side) !== side)) return "Blocked.Side";
+    // Alter's two uses at once are what Earth and Sky is for
+    if (kind === "alter" && entry.key === BASIC && own.some((record) => record.key === BASIC || normalize(record.name) === "earthandsky")) return "Blocked.Once";
     return null;
   }
 
@@ -659,7 +708,7 @@ export default class ForcePowers {
     const sides = option.points > 0 && (option.points > remaining[own] || (mentionsSide(entry.text) && remaining.light > 0 && remaining.dark > 0));
     let choice = { index: 0, symbol: 0, light: own === "light" ? option.points : 0, dark: own === "dark" ? option.points : 0, dice: option.dice, free: false };
     if (ask || several || sides) {
-      choice = await this._ask({ actor, item: power, entry, options: entry.options, free: dicePool(actor).free, remaining, blocked, combined, half: this._half(message, power), used: (...at) => !game.user.isGM && this._symbolUsed(this.record(message).list, power, entry, ...at) });
+      choice = await this._ask({ actor, item: power, entry, options: entry.options, free: dicePool(actor).free, remaining, blocked, combined, half: this._half(message, power), used: (...at) => this._symbolUsed(this.record(message).list, power, entry, ...at) });
       if (!choice) return;
     }
     return ForcePoints.request({
@@ -698,11 +747,10 @@ export default class ForcePowers {
     const dice = option.variable ? Math.max(option.dice, n(wanted.dice)) : option.dice;
     if (dice > dicePool(actor).free) return refuse("Blocked.Dice");
     const { list } = this.record(message);
-    if (!user.isGM) {
-      if (!option.repeat && list.some((record) => record.itemId === power.id && record.key === entry.key && record.option === index)) return refuse("Blocked.Once");
-      if (this._combined(message) && this._symbolUsed(list, power, entry, option, index, n(wanted.symbol))) return refuse("Blocked.Once");
-      if (this._limited(actor, power.name, entry, option, list)) return refuse("Blocked.Limit", { period: game.i18n.localize(`SWFFG.TalentUses.Period.${option.limit}`) });
-    }
+    const once = this._spent(actor, power, entry, option, index, list);
+    if (once) return refuse(once);
+    if (this._combined(message) && this._symbolUsed(list, power, entry, option, index, n(wanted.symbol))) return refuse("Blocked.Once");
+    if (!user.isGM && this._limited(actor, power.name, entry, option, list)) return refuse("Blocked.Limit", { period: game.i18n.localize(`SWFFG.TalentUses.Period.${option.limit}`) });
 
     const free = !!wanted.free && dark > 0 && PcAbilities.freeDark(actor);
     const cost = ForcePoints.cost(actor, light, dark, ForcePoints.isDarkSide(actor), free);

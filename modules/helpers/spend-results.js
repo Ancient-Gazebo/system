@@ -27,7 +27,7 @@ import WeaponQualities, { CRIT_ACTIVATION_MAX } from "./weapon-qualities.js";
 import TwoWeapon, { SECOND_CRIT_OPTION } from "./two-weapon.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { NEXT_CHECK, STATUS, applyNextCheckLocal, nextCheckCount, statusLabel, strainTrack } from "./status-effects.js";
-import { activeCombat, combatantDisposition, slotClaimant, usesSlots } from "./combat-turns.js";
+import { activeCombat, combatantDisposition, isActorsTurn, slotClaimant, usesSlots } from "./combat-turns.js";
 import { escapeHTML, loc } from "./html.js";
 import ImprovisedWeapons from "./improvised-weapons.js";
 import TalentOptions from "./talent-options.js";
@@ -46,12 +46,14 @@ import ItemRules from "./item-rules.js";
 import ItemDamage from "./item-damage.js";
 import SpecialAmmo from "../integrations/special-ammo.js";
 import Sunder from "./sunder.js";
+import CharacterPilot from "../apps/character-pilot.js";
 
 const { ApplicationV2 } = foundry.applications.api;
 
 const SOCKET = "system.starwarsffg";
 const REQUEST_EVENT = "ffgSpendRequest";
 const FEEDBACK_EVENT = "ffgSpendFeedback";
+const HAND_OVER_EVENT = "ffgSpendHandOver";
 const FLAG = "spend";
 const PENDING_FLAG = "pendingNextCheck";
 const CUSTOM_SETTING = "spendCustomOptions";
@@ -71,7 +73,7 @@ const PLAYER_SYMBOLS = ["advantage", "triumph"];
  *   "ally"     a friendly token, chosen in the dialog (the roller included)
  *   "nextAlly" whoever takes the next allied initiative slot
  * Out of combat "nextAlly", and "ally" by choice, mean the next character on the roller's side to roll a
- * check (helpers/passed-dice.js). `limit` names a cap shared by several options ({@link LIMITS}).
+ * check (helpers/passed-dice.js). `optionalTarget`: with nobody to land on the option is narrative. `limit` names a cap shared by several options ({@link LIMITS}).
  * Titles and descriptions are localized from SWFFG.Spend.Options.<id>.
  */
 const POSITIVE = { advantage: 1, triumph: 1 };
@@ -80,7 +82,7 @@ const OPTIONS = {
   recoverStrain: { costs: POSITIVE, target: "self", automation: { type: "strain", delta: -1 } },
   boostNextAlly: { costs: POSITIVE, target: "nextAlly", limit: "passedBoost", automation: { type: "nextCheck", kind: "boost" } },
   noticeDetail: { costs: POSITIVE },
-  freeManeuver: { costs: { advantage: 2, triumph: 1 } },
+  freeManeuver: { costs: { advantage: 2, triumph: 1 }, automation: { type: "maneuver" } },
   setbackTarget: { costs: { advantage: 2, triumph: 1 }, target: "target", automation: { type: "nextCheck", kind: "setback" } },
   boostAnyAlly: { costs: { advantage: 2, triumph: 1 }, target: "ally", limit: "passedBoost", automation: { type: "nextCheck", kind: "boost" } },
   negateDefense: { costs: { advantage: 3, triumph: 1 } },
@@ -95,7 +97,7 @@ const OPTIONS = {
 
   sufferStrain: { costs: NEGATIVE, target: "self", automation: { type: "strain", delta: 1 } },
   loseManeuverBenefit: { costs: NEGATIVE },
-  opponentFreeManeuver: { costs: { threat: 2, despair: 1 } },
+  opponentFreeManeuver: { costs: { threat: 2, despair: 1 }, target: "target", optionalTarget: true, automation: { type: "maneuver" } },
   boostTarget: { costs: { threat: 2, despair: 1 }, target: "target", automation: { type: "nextCheck", kind: "boost" } },
   setbackAlly: { costs: { threat: 2, despair: 1 }, target: "ally", automation: { type: "nextCheck", kind: "setback" } },
   fallProne: { costs: { threat: 3, despair: 1 }, target: "self", automation: { type: "status", status: "prone" } },
@@ -331,23 +333,59 @@ export default class SpendResults {
   }
 
   /**
-   * The next initiative slot on the roller's side, after the current turn.
-   * @returns {?{combat: Combat, turn: Combatant, round: number, claimant: ?Combatant}}
+   * The roller's side, as a token disposition. A sheet opened from the Actors directory names no token; its actor's
+   * own disposition then counts, since the turn may already be the other side's.
+   */
+  static _rollerSide(message, combat) {
+    const token = this.rollerToken(message);
+    if (token) return token.disposition;
+    const actor = this.rollerActor(message);
+    if (actor) {
+      const combatant = combat.combatants.find((candidate) => candidate.actor?.uuid === actor.uuid);
+      return combatantDisposition(combatant) ?? actor.prototypeToken?.disposition ?? null;
+    }
+    return combatantDisposition(combat.combatants.get(combat.turns[combat.turn]?.id));
+  }
+
+  /**
+   * The next initiative slot on the roller's side. That is the current one when the slot of that side before it was the
+   * roller's: the results are then being spent after the turn was already passed on.
+   * @returns {?{combat: Combat, turn: Combatant, index: number, round: number, side: number, claimant: ?Combatant}}
    */
   static nextAlliedSlot(message) {
     const combat = activeCombat();
     if (!combat?.turns?.length) return null;
-    const side = this.rollerToken(message)?.disposition ?? combatantDisposition(combat.combatants.get(combat.turns[combat.turn]?.id));
+    const side = this._rollerSide(message, combat);
     if (side === null || side === undefined) return null;
     const count = combat.turns.length;
-    for (let offset = 1; offset <= count; offset++) {
-      const index = (combat.turn + offset) % count;
+    const at = (offset) => {
+      const position = combat.turn + offset;
+      const index = ((position % count) + count) % count;
       const turn = combat.turns[index];
-      if (combatantDisposition(combat.combatants.get(turn.id) ?? turn) !== side) continue;
-      const round = combat.round + (combat.turn + offset >= count ? 1 : 0);
-      return { combat, turn, round, claimant: slotClaimant(combat, turn, round) };
+      const round = combat.round + Math.floor(position / count);
+      return { combat, turn, index, round, side, own: this._slotSide(combat, turn) === side, claimant: slotClaimant(combat, turn, round) };
+    };
+    const rollerUuid = this.rollerActor(message)?.uuid;
+    const isRoller = (slot) => !!rollerUuid && slot.claimant?.actor?.uuid === rollerUuid;
+    const current = at(0);
+    if (current.own && !isRoller(current) && !current.claimant?.isDefeated) {
+      for (let offset = -1; offset > -count; offset--) {
+        const earlier = at(offset);
+        if (!earlier.own) continue;
+        if (earlier.round > 0 && isRoller(earlier)) return current;
+        break;
+      }
+    }
+    for (let offset = 1; offset <= count; offset++) {
+      const slot = at(offset);
+      // a slot whose unit has gone down since it was claimed never comes to a check
+      if (slot.own && !slot.claimant?.isDefeated) return slot;
     }
     return null;
+  }
+
+  static _slotSide(combat, turn) {
+    return combatantDisposition(combat.combatants.get(turn.id) ?? turn);
   }
 
   /* -------------------------------------------- */
@@ -436,6 +474,7 @@ export default class SpendResults {
         description: game.i18n.localize(`SWFFG.Spend.Options.${id}.Description`),
         costs: attack ? ItemRules.adjustCosts(definition.costs, ItemRules.costDelta(attack.item, attack.ammo, tableTarget, id)) : definition.costs,
         target: definition.target ?? null,
+        optionalTarget: !!definition.optionalTarget,
         limit: definition.limit ?? null,
         automation: definition.automation ?? null,
       });
@@ -515,6 +554,11 @@ export default class SpendResults {
       const context = WeaponQualities.attackContext(message, automation.weapon);
       const reasons = this.targetChoices(message, "target").map((choice) => Sunder.blocked(message, choice.actor, context));
       return reasons.length && reasons.every(Boolean) ? reasons[0] : null;
+    }
+    // the roller's own free maneuver keeps to the limit of two a turn
+    if (automation?.type === "maneuver" && !option.target) {
+      const actor = this._maneuverActor(this.rollerActor(message));
+      return actor && isActorsTurn(actor) && CharacterPilot.atManeuverLimit(actor) ? game.i18n.format("SWFFG.Spend.Errors.ManeuverLimit", { actor: actor.name }) : null;
     }
     if (automation?.type !== "strain") return null;
     const roller = this.targetChoices(message, "self")[0];
@@ -643,7 +687,7 @@ export default class SpendResults {
       if (mode && mode !== "nextAlly" && mode !== "nextCharacter") {
         const choices = this.targetChoices(message, mode, user);
         target = choices.find((choice) => choice.uuid === request.targetUuid) ?? (choices.length === 1 ? choices[0] : null);
-        if (!target && option.automation) {
+        if (!target && option.automation && !option.optionalTarget) {
           return fail({ target: "SWFFG.Spend.Errors.NoTarget", self: "SWFFG.Spend.Errors.NoRoller" }[mode] ?? "SWFFG.Spend.Errors.TargetRequired");
         }
       }
@@ -713,6 +757,14 @@ export default class SpendResults {
       return { summary: game.i18n.format(`SWFFG.Spend.Summary.${key}`, { actor: target.name, before, after }) };
     }
 
+    if (automation.type === "maneuver") {
+      const actor = this._maneuverActor(option.target ? target?.actor : this.rollerActor(message));
+      if (!actor) return null;
+      const applied = await applyToTargetActor(actor, { type: "grant-maneuver", withinLimit: !option.target });
+      if (!applied) throw noGM();
+      return { summary: game.i18n.format("SWFFG.Spend.Summary.ManeuverGranted", { actor: target?.name ?? this.rollerToken(message)?.name ?? actor.name }) };
+    }
+
     if (automation.type === "nextCheck") {
       const effect = statusLabel(NEXT_CHECK[automation.kind]);
       if (mode === "nextAlly") return this._grantNextAlly(message, automation.kind, effect);
@@ -764,9 +816,14 @@ export default class SpendResults {
     return null;
   }
 
+  /** The actor whose maneuvers the Character Pilot counts, or null when a free maneuver is only announced. */
+  static _maneuverActor(actor) {
+    return actor && actor.type !== "vehicle" && activeCombat() && CharacterPilot.enabled ? actor : null;
+  }
+
   /**
    * "Add a boost to the next allied character's check". With slots, nobody knows who that is until
-   * the slot is claimed, so the grant waits on the combat until then.
+   * the slot is claimed, so the grant waits on the combat until then ({@link _resolvePending}).
    */
   static async _grantNextAlly(message, kind, effect) {
     const slot = this.nextAlliedSlot(message);
@@ -781,12 +838,87 @@ export default class SpendResults {
 
     if (!game.user.isGM) throw new Error(game.i18n.localize("SWFFG.GMBridge.NoGM"));
     const pending = foundry.utils.deepClone(slot.combat.getFlag("starwarsffg", PENDING_FLAG) ?? []);
-    pending.push({ id: foundry.utils.randomID(), kind, slotId: slot.turn.id, round: slot.round });
+    pending.push({ id: foundry.utils.randomID(), kind, slotId: slot.turn.id, round: slot.round, index: slot.index, side: slot.side, by: this.rollerActor(message)?.uuid ?? null });
     await slot.combat.setFlag("starwarsffg", PENDING_FLAG, pending);
     return { summary: game.i18n.format("SWFFG.Spend.Summary.NextAllyQueued", { effect }) };
   }
 
-  /** Hand out queued "next ally" grants as their slots are claimed. Active GM only. */
+  /**
+   * Who takes a queued grant: whoever claimed its slot, else the first of that side to have claimed a later slot. Its
+   * own slot may never be claimed: its unit went down, or the GM ran the NPC without claiming.
+   * @returns {?Combatant}
+   */
+  static _pendingClaimant(combat, entry) {
+    const claimantOf = (round, slotId) => {
+      const claimant = combat.combatants.get(combat.getSlotClaims(round, slotId));
+      return claimant?.actor && !claimant.isDefeated ? claimant : null;
+    };
+    const exact = claimantOf(entry.round, entry.slotId);
+    if (exact || !Number.isFinite(entry.index)) return exact;
+    for (let round = entry.round; round <= combat.round; round++) {
+      const last = round === combat.round ? combat.turn : combat.turns.length - 1;
+      for (let index = round === entry.round ? entry.index : 0; index <= last; index++) {
+        const turn = combat.turns[index];
+        if (!turn || this._slotSide(combat, turn) !== entry.side) continue;
+        const claimant = claimantOf(round, turn.id);
+        if (claimant) return claimant;
+      }
+    }
+    return null;
+  }
+
+  static async _givePending(entry, actor, name) {
+    const { count } = await applyNextCheckLocal(actor, entry.kind, 1);
+    await ChatMessage.create({
+      content: `<div class="ffg-spend-card"><div class="ffg-spend-card-auto"><i class="fa-solid fa-bolt"></i> ${loc("SWFFG.Spend.Summary.NextCheck", { effect: statusLabel(NEXT_CHECK[entry.kind]), actor: name, count })}</div></div>`,
+      speaker: { alias: name },
+    });
+  }
+
+  /**
+   * A character is about to roll while its side's slot is up and nobody has claimed it: it is the "next ally" all the
+   * same. Called as a roll dialog opens; the dialog shows the dice once the status lands (RollBuilderFFG#_watchRoller).
+   * @param {?Actor} actor
+   */
+  static async handOver(actor) {
+    const combat = activeCombat();
+    if (!actor || !this._handOverEntries(combat, actor).length) return;
+    if (game.users.activeGM?.isSelf) await this._handOver(combat, actor);
+    else game.socket.emit(SOCKET, { event: HAND_OVER_EVENT, actorUuid: actor.uuid, combatId: combat.id, userId: game.user.id });
+  }
+
+  static _handOverEntries(combat, actor) {
+    if (!combat || !usesSlots(combat)) return [];
+    const slot = combat.turns?.[combat.turn];
+    const combatant = combat.combatants.find((candidate) => candidate.actor?.uuid === actor.uuid);
+    if (!slot || !combatant || combatant.isDefeated || slotClaimant(combat, slot)) return [];
+    const side = combatantDisposition(combatant);
+    if (this._slotSide(combat, slot) !== side) return [];
+    return (combat.getFlag("starwarsffg", PENDING_FLAG) ?? []).filter((entry) => {
+      // an ally's check: not another one of whoever passed it on
+      if (entry.side !== side || !Number.isFinite(entry.index) || entry.by === actor.uuid) return false;
+      return combat.round > entry.round || (combat.round === entry.round && combat.turn >= entry.index);
+    });
+  }
+
+  static async _handOver(combat, actor) {
+    if (this._locks.has(combat.id)) return;
+    this._locks.add(combat.id);
+    try {
+      const entries = this._handOverEntries(combat, actor);
+      if (!entries.length) return;
+      const taken = new Set(entries.map((entry) => entry.id));
+      const pending = combat.getFlag("starwarsffg", PENDING_FLAG) ?? [];
+      await combat.setFlag("starwarsffg", PENDING_FLAG, pending.filter((entry) => !taken.has(entry.id)));
+      for (const entry of entries) await this._givePending(entry, actor, actor.token?.name ?? actor.name);
+    } catch (err) {
+      CONFIG.logger?.warn?.("Spend Results: failed to hand over a queued next-check grant", err);
+    } finally {
+      this._locks.delete(combat.id);
+    }
+  }
+
+  /** Hand out queued "next ally" grants as slots are claimed. Active GM only. */
   static async _resolvePending(combat) {
     if (!game.users.activeGM?.isSelf || !usesSlots(combat)) return;
     const pending = combat.getFlag("starwarsffg", PENDING_FLAG);
@@ -796,19 +928,10 @@ export default class SpendResults {
     try {
       const keep = [];
       for (const entry of pending) {
-        // The slot's round came and went without anyone taking it: the grant is lost with it.
-        if (combat.round > entry.round) continue;
-        const claimantId = combat.getSlotClaims(entry.round, entry.slotId);
-        const claimant = claimantId ? combat.combatants.get(claimantId) : null;
-        if (!claimant?.actor) {
-          keep.push(entry);
-          continue;
-        }
-        const { count } = await applyNextCheckLocal(claimant.actor, entry.kind, 1);
-        await ChatMessage.create({
-          content: `<div class="ffg-spend-card"><div class="ffg-spend-card-auto"><i class="fa-solid fa-bolt"></i> ${loc("SWFFG.Spend.Summary.NextCheck", { effect: statusLabel(NEXT_CHECK[entry.kind]), actor: claimant.name, count })}</div></div>`,
-          speaker: { alias: claimant.name },
-        });
+        // it waits, over the end of the round too, until someone of that side acts
+        const claimant = this._pendingClaimant(combat, entry);
+        if (claimant) await this._givePending(entry, claimant.actor, claimant.name);
+        else keep.push(entry);
       }
       if (keep.length !== pending.length) await combat.setFlag("starwarsffg", PENDING_FLAG, keep);
     } catch (err) {
@@ -865,6 +988,12 @@ export default class SpendResults {
       if (data?.event === REQUEST_EVENT) {
         // one executor: the active GM
         if (game.users.activeGM?.isSelf) await this.process(data.request);
+      } else if (data?.event === HAND_OVER_EVENT) {
+        if (!game.users.activeGM?.isSelf) return;
+        const actor = await fromUuid(data.actorUuid);
+        const user = game.users.get(data.userId);
+        const combat = game.combats.get(data.combatId);
+        if (actor && user && combat && actor.testUserPermission(user, "OWNER")) await this._handOver(combat, actor);
       } else if (data?.event === FEEDBACK_EVENT && data.userId === game.user.id) {
         ui.notifications[data.level]?.(data.text);
         SpendResultsDialog.settle();
@@ -979,6 +1108,7 @@ export class SpendResultsDialog extends ApplicationV2 {
       return `<div class="ffg-spend-target"><i class="fa-solid fa-crosshairs"></i> <select data-target>${options}</select></div>`;
     }
     if (!choices.length) {
+      if (option.optionalTarget) return "";
       return `<div class="ffg-spend-target missing">${loc(mode === "target" ? "SWFFG.Spend.Target.NoneTargeted" : "SWFFG.Spend.Target.NoAllies")}</div>`;
     }
     if (choices.length === 1) {
@@ -990,7 +1120,7 @@ export class SpendResultsDialog extends ApplicationV2 {
 
   /** Whether an option's automated effect has somewhere to land. */
   _targetAvailable(option, message) {
-    if (!option.target || !option.automation) return true;
+    if (!option.target || !option.automation || option.optionalTarget) return true;
     if (option.target === "nextAlly" && activeCombat()) return !!SpendResults.nextAlliedSlot(message);
     // out of combat the next character to roll is always somewhere to land
     if (!activeCombat() && option.automation.type === "nextCheck" && ["nextAlly", "ally"].includes(option.target)) return true;

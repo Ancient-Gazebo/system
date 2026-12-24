@@ -8,11 +8,13 @@ import { additionalDefenseKind } from "../settings/defense-skills-settings.js";
 import WeaponQualities, { bareQualityName } from "./weapon-qualities.js";
 import RangeBands from "./range-bands.js";
 import AttackModifiers from "./attack-modifiers.js";
+import AttackMinimum from "./attack-minimum.js";
 import { VEHICLE_STATUS, attackUpgradesAgainst, findStatusEffect } from "./status-effects.js";
 import ImprovisedWeapons from "./improvised-weapons.js";
 import TalentCombat from "./talent-combat.js";
 import SpecialAmmo from "../integrations/special-ammo.js";
 import SharedMemories from "./shared-memories.js";
+import SpendResults from "./spend-results.js";
 import { workingAttachments } from "./working-attachments.js";
 import { characteristicDiceFields } from "../config/ffg-modifiers.js";
 
@@ -35,6 +37,7 @@ export default class DiceHelpers {
    * @param {number}  [opts.extraDifficulty]  difficulty from sources outside the skill (item status)
    * @param {boolean} [opts.consumeUpgrades]  spend the pool's `upgrades` as ability upgrades
    * @param {boolean} [opts.applyDifficulty]  compute a difficulty side at all
+   * @param {number}  [opts.minDifficulty]    the fewest difficulty dice (helpers/attack-minimum.js)
    * @param {?object} [opts.source]           modifier provenance, for the dice-pool tooltip
    * @returns {DicePoolFFG}
    */
@@ -47,6 +50,7 @@ export default class DiceHelpers {
     extraDifficulty = 0,
     consumeUpgrades = true,
     applyDifficulty = true,
+    minDifficulty = 0,
     source = null,
   }) {
     const n = (value) => Number(value) || 0;
@@ -77,6 +81,7 @@ export default class DiceHelpers {
         n(baseDifficulty) + n(inc.difficulty) + n(extraDifficulty) + n(skill?.difficulty) - n(skill?.decreaseDifficulty)
       );
     }
+    if (minDifficulty) poolData.minDifficulty = minDifficulty;
     if (source) poolData.source = source;
 
     const dicePool = new DicePoolFFG(poolData);
@@ -108,6 +113,7 @@ export default class DiceHelpers {
    * @param {Item}   [opts.item]           the item being rolled, if any
    * @param {?string} [opts.baseSkillKey]  the skill the roll started from, for non-item rolls
    * @param {?object} [opts.overrides]     `{skill, characteristic}` chosen for this roll only
+   * @param {?Actor} [opts.attacker]       whoever makes the attack, for a check with no item behind it
    * @returns {Promise<{dicePool: DicePoolFFG, profile: object, skill: object, characteristic: object, label: string}>}
    */
   static async assemblePool({
@@ -124,6 +130,7 @@ export default class DiceHelpers {
     incoming = null,
     consumeUpgrades = true,
     talentExtras = null,
+    attacker = null,
   }) {
     const profile = RollProfiles.resolve(actorData, item, overrides, baseSkillKey);
     const skill = actorData?.skills?.[profile.skill] ?? (await this.buildFallbackSkill(actorData, profile.skill));
@@ -146,6 +153,8 @@ export default class DiceHelpers {
       // than on the quality item: it has to be re-derived whenever the pool is.
       extraDifficulty: extraDifficulty + WeaponQualities.cumbersomePenalty(item, actorData),
       consumeUpgrades,
+      // a weapon, or a skill set to face defence rolled from a sheet: a tool's own check (a roll request) names no attacker
+      minDifficulty: !item && !attacker ? 0 : AttackMinimum.forAttack(this.attackKind({ value: profile.baseSkill ?? profile.skill }, itemData), attacker ?? item?.actor),
     });
 
     // boost from the situation (a prone target, see helpers/attack-modifiers.js)
@@ -264,6 +273,8 @@ export default class DiceHelpers {
     if (!(await TalentCombat.mayAttack(obj.actor ?? actor, item, skillName))) return;
     // a weapon already in hand: its first attack is when Shared Memories may start (helpers/shared-memories.js)
     await SharedMemories.offer(obj.actor ?? actor, item);
+    // the turn's slot may be unclaimed: a passed-on boost still waits for this roller (helpers/spend-results.js)
+    await SpendResults.handOver(obj.actor ?? actor);
     const talentExtras = TalentCombat.situation(obj.actor ?? actor, item, skillName);
 
     // Re-assembled from scratch whenever the roll dialog's skill/characteristic dropdowns change, so
@@ -281,6 +292,7 @@ export default class DiceHelpers {
         extraAdvantage: situation?.advantage ?? 0,
         upgradeType: type,
         talentExtras,
+        attacker: obj.actor ?? actor,
       });
 
     const rolled = await assemble(null);
@@ -294,7 +306,7 @@ export default class DiceHelpers {
       itemData,
       flavorText,
       sound,
-      { profile: this.buildProfileOptions(data.data, item, rolled, assemble), rangeNotice: AttackModifiers.mergeNotices(range, ship, situation, TalentCombat.notice(talentExtras)), attackOptions: situation?.options ?? [], talentCombat: talentExtras }
+      { profile: this.buildProfileOptions(data.data, item, rolled, assemble), rangeNotice: AttackModifiers.mergeNotices(range, ship, situation, TalentCombat.notice(talentExtras)), attackOptions: situation?.options ?? [], talentCombat: talentExtras, attackSkill: skillName }
     );
   }
 
@@ -513,6 +525,8 @@ export default class DiceHelpers {
     const situation = AttackModifiers.personal(actor, item, { base: range?.difficulty ?? 2 });
     if (!(await TalentCombat.mayAttack(actor, item))) return;
     await SharedMemories.offer(actor, item);
+    // the turn's slot may be unclaimed: a passed-on boost still waits for this roller (helpers/spend-results.js)
+    await SpendResults.handOver(actor);
     const talentExtras = TalentCombat.situation(actor, item, null);
 
     const assemble = async (overrides) =>

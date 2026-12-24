@@ -42,6 +42,7 @@ import { escapeHTML } from "./html.js";
 import TalentReactions from "./talent-reactions.js";
 import TalentMystic from "./talent-mystic.js";
 import ForceTalents from "./force-talents.js";
+import SignatureRules from "./signature-rules.js";
 
 const { DialogV2 } = foundry.applications.api;
 
@@ -486,6 +487,9 @@ export default class TalentAttacks {
     // Makashi Finish: +10 for each Force point spent on the card (helpers/force-talents.js)
     const finish = ForceTalents.critBonus(message);
     if (finish) add(finish, t("Crit.Recorded", { count: finish, from: "Makashi Finish" }));
+    // Deadly Crescendo: +10 for each successful combat check this round (helpers/signature-rules.js)
+    const crescendo = SignatureRules.critBonus(attacker);
+    if (crescendo) add(crescendo, t("Crit.Recorded", { count: crescendo, from: "Deadly Crescendo" }));
     const dealt = Math.max(0, Number(marker(attacker, MARK_B.toTheDeath)?.flags?.starwarsffg?.crit) || 0);
     if (dealt) add(dealt, t("Crit.ToTheDeath", { name: attacker.name, count: dealt }));
     const suffered = Math.max(0, Number(marker(target, MARK_B.toTheDeath)?.flags?.starwarsffg?.crit) || 0);
@@ -686,6 +690,9 @@ export default class TalentAttacks {
     // Power From Beyond: no Destiny Point, a committed Force die (helpers/talent-mystic.js)
     const beyond = TalentMystic.damageRow(message, attacker);
     if (beyond) rows.push(beyond);
+    // Finish the Job: damage for the attacker's own Critical Injuries (helpers/signature-rules.js)
+    const finish = SignatureRules.damageRow(attacker);
+    if (finish) rows.push(finish);
     return rows;
   }
 
@@ -710,7 +717,7 @@ export default class TalentAttacks {
       if (!root.querySelector(`[name="talentdmg-${row.key}"]`)?.checked) continue;
       const allies = row.perAlly ? Math.max(0, parseInt(root.querySelector(`[name="talentdmg-allies-${row.key}"]`)?.value, 10) || 0) : 0;
       const damage = row.perAlly ? row.perAlly * allies : row.damage;
-      if (damage > 0) chosen.push({ key: row.key, talent: row.talent, damage, perRound: Boolean(row.perAlly), free: Boolean(row.free) });
+      if (damage > 0) chosen.push({ key: row.key, talent: row.talent, damage, perRound: Boolean(row.perAlly), free: Boolean(row.free), signature: Boolean(row.signature) });
     }
     return { total: chosen.reduce((sum, entry) => sum + entry.damage, 0), chosen };
   }
@@ -720,7 +727,7 @@ export default class TalentAttacks {
     const lines = [];
     for (const entry of chosen) {
       if (entry.free) {
-        lines.push(await TalentMystic.damageRowUsed(message, attacker, entry.damage));
+        lines.push(entry.signature ? SignatureRules.damageRowUsed(attacker, entry.damage) : await TalentMystic.damageRowUsed(message, attacker, entry.damage));
         continue;
       }
       const paid = await payDestiny(attacker);

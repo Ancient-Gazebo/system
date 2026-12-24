@@ -5,12 +5,12 @@ import { DicePoolFFG } from "./pool.js";
  * What a roll card records about the attack and the talents behind it, which a reroll (or Overpowered's
  * Free Attack) of that card keeps: the targets, Auto-fire declared and a Called Shot (`attack`), the check
  * made (`check`), Finish the Fight (Improved)'s and Hunter's Critical bonuses, the Talents panel options
- * ticked, Exceed Specifications' item, the qualities a Spiritual Weapon was granted, a False Trail on the check and the weapons rolled through Shared Memories. A reroll is posted as a new card, and without these the card
+ * ticked, Exceed Specifications' item, the qualities a Spiritual Weapon was granted, a False Trail on the check, a signature ability's own check and the weapons rolled through Shared Memories. A reroll is posted as a new card, and without these the card
  * buttons fell back to whatever was targeted at the click, forgot Auto-fire and the Called Shot, and left
  * the talents out of Apply Crit and Spend Results. What belongs to the old card alone (its Spend Results
  * record, Blast applied, the reroll markers, Caretaker's one-off reroll, a check's own Apply button) stays.
  */
-export const CARRIED_FLAGS = ["attack", "check", "finishTheFight", "talentOptions", "talentCritBonus", "exceedSpecs", "sharedMemories", "gmDestiny", "craftingCheck", "spiritualQualities", "falseTrail", "forceCheck", "forceCalm", "forceConstrain", "forceCorrupt"];
+export const CARRIED_FLAGS = ["attack", "check", "finishTheFight", "talentOptions", "talentCritBonus", "exceedSpecs", "sharedMemories", "gmDestiny", "craftingCheck", "spiritualQualities", "falseTrail", "forceCheck", "forceCalm", "forceConstrain", "forceCorrupt", "signature"];
 
 /**
  * The attack and talent details of a roll card, to put on its reroll's card (`flags.starwarsffg`).

@@ -138,6 +138,9 @@ export class ActorFFG extends Actor {
      */
 
     CONFIG.logger.debug(`Performing pre-update on ${this.name}`);
+    // The NPC refit (helpers/npc-refit.js) works out every stored value itself: a Brawn lowered because the
+    // character's cybernetics now add theirs must not take the wound threshold and soak along.
+    if (options.ffgNpcRefit) return super._preUpdate(changes, options, user);
     this._convertEncumbranceEditToOffset(changes);
     // Turning a vehicle into a minion group: its current thresholds describe one ship, so carry them
     // into the per-ship fields rather than leaving those at 0, which would zero the group totals.
@@ -847,6 +850,22 @@ export class ActorFFG extends Actor {
         existing.source = [...(existing.source ?? []), source];
       } else {
         list.push({ name: grant.name, itemId: grant.item.id, description: "", activation: "", isRanked: true, rank: grant.rank, granted: true, source: [source] });
+      }
+    }
+    // talents an effect lends (Much to Learn, helpers/signature-rules.js): the teacher's ranks, not added to one's own
+    for (const effect of this.effects ?? []) {
+      const lent = effect.disabled ? null : effect.flags?.starwarsffg?.grantedTalents;
+      if (!Array.isArray(lent)) continue;
+      for (const talent of lent) {
+        if (!talent?.name) continue;
+        const source = { type: "effect", typeLabel: "SWFFG.ItemRules.GrantedBy", name: effect.name, id: effect.id };
+        const existing = list.find((entry) => entry.name === talent.name);
+        if (existing) {
+          if (existing.isRanked) existing.rank = Math.max(parseInt(existing.rank, 10) || 0, talent.rank);
+          existing.source = [...(existing.source ?? []), source];
+        } else {
+          list.push({ name: talent.name, itemId: null, description: talent.description ?? "", activation: talent.activation ?? "", activationLabel: talent.activationLabel ?? "", isRanked: Boolean(talent.isRanked), rank: talent.isRanked ? talent.rank : "N/A", granted: true, source: [source] });
+        }
       }
     }
   }

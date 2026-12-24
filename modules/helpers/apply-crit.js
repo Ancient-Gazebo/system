@@ -18,6 +18,7 @@ import TwoWeapon from "./two-weapon.js";
 import IonRules from "./ion.js";
 import Ramming from "./ramming.js";
 import TalentCombat from "./talent-combat.js";
+import SignatureRules from "./signature-rules.js";
 import TalentAttacks from "./talent-attacks.js";
 import ItemRules from "./item-rules.js";
 import { talentRanks } from "./talent-automation.js";
@@ -101,8 +102,9 @@ export class ApplyCrit {
    * Critical Roller in apply mode (which rolls, draws from the table, and
    * embeds the result on the target).
    * @param {ChatMessage} message
+   * @param {boolean} [options.automatic]  the hit brings the Critical by itself (The Harder They Fall)
    */
-  static async show(message) {
+  static async show(message, { automatic = false } = {}) {
     // A two-weapon attack whose second weapon hit: the Critical is one weapon's, with its own Vicious and
     // its own activations on Spend Results (helpers/two-weapon.js).
     let weapon = "primary";
@@ -167,6 +169,13 @@ export class ApplyCrit {
       return;
     }
 
+    // Unexpected Demise: a rival is out, as a minion would be (helpers/signature-rules.js)
+    const demise = TalentCombat.enabled ? await SignatureRules.demise(SpendResults.rollerActor(message), realActor) : null;
+    if (demise) {
+      await ChatMessage.create({ speaker: message.speaker, content: `<div class="ffg-spend-card"><div class="ffg-spend-card-auto"><i class="fa-solid fa-skull"></i> ${foundry.utils.escapeHTML(demise)}</div></div>` });
+      return;
+    }
+
     // Vicious: substring match on chat-embedded qualities; sum totalRanks.
     // Pre-seeds the roller's flat Additional Modifier at +10 per rank.
     const qualities = itemSystem.doNotSubmit?.qualities || [];
@@ -180,7 +189,8 @@ export class ApplyCrit {
 
     // Each time the Critical rating was triggered beyond the first adds +10 (the spend option says so), +50 at most.
     // (not for a ram's Critical in place of its damage, which no triumph bought)
-    const extraActivations = ramCrit?.mode === "forgo" ? 0 : Math.clamp(SpendResults.critActivations(message, weapon) - 1, 0, CRIT_ACTIVATION_MAX - 1);
+    // An automatic Critical (The Harder They Fall) is the first one, so every activation adds.
+    const extraActivations = ramCrit?.mode === "forgo" ? 0 : Math.clamp(SpendResults.critActivations(message, weapon) - (automatic ? 0 : 1), 0, CRIT_ACTIVATION_MAX - 1);
 
     // Lethal Blows: the attacker's ranks, +10 each to a Critical Injury (not a vehicle's Critical Hit).
     const lethalRanks = type === "vehicle" ? 0 : Medicine.talentRanks(SpendResults.rollerActor(message), "Lethal Blows");
@@ -193,6 +203,11 @@ export class ApplyCrit {
 
     // Juyo Savagery, Hunter, To the Death!, Tenacious (helpers/talent-attacks.js), said in a notice
     const talents = type === "vehicle" || !TalentCombat.enabled ? { bonus: 0, lines: [] } : TalentAttacks.critBonus(message, SpendResults.rollerActor(message), realActor);
+    // Deadly Crescendo adds to a vehicle's Critical Hit as well
+    if (type === "vehicle" && TalentCombat.enabled) {
+      talents.bonus = SignatureRules.critBonus(SpendResults.rollerActor(message));
+      if (talents.bonus) talents.lines.push(game.i18n.format("SWFFG.TalentAttacks.Crit.Recorded", { count: talents.bonus, from: "Deadly Crescendo" }));
+    }
     if (talents.lines.length) ui.notifications.info(talents.lines.join(" "));
 
     // the weapon's and its ammo's own modifier to the Critical Injury roll (helpers/item-rules.js)

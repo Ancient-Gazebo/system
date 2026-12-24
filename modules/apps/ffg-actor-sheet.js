@@ -91,6 +91,26 @@ export class FFGActorSheet extends FFGDocumentSheet {
     return classes;
   }
 
+  /** @override A button for the Character Pilot in the title bar, next to the menu. */
+  async _renderFrame(options) {
+    const frame = await super._renderFrame(options);
+    const { default: CharacterPilot } = await import("./character-pilot.js");
+    if (!CharacterPilot.enabled || !CharacterPilot.canPilot(this.actor)) return frame;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "header-control icon fa-solid fa-gamepad";
+    button.dataset.tooltip = game.i18n.localize("SWFFG.Pilot.Title");
+    button.setAttribute("aria-label", button.dataset.tooltip);
+    button.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      CharacterPilot.open(this.actor);
+    });
+    const header = frame.querySelector(".window-header");
+    header?.insertBefore(button, header.querySelector('.header-control[data-action="toggleControls"], .header-control[data-action="close"]'));
+    return frame;
+  }
+
   _getHeaderControls() {
     const controls = super._getHeaderControls();
     if (!this.isEditable) return controls;

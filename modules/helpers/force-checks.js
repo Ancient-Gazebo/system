@@ -17,7 +17,7 @@ import RangeBands from "./range-bands.js";
 import TalentCombat, { mayUse, stampUse, targetsOf } from "./talent-combat.js";
 import { charOf, skillKeyOf } from "./talent-tactics.js";
 import CreatureSize from "./creature-size.js";
-import ForceEffects, { BANDS, askForm, forceFree, forceMax, gainConflict, holding, flagsOf, nat, norm, powerKind, t } from "./force-effects.js";
+import ForceEffects, { BANDS, askForm, forceFree, forceMax, gainConflict, holding, isCareerSkill, flagsOf, nat, norm, powerKind, t } from "./force-effects.js";
 import { escapeHTML } from "./html.js";
 
 const FLAG = "forceCheck";
@@ -64,7 +64,7 @@ const JOINS = /^(?:empowered|enhanced)\b|\binfluence$/i;
 const JOINS_NOT = /empowered (?:initiative|implement|brawn|agility)/i;
 
 /** The actor's skills of a name: "Computers" is both Computers skills. */
-function skillKeys(actor, names) {
+export function skillKeys(actor, names) {
   const out = [];
   for (const name of names) {
     const exact = skillKeyOf(actor, name);
@@ -86,7 +86,7 @@ function opposition(actor, name) {
 }
 
 /** The hardest of several opponents. */
-const hardest = (tokens, skill) => tokens.map((token) => opposition(token.actor, skill)).sort((a, b) => b.difficulty + b.upgrades - (a.difficulty + a.upgrades))[0];
+export const hardest = (tokens, skill) => tokens.map((token) => opposition(token.actor, skill)).sort((a, b) => b.difficulty + b.upgrades - (a.difficulty + a.upgrades))[0];
 
 /** Built weapons' qualities, for the card (doNotSubmit) and for the rules (itemmodifier). */
 const quality = (name, rank = 0) => ({ name, rank });
@@ -341,8 +341,7 @@ export default class ForceChecks {
 
   /** Tick boxes: a power's Force dice in this check, and what a power has left waiting for one. */
   static options({ app, actor, item, skill, add }) {
-    if (!ForceEffects.enabled) return;
-    const free = forceFree(actor);
+    const free = ForceEffects.enabled ? forceFree(actor) : 0;
     const own = app?.messageFlags?.[FLAG];
     if (free > 0 && !own && actor.type !== "minion") {
       for (const power of ForcePowers.powers(actor)) {
@@ -355,6 +354,9 @@ export default class ForceChecks {
     // Foresee's Strength, Psychometry's Strength, Burst of Speed's Surge: held by a marker until used or ended
     for (const effect of holding(actor, "forceOption")) {
       const option = flagsOf(effect).forceOption;
+      // a signature ability's belong to the talents' automation (helpers/signature-rules.js)
+      if (!(flagsOf(effect).signatureFx ? TalentCombat.enabled : ForceEffects.enabled)) continue;
+      if ((option.attack && item?.type !== "weapon") || (option.notCareer && (!skill || isCareerSkill(actor, skill)))) continue;
       const wanted = option.skills ? option.skills.includes(norm(skill)) || (option.orAttack && item?.type === "weapon") : true;
       if (!wanted) continue;
       add({
@@ -374,9 +376,14 @@ export default class ForceChecks {
             if (nat(pool.difficulty)) pool.difficulty -= 1;
             else if (nat(pool.challenge)) pool.challenge -= 1;
           }
+          for (let left = nat(option.downgrade); left > 0 && nat(pool.challenge); left--) {
+            pool.challenge -= 1;
+            pool.difficulty = nat(pool.difficulty) + 1;
+          }
         },
       });
     }
+    if (!ForceEffects.enabled) return;
     // Ebb / Flow: whether a player's Destiny Point upgraded this check is the table's to say
     for (const holder of new Set((canvas?.tokens?.placeables ?? []).map((token) => token.actor).filter(Boolean))) {
       for (const effect of holding(holder, "forceDestiny")) {

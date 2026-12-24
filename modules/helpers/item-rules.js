@@ -38,6 +38,9 @@ const carriedGear = (item) => item?.type === "gear" && item.system?.equippable?.
   && !item.flags?.starwarsffg?.config?.countsAsCybernetic
   && !item.flags?.starwarsffg?.ionDisabled && item.flags?.starwarsffg?.itemDamage !== "Major";
 
+/** The same change from an effect on the actor (Unmatched Survivability's, helpers/signature-rules.js). */
+const fromEffects = (actor, field) => (actor?.effects ?? []).reduce((sum, effect) => sum + (effect.disabled || effect.isSuppressed ? 0 : int(flagsOf(effect)[field])), 0);
+
 export default class ItemRules {
   /** The ammo record's copy of an ammo item's rules, for SpecialAmmo.forRoll. */
   static ammoRecord(ammo) {
@@ -123,21 +126,21 @@ export default class ItemRules {
   static incomingCritRoll(actor) {
     let total = int(flagsOf(actor).incomingCritRoll);
     for (const it of actor?.items ?? []) if (working(it)) total += int(flagsOf(it).incomingCritRoll);
-    return total;
+    return total + fromEffects(actor, "incomingCritRoll");
   }
 
   /** What of that lowers the roll (as a positive amount), without what raises it: Precision Strike's chosen injury. */
   static incomingCritReduction(actor) {
     let total = Math.max(0, -int(flagsOf(actor).incomingCritRoll));
     for (const it of actor?.items ?? []) if (working(it)) total += Math.max(0, -int(flagsOf(it).incomingCritRoll));
-    return total;
+    return total + Math.max(0, -fromEffects(actor, "incomingCritRoll"));
   }
 
   /** The change to the Critical rating of attacks against the actor (Cybernetic Frailty: -1, never below 1 in use). */
   static incomingCritRating(actor) {
     let total = int(flagsOf(actor).incomingCritRating);
     for (const it of actor?.items ?? []) if (working(it)) total += int(flagsOf(it).incomingCritRating);
-    return total;
+    return total + fromEffects(actor, "incomingCritRating");
   }
 
   /** More difficulty on Medicine checks to heal the actor (a cybernetic's Neural Static, +1 each). */

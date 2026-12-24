@@ -25,6 +25,7 @@ import { CONCEALED } from "./attack-modifiers.js";
 import { MARKER, STATUS, findStatusEffect, temporaryStatusEffects } from "./status-effects.js";
 import { AE_MODES } from "../config/ffg-active-effect-modes.js";
 import { getGroupCount } from "./minions.js";
+import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
 
 const CHARACTERISTICS = ["Brawn", "Agility", "Intellect", "Cunning", "Willpower", "Presence"];
 const SOCIAL = ["charm", "coercion", "deception", "leadership", "negotiation"];
@@ -338,47 +339,117 @@ function commune(ctx) {
   ];
 }
 
+/** The qualities each of Conjure's upgrades may put on a weapon, one for every time it is activated. */
+const CONJURED = { guard: [["Defensive", 1], ["Deflection", 1], ["Stun", 4]], danger: [["Burn", 3], ["Pierce", 3], ["Vicious", 3]] };
+
+/**
+ * A dialog with Conjure's qualities, where no more can be ticked than were paid for.
+ * @param {object} spec  `left` = how many of each group are still to be chosen, `had` = qualities the weapon has, `strength`
+ *                       = uses of Strength not given to an object yet
+ * @returns {Promise<?{form: object, picked: {name: string, rank: number, group: string}[], strength: number, mercy: boolean}>}
+ */
+async function askConjured({ title, hint, left, had = [], strength = 0, extra = "", boxes = "" }) {
+  const groups = Object.entries(CONJURED).filter(([group]) => left[group] > 0);
+  const lists = groups.map(([group, list]) => `<fieldset class="ffg-conjure-group" data-group="${group}" data-max="${left[group]}"><legend>${foundry.utils.escapeHTML(t(`Ask.Conjure${group === "guard" ? "Guard" : "Danger"}`, { count: left[group] }))}</legend>${list
+    .map(([name, rank]) => `<label class="ffg-talent-choice" style="display:flex;gap:0.4em;align-items:center;"><input type="checkbox" name="${group}" value="${name}" ${had.includes(name) ? 'disabled data-had="1"' : ""} /> ${name} ${rank}${had.includes(name) ? ` <i>(${t("Ask.ConjureHad")})</i>` : ""}</label>`)
+    .join("")}</fieldset>`).join("");
+  const power = strength ? `<div class="form-group"><label>${t("Field.ConjureStrength", { count: strength })}</label><input type="number" name="strength" min="0" max="${strength}" step="1" value="${strength}" /></div>` : "";
+  const answer = await DialogV2.prompt({
+    window: { title },
+    classes: ["dialog", "starwarsffg"],
+    content: `<p class="notes">${foundry.utils.escapeHTML(hint)}</p>${extra}<div class="ffg-conjure-weapon">${lists}${boxes}</div>${power}`,
+    render: (_event, dialog) => {
+      const paint = () => {
+        // a tool takes no qualities
+        const tool = dialog.element.querySelector("[name=kind]")?.value === "tool";
+        const weapon = dialog.element.querySelector(".ffg-conjure-weapon");
+        if (weapon) weapon.style.display = tool ? "none" : "";
+        for (const group of dialog.element.querySelectorAll(".ffg-conjure-group")) {
+          const inputs = [...group.querySelectorAll("input")];
+          const full = inputs.filter((input) => input.checked).length >= Number(group.dataset.max);
+          for (const input of inputs) {
+            input.disabled = !!input.dataset.had || (full && !input.checked);
+            // sheet themes do not show a box as locked
+            input.closest("label").style.opacity = input.disabled ? "0.45" : "";
+          }
+        }
+      };
+      dialog.element.addEventListener("change", paint);
+      paint();
+    },
+    ok: {
+      label: game.i18n.localize("SWFFG.TalentCombat.Confirm"),
+      callback: (_event, button) => {
+        const { form } = button;
+        const weapon = form.elements.kind?.value !== "tool";
+        const picked = weapon ? groups.flatMap(([group, list]) => [...form.querySelectorAll(`input[name=${group}]:checked`)].slice(0, left[group]).map((input) => ({ name: input.value, rank: list.find(([name]) => name === input.value)[1], group }))) : [];
+        return { picked, strength: Math.min(strength, nat(form.elements.strength?.value)), mercy: weapon && !!form.elements.mercy?.checked, form: { name: form.elements.name?.value ?? "", kind: form.elements.kind?.value ?? "", item: form.elements.item?.value ?? "" } };
+      },
+    },
+    rejectClose: false,
+  });
+  return answer && typeof answer === "object" ? answer : null;
+}
+
 function conjure(ctx) {
   const total = ctx.basics.length ? 1 + ctx.count("Magnitude") : 0;
-  const made = ctx.applied.filter((entry) => entry.key === "conjure" && entry.itemId === ctx.power.id).length;
-  if (made >= total) return [];
-  const guard = ctx.count("Protective Weapon");
-  const danger = ctx.count("Dangerous Weapon");
+  const own = ctx.applied.filter((entry) => ["conjure", "imbueWeapon"].includes(entry.key) && entry.itemId === ctx.power.id);
+  const made = own.filter((entry) => entry.key === "conjure").length;
+  // each activation is one quality on one weapon, or one step of Strength on one object, chosen once for all of them
+  // (with everything ended, what was added to it is free again too)
+  const spent = (field) => (made ? own : []).reduce((sum, entry) => sum + nat(entry.spent?.[field]), 0);
+  const left = { guard: Math.max(0, ctx.count("Protective Weapon") - spent("guard")), danger: Math.max(0, ctx.count("Dangerous Weapon") - spent("danger")) };
+  const strength = Math.max(0, ctx.count("Strength") - spent("strength"));
+  const empowered = ctx.count("Empowered Implement") > spent("empowered");
+  const imbued = ctx.count("Imbued Implement") > spent("imbued");
+  /** "another Force user" */
+  const another = (actor) => actor.uuid !== ctx.actor.uuid && forceMax(actor) > 0;
+  /** What one object only has of the upgrades activated: the first use, and the rating of another Force user who holds it. */
+  const once = async (holder, uuid, name, id, weapon) => {
+    const marks = [];
+    const gives = { empowered: empowered && weapon ? 1 : 0, imbued: imbued && another(holder.actor) ? 1 : 0 };
+    if (gives.empowered) marks.push(await put(ctx, holder, { key: `conjure-first-${id}`, name: t("Mark.firstUse", { name }), flags: { forceSituation: [{ side: "own", attack: true, item: uuid, add: { success: 1, advantage: 1 }, use: "once" }] }, life: { encounter: true }, sustain: false }));
+    return { marks, gives };
+  };
+  const used = (answer) => ({ guard: answer.picked.filter((entry) => entry.group === "guard").length, danger: answer.picked.filter((entry) => entry.group === "danger").length, strength: answer.strength });
+  const say2 = (list) => list.map((entry) => `${entry.name} ${entry.rank}`);
+  /** The weapons and tools of this card that are still there. */
+  const items = () => own.filter((entry) => entry.key === "conjure").flatMap((entry) => (entry.marks ?? []).map((mark) => {
+    const effect = fromUuidSync(mark.uuid, { strict: false })?.effects?.find?.((candidate) => flagsOf(candidate).tool === mark.key);
+    return flagsOf(effect).forceItem?.uuid ? fromUuidSync(flagsOf(effect).forceItem.uuid, { strict: false }) : null;
+  })).filter((item) => item && (strength || (item.type === "weapon" && (left.guard || left.danger || empowered)) || (imbued && item.actor && another(item.actor))));
+  const there = made ? items() : [];
   return [
-    act("conjure", "wand-magic-sparkles", async () => {
+    made < total && act("conjure", "wand-magic-sparkles", async () => {
       const holder = targetsOf(ctx.actor).length === 1 ? targetOf(targetsOf(ctx.actor)[0].actor, targetsOf(ctx.actor)[0]) : targetOf(ctx.actor);
       const perfect = ctx.has("Perfected Form") && skillKeyOf(ctx.actor, "Lightsaber");
       const skills = [["Melee", "Melee"], ["Brawl", "Brawl"], ...(perfect ? [["Lightsaber", "Lightsaber"]] : [])];
-      const offer = [
-        ...(guard ? [["Defensive", 1], ["Deflection", 1], ["Stun", 4]] : []).map(([name, rank]) => ({ name, rank, group: "guard" })),
-        ...(danger ? [["Burn", 3], ["Pierce", 3], ["Vicious", 3]] : []).map(([name, rank]) => ({ name, rank, group: "danger" })),
-      ];
       const mercy = ctx.has("Mercy / Cruelty") && onlyLight(ctx);
       const cruelty = ctx.has("Mercy / Cruelty") && onlyDark(ctx);
-      const answer = await askChoices({
+      const answer = await askConjured({
         title: ctx.power.name,
-        hint: t(offer.length ? "Ask.ConjureQualities" : "Ask.Conjure", { name: holder.name, guard, danger }),
-        choices: [...offer.map((entry) => ({ value: entry.name, label: `${entry.name} ${entry.rank}` })), ...(mercy ? [{ value: "mercy", label: t("Ask.Mercy"), checked: false }] : [])],
+        hint: t("Ask.Conjure", { name: holder.name }),
+        left,
+        strength,
         extra: `<div class="form-group"><label>${t("Field.Name")}</label><input type="text" name="name" value="${foundry.utils.escapeHTML(t("Conjured.Name"))}" /></div>
           <div class="form-group"><label>${t("Field.Kind")}</label><select name="kind">${skills.map(([value, label]) => `<option value="${value}">${foundry.utils.escapeHTML(t("Conjured.Weapon", { skill: label }))}</option>`).join("")}<option value="tool">${t("Conjured.Tool")}</option></select></div>`,
+        boxes: mercy ? `<label class="ffg-talent-choice" style="display:flex;gap:0.4em;align-items:center;"><input type="checkbox" name="mercy" /> ${foundry.utils.escapeHTML(t("Ask.Mercy"))}</label>` : "",
       });
       if (!answer) return null;
-      const picked = offer.filter((entry) => answer.values.includes(entry.name));
-      if (picked.filter((entry) => entry.group === "guard").length > guard || picked.filter((entry) => entry.group === "danger").length > danger) return ui.notifications.warn(t("Errors.TooManyQualities", { guard, danger })) && null;
-      const strength = ctx.count("Strength");
+      const { picked } = answer;
       const flags = { starwarsffg: { forceItem: true, conjuredBy: ctx.actor.uuid } };
-      const name = String(answer.form.name ?? "").trim() || t("Conjured.Name");
-      const encumbrance = 1 + strength;
+      const name = answer.form.name.trim() || t("Conjured.Name");
+      const encumbrance = 1 + answer.strength;
       let data;
       if (answer.form.kind === "tool") {
         data = { name, type: "gear", img: ctx.power.img, system: { description: `<p>${t("Conjured.Text", { name: ctx.actor.name })}</p>`, encumbrance: { value: encumbrance, adjusted: encumbrance }, quantity: { value: 1 }, equippable: { carried: true, equipped: true } }, flags };
       } else {
         const { default: ImprovisedWeapons } = await import("./improvised-weapons.js");
         const skill = answer.form.kind;
-        const damage = 3 + 3 * strength + (answer.values.includes("mercy") ? 5 : 0);
+        const damage = 3 + 3 * answer.strength + (answer.mercy ? 5 : 0);
         const crit = Math.max(1, 3 - (cruelty ? 1 : 0));
         const itemmodifier = [];
-        for (const entry of [{ name: "Cortosis" }, ...picked, ...(answer.values.includes("mercy") ? [{ name: "Stun Damage" }] : [])]) itemmodifier.push(await ImprovisedWeapons._qualityEntry(entry.name, entry.rank ?? null));
+        for (const entry of [{ name: "Cortosis" }, ...picked, ...(answer.mercy ? [{ name: "Stun Damage" }] : [])]) itemmodifier.push(await ImprovisedWeapons._qualityEntry(entry.name, entry.rank ?? null));
         data = {
           name,
           type: "weapon",
@@ -407,12 +478,32 @@ function conjure(ctx) {
       const uuid = await asGM("createItem", { actorUuid: holder.actor.uuid, data }, holder.actor.isOwner);
       if (!uuid) throw new Error(t("Errors.Failed"));
       const id = foundry.utils.randomID(6).toLowerCase();
-      const other = holder.actor.uuid !== ctx.actor.uuid && forceMax(holder.actor) > 0;
-      const rating = ctx.count("Imbued Implement") && other;
-      const marks = [await put(ctx, holder, { key: `conjure-${id}`, name: t("Mark.conjured", { name }), changes: rating ? [add("system.stats.forcePool.max", 1)] : [], flags: { forceItem: { uuid } } })];
-      if (ctx.count("Empowered Implement") && data.type === "weapon") marks.push(await put(ctx, holder, { key: `conjure-first-${id}`, name: t("Mark.firstUse", { name }), flags: { forceSituation: [{ side: "own", attack: true, item: uuid, add: { success: 1, advantage: 1 }, use: "once" }] }, life: { encounter: true }, sustain: false }));
-      return { line: say("conjure", { name, holder: holder.name, list: data.type === "weapon" ? ["Cortosis", ...picked.map((entry) => `${entry.name} ${entry.rank}`)].join(", ") : t("Conjured.Tool") }), targets: [holder], marks };
+      const first = await once(holder, uuid, name, id, data.type === "weapon");
+      const marks = [await put(ctx, holder, { key: `conjure-${id}`, name: t("Mark.conjured", { name }), changes: first.gives.imbued ? [add("system.stats.forcePool.max", 1)] : [], flags: { forceItem: { uuid } } })];
+      marks.push(...first.marks);
+      return { line: say("conjure", { name, holder: holder.name, list: data.type === "weapon" ? ["Cortosis", ...say2(picked)].join(", ") : t("Conjured.Tool") }), targets: [holder], marks, spent: { ...used(answer), ...first.gives } };
     }, { again: true, data: { made: made + 1, total } }),
+    // upgrades activated after the weapon was made
+    there.length && act("imbueWeapon", "hammer", async () => {
+      const [only] = there;
+      const chosenItem = there.length > 1 ? (await askForm(ctx.power.name, "", [{ name: "item", label: t("Field.Item"), options: there.map((item) => ({ value: item.uuid, label: `${item.name} (${item.actor?.name ?? ""})` })), value: only.uuid }]))?.item : only.uuid;
+      const item = there.find((candidate) => candidate.uuid === chosenItem);
+      if (!item) return null;
+      const weapon = item.type === "weapon";
+      const had = (item.system?.itemmodifier ?? []).map((entry) => String(entry.name));
+      const more = strength || (weapon && (left.guard || left.danger));
+      const answer = more ? await askConjured({ title: ctx.power.name, hint: t("Ask.ConjureMore", { item: item.name }), left: weapon ? left : { guard: 0, danger: 0 }, had, strength }) : { picked: [], strength: 0 };
+      if (!answer) return null;
+      const id = foundry.utils.randomID(6).toLowerCase();
+      const first = await once(targetOf(item.actor), item.uuid, item.name, id, weapon);
+      if (first.gives.imbued) first.marks.push(await put(ctx, targetOf(item.actor), { key: `conjure-rating-${id}`, name: `Imbued Implement: ${item.name}`, changes: [add("system.stats.forcePool.max", 1)], flags: { forceWith: item.uuid }, life: {}, sustain: false }));
+      if (!(answer.picked.length || answer.strength || first.marks.length)) return null;
+      const { default: ImprovisedWeapons } = await import("./improvised-weapons.js");
+      const qualities = [];
+      for (const entry of answer.picked) qualities.push(await ImprovisedWeapons._qualityEntry(entry.name, entry.rank));
+      if (!(await asGM("imbueItem", { itemUuid: item.uuid, qualities, damage: weapon ? 3 * answer.strength : 0, encumbrance: answer.strength }, item.isOwner))) throw new Error(t("Errors.Gone"));
+      return { line: say("imbueWeapon", { name: item.name, list: [...say2(answer.picked), ...(answer.strength ? [t("Bit.strength", { count: answer.strength })] : []), ...(first.gives.empowered ? ["Empowered Implement"] : []), ...(first.gives.imbued ? ["Imbued Implement"] : [])].join(", ") }), marks: first.marks, spent: { ...used(answer), ...first.gives } };
+    }, { again: true }),
   ];
 }
 
@@ -460,7 +551,7 @@ function endure(ctx) {
   return [
     holds.length && act("ignoreCrit", "shield-heart", async () => {
       const record = holds[0];
-      const crits = await pickCrits(ctx.actor, ctx.has("Mastery") ? 5 : severity, Math.max(1, nat(record.dice)), ctx.power.name, (item) => !item.flags?.starwarsffg?.critSuppressed);
+      const crits = await pickCrits(ctx.actor, ctx.has("Mastery") ? 5 : severity, Math.clamp(nat(record.dice), 1, Math.max(1, ctx.char("Brawn"))), ctx.power.name, (item) => !item.flags?.starwarsffg?.critSuppressed);
       if (!crits) return null;
       await ctx.actor.updateEmbeddedDocuments("Item", crits.map((item) => ({ _id: item.id, "flags.starwarsffg.critSuppressed": true, "flags.starwarsffg.forceIgnored": true })));
       await chosen(ctx, record, { forceCrits: crits.map((item) => item.id) });
@@ -676,6 +767,9 @@ function imbueExhaust(ctx) {
           ...(skilled ? [{ name: "skill", label: t("Field.Skill"), options: [{ value: "", label: "-" }, ...skillOptions(ctx.actor)], value: "" }] : []),
         ]);
     if (!answer) return null;
+    // "The skill must be linked to the characteristics improved by this power"
+    const linked = answer.skill ? ctx.actor.system.skills[answer.skill]?.characteristic : null;
+    if (linked && ![answer.first, answer.second].includes(linked)) return ui.notifications.warn(t("Errors.SkillLinked", { skill: skillName(ctx.actor, answer.skill) })) && null;
     await oncePerEncounter(ctx, up ? "imbue" : "exhaust", targets);
     // Transference: "the target(s) of Imbue and the user gain 1 conflict"
     if (up && both) for (const actor of new Set([ctx.actor, ...targets.map((target) => target.actor)])) await gainConflict(actor, 1);

@@ -67,6 +67,11 @@ const int = (value) => {
 const t = (key, data) => (data ? game.i18n.format(`SWFFG.AttackBoosts.${key}`, data) : game.i18n.localize(`SWFFG.AttackBoosts.${key}`));
 
 export default class AttackBoosts {
+  /** The qualities offered, with whether each takes a rank. */
+  static list() {
+    return QUALITIES.map((quality) => ({ ...quality }));
+  }
+
   /** @returns {boolean} whether an item is something the boosts are for */
   static appliesTo(item) {
     // a vehicle's ram (helpers/ramming.js) is not a weapon a talent or attachment can boost

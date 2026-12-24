@@ -57,6 +57,7 @@ import SWAImporter from "./importer/swa-importer.js";
 import ActorHelpers, {xpLogUndo} from "./helpers/actor-helpers.js";
 import StackHelpers from "./helpers/stack-helpers.js";
 import CurrencyManager from "./helpers/currency.js";
+import SendCurrency from "./helpers/send-currency.js";
 import CurrencySettings from "./settings/currency-settings.js";
 import { ApplyDamage } from "./helpers/apply-damage.js";
 import { ApplyCrit } from "./helpers/apply-crit.js";
@@ -70,6 +71,7 @@ import { repairCriticalTables, setupCriticalTables } from "./helpers/crit-tables
 import { registerGlitchSmithIntegration } from "./integrations/glitchsmith.js";
 import { registerAutoAnimationsShim } from "./integrations/autoanimations.js";
 import { registerCinematicCutInsShim } from "./integrations/cinematic-cut-ins.js";
+import { registerMonksCombatDetailsShim } from "./integrations/monks-combat-details.js";
 import { registerRipperAbstractionShim } from "./integrations/ripper-system-abstraction.js";
 import { registerChromiumAudioFix } from "./helpers/chromium-audio-fix.js";
 import { registerProseMirrorTypingFix } from "./helpers/prosemirror-typing-fix.js";
@@ -81,6 +83,8 @@ import TalentTree from "./helpers/talent-tree.js";
 import { AE_MODES } from "./config/ffg-active-effect-modes.js";
 import RollRequestApp from "./apps/roll-request.js";
 import CharacterPilot from "./apps/character-pilot.js";
+import DefensePrompt from "./helpers/defense-prompt.js";
+import TalentCards from "./helpers/talent-cards.js";
 import RelationshipWeb from "./apps/relationship-web.js";
 import SpendResults from "./helpers/spend-results.js";
 import PassedDice from "./helpers/passed-dice.js";
@@ -121,6 +125,7 @@ import TalentMystic from "./helpers/talent-mystic.js";
 import TalentSpy from "./helpers/talent-spy.js";
 import ForceEffects from "./helpers/force-effects.js";
 import ForceTalents from "./helpers/force-talents.js";
+import SignatureAbilities from "./helpers/signature-abilities.js";
 import { connectRules } from "./helpers/force-rules.js";
 import CharacteristicAbilities from "./helpers/characteristic-abilities.js";
 import PcAbilities from "./helpers/pc-abilities.js";
@@ -132,6 +137,7 @@ import ForceDuel from "./apps/force-duel.js";
 import NpcGenerator from "./apps/npc-generator.js";
 import GmDestiny from "./apps/gm-destiny.js";
 import ImportReview from "./apps/import-review.js";
+import NpcRefit from "./apps/npc-refit.js";
 import { registerCopySync } from "./helpers/copy-sync.js";
 import StrainRecovery from "./helpers/strain-recovery.js";
 import SpecialAmmo from "./integrations/special-ammo.js";
@@ -190,6 +196,8 @@ Hooks.once("init", async function () {
   // Stop Cinematic Cut-ins replaying Turn Start cut-ins on every combat update (runs at
   // ready; no-op if the module is absent).
   registerCinematicCutInsShim();
+  registerMonksCombatDetailsShim();
+  CharacterPilot.registerKeybinding();
   registerRipperAbstractionShim();
 
   // Chromium sticks at the end of some audio buffers (no loop, no `ended`); trim those by a frame.
@@ -215,6 +223,7 @@ Hooks.once("init", async function () {
     diceterms: [AbilityDie, BoostDie, ChallengeDie, DifficultyDie, ForceDie, ProficiencyDie, SetbackDie],
     ActiveEffectFFG,
     CurrencyManager,
+    SendCurrency,
     CriticalRollerFFG,
     migrateSpeciesInherentEffects,
     cleanupSpeciesTalentEffects,
@@ -276,6 +285,8 @@ Hooks.once("init", async function () {
     NpcGenerator,
     // `game.ffg.ImportReview.open()` lists the copies an OggDude import left out of date (GM).
     ImportReview,
+    // `game.ffg.NpcRefit.open()` brings the items of older NPCs up to date, keeping their numbers (GM).
+    NpcRefit,
     ForcePoints,
     ForceEffects,
     TalentUses,
@@ -497,6 +508,7 @@ Hooks.once("init", async function () {
 
   // Table tools: their settings, and the one listener that has to exist before any chat arrives.
   registerDefenseSkillSettings();
+  NpcRefit.register();
   SpendResults.registerSettings();
   DestinySession.registerSettings();
   FlynsEcho.registerSettings();
@@ -1686,6 +1698,8 @@ Hooks.on("renderChatMessageHTML", async (app, html, messageData) => {
     TalentReactions.bindChatMessage(app, html);
     VoiceInMyHead.bindChatMessage(app, html);
     GmDestiny.bindChatMessage(app, html);
+    SignatureAbilities.bindChatMessage(app, html);
+    TalentCards.bindChatMessage(app, html);
   } catch (err) {
     CONFIG.logger.warn("Failed to decorate a chat message with the table tools", err);
   }
@@ -2297,6 +2311,7 @@ Hooks.once("ready", async () => {
   CriticalRollerFFG.registerChatListeners();
   // Item stack splitting + character-to-character trading (socket-relayed transfers).
   StackHelpers.registerSocket();
+  SendCurrency.register();
   // Table tools: status lifetimes, spend requests, the pilot panel's live refresh, the carousel.
   registerStatusExpiry();
   registerCritAutomation();
@@ -2334,6 +2349,9 @@ Hooks.once("ready", async () => {
   TalentSpy.register();
   ForceEffects.register();
   ForceTalents.register();
+  SignatureAbilities.register();
+  DefensePrompt.register();
+  TalentCards.register();
   CharacteristicAbilities.register();
   PcForms.register();
   ForceDuel.register();

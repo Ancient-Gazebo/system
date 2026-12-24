@@ -50,6 +50,7 @@ import PcAbilities from "./pc-abilities.js";
 import TalentMystic from "./talent-mystic.js";
 import TalentSpy from "./talent-spy.js";
 import ForceTalents from "./force-talents.js";
+import SignatureAbilities from "./signature-abilities.js";
 import { hasAbility } from "./unique-abilities.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { markDeleted } from "./update-operators.js";
@@ -147,7 +148,7 @@ export default class TalentActions {
     // a grabbed minion may still try to break free (Swing 'Em Right Round)
     if (this.enabled && actor?.type === "minion") return PcAbilities.pilotEntries(actor);
     if (!this.enabled || !actor || !["character", "nemesis", "rival"].includes(actor.type)) return [];
-    return [...TalentCombat.pilotEntries(actor), ...TalentAttacks.pilotEntries(actor), ...this.pilotEntries(actor), ...TalentTactics.pilotEntries(actor), ...TalentReactions.pilotEntries(actor), ...PcAbilities.pilotEntries(actor), ...CharacteristicAbilities.pilotEntries(actor), ...TalentMystic.pilotEntries(actor), ...TalentSpy.pilotEntries(actor), ...ForceTalents.pilotEntries(actor)];
+    return [...TalentCombat.pilotEntries(actor), ...TalentAttacks.pilotEntries(actor), ...this.pilotEntries(actor), ...TalentTactics.pilotEntries(actor), ...TalentReactions.pilotEntries(actor), ...PcAbilities.pilotEntries(actor), ...CharacteristicAbilities.pilotEntries(actor), ...TalentMystic.pilotEntries(actor), ...TalentSpy.pilotEntries(actor), ...ForceTalents.pilotEntries(actor), ...SignatureAbilities.pilotEntries(actor)];
   }
 
   /** The automated entry for a talent name, if any (Talent Use Tracking's Use button runs it). */
@@ -191,6 +192,7 @@ export default class TalentActions {
     if (TalentMystic.handles(key)) return TalentMystic.run(actor, key, pilot);
     if (TalentSpy.handles(key)) return TalentSpy.run(actor, key);
     if (ForceTalents.handles(key)) return ForceTalents.run(actor, key, pilot);
+    if (SignatureAbilities.handles(key)) return SignatureAbilities.run(actor, key, pilot);
     switch (key) {
       case "masterOfArms":
         if (!(await mayUse(actor, "Master of Arms", "encounter"))) return;

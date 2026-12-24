@@ -23,8 +23,10 @@
  *   forceOption     a tick box in the bearer's roll dialog; forceDestiny: Ebb / Flow's (both in force-checks.js)
  *   forceEnds       {release}: when the marker goes, so does the rest of its power, and the dice others committed to it
  *                   (Battle Meditation's Mastery)
+ *   forceWith       uuid of the conjured item the marker goes with
  *   forceCalm       pips taken from others' Force power checks at the bearer (Total Suppression, Calming Aura)
- * What was applied is written on the card (`forceActivations.applied`), where End takes it off again.
+ * What was applied is written on the card (`forceActivations.applied`), where End takes it off again. The Force tab lists
+ * it too (activeList(), read from the markers themselves), so it can be ended when the card is long gone.
  */
 import ForcePoints from "./force-points.js";
 import ForcePowers from "./force-powers.js";
@@ -40,6 +42,7 @@ import { CONCEALED } from "./attack-modifiers.js";
 import { findStatusEffect, stackCount, temporaryStatusEffects } from "./status-effects.js";
 import { DicePoolFFG } from "../dice/pool.js";
 import { escapeHTML } from "./html.js";
+import { powerKind } from "./force-power-text.js";
 
 export const FX = "talent-fx-";
 const HOLD = "talent-fp-";
@@ -53,12 +56,16 @@ export const t = (key, data) => (data ? game.i18n.format(`SWFFG.ForceEffects.${k
 export const namesOf = (targets) => targets.map((target) => target.name).join(", ");
 export const forceMax = (actor) => nat(actor?.system?.stats?.forcePool?.max);
 export const forceFree = (actor) => Math.max(0, forceMax(actor) - nat(actor?.system?.stats?.forcePool?.value));
-/** "Battle Meditation (Respec)" -> "battlemeditation", "Protect_Unleash" -> "protectunleash". */
-export const powerKind = (name) => norm(String(name ?? "").replace(/\(respec\)|basic power/gi, ""));
+export { powerKind };
 
 export const flagsOf = (effect) => effect?.flags?.starwarsffg ?? {};
+/** Whether an effect is about a conjured item: waiting for its first use, or gone with it. */
+const isAbout = (effect, uuid) => flagsOf(effect).forceWith === uuid || flagsOf(effect).forceSituation?.some?.((entry) => entry.item === uuid) === true;
 /** An actor's enabled effects that carry a flag. */
 export const holding = (actor, flag) => (actor?.effects ?? []).filter((effect) => !effect.disabled && !effect.isSuppressed && flagsOf(effect)[flag] !== undefined);
+
+/** Whether a skill (by its key, or the key as {@link norm} leaves it) is one of the actor's career skills. */
+export const isCareerSkill = (actor, name) => Object.entries(actor?.system?.skills ?? {}).some(([key, skill]) => norm(key) === norm(name) && Boolean(skill?.careerskill));
 
 /** An actor's token as the engine passes targets around. */
 export function targetOf(actor, token = tokenOf(actor)) {
@@ -153,16 +160,17 @@ export function skillOptions(actor, characteristics = null) {
 
 /** The committed "Duration" dice of a card that still hold, the ones not yet keeping something first. */
 function sustainTool(ctx) {
-  const live = (ctx.list ?? []).filter((record) => record.tool && isDuration(record.name) && ctx.actor.effects.some((effect) => flagsOf(effect).tool === record.tool)).map((record) => record.tool);
+  const live = (ctx.list ?? []).filter((record) => record.tool && isDuration(record.name, ctx.kind) && ctx.actor.effects.some((effect) => flagsOf(effect).tool === record.tool)).map((record) => record.tool);
   if (!live.length) return null;
   if (!EACH.includes(ctx.kind)) return live.at(-1);
-  const taken = new Set((ctx.applied ?? []).flatMap((entry) => entry.marks ?? []).map((entry) => entry.sustain));
+  // read off the markers: dice committed after an effect was applied keep it too
+  const taken = new Set(everyActor().flatMap((holder) => holder.effects.map((effect) => flagsOf(effect).forceSustain)));
   return live.find((tool) => !taken.has(tool)) ?? null;
 }
 const lifeless = ["expiry", "talentEncounter", "duration"];
 /** Powers whose Duration keeps one target or item for each time it is committed. */
 const EACH = ["imbueexhaust", "conjure"];
-const isDuration = (name) => /^duration|^trailingnexus/.test(norm(name));
+const isDuration = (name, kind = null) => /^duration|^trailingnexus/.test(norm(name)) || (kind === "burstofspeed" && norm(name) === "mastery");
 
 /**
  * Put an effect on a target, until the end of the user's next turn unless `life` says otherwise, or for as long as the
@@ -195,7 +203,8 @@ export async function putAll(ctx, targets, spec) {
 
 /** Take marks off again. */
 export async function takeBack(marks) {
-  for (const entry of marks ?? []) {
+  // last on, first off: a marker that hangs on an earlier one is gone before that one takes it along
+  for (const entry of [...(marks ?? [])].reverse()) {
     const actor = await fromUuid(entry.uuid).catch(() => null);
     if (!actor) continue;
     if (entry.statusId) await applyToTargetActor(actor, { type: "remove-status", statusId: entry.statusId });
@@ -257,7 +266,7 @@ const animated = new Set();
 const forceEffect = async (actorUuid, effectId) => {
   const effect = (await fromUuid(actorUuid))?.effects?.get(effectId);
   const flags = flagsOf(effect);
-  return flags.forceFx || String(flags.tool ?? "").startsWith(HOLD) ? effect : null;
+  return flags.forceFx || flags.signatureFx || String(flags.tool ?? "").startsWith(HOLD) ? effect : null;
 };
 
 const GM_WORK = {
@@ -271,7 +280,7 @@ const GM_WORK = {
   },
   used: async ({ actorUuid, effectId, used }) => {
     const effect = await forceEffect(actorUuid, effectId);
-    if (effect) await effect.update({ "flags.starwarsffg.forceUsed": { round: String(used?.round), count: nat(used?.count) } });
+    if (effect) await effect.update({ "flags.starwarsffg.forceUsed": { round: String(used?.round), count: nat(used?.count), ...(Array.isArray(used?.kinds) ? { kinds: used.kinds.map(String) } : {}) } });
     return !!effect;
   },
   /** End one status or temporary effect (Overcome Weakness, Convalesce, Purification). */
@@ -289,6 +298,24 @@ const GM_WORK = {
     const value = Math.min(CONST.TOKEN_DISPOSITIONS.FRIENDLY, Math.max(token.disposition, CONST.TOKEN_DISPOSITIONS.HOSTILE) + (nat(steps) || 1));
     await token.update({ disposition: value });
     return value;
+  },
+  /** Qualities, damage or encumbrance added to a conjured item. */
+  imbueItem: async ({ itemUuid, qualities, damage, encumbrance }) => {
+    const item = await fromUuid(itemUuid);
+    if (!item?.flags?.starwarsffg?.forceItem) return false;
+    const system = item._source.system ?? {};
+    const update = {};
+    const added = (Array.isArray(qualities) ? qualities : []).filter((entry) => entry?.type === "itemmodifier");
+    if (added.length) update["system.itemmodifier"] = [...(system.itemmodifier ?? []), ...added];
+    for (const [field, count] of Object.entries({ damage, encumbrance })) if (nat(count) && system[field]) Object.assign(update, { [`system.${field}.value`]: nat(system[field].value) + nat(count), [`system.${field}.adjusted`]: nat(system[field].value) + nat(count) });
+    if (!foundry.utils.isEmpty(update)) await item.update(update);
+    if (added.length) {
+      // what a quality does to the wielder (Defensive, Deflection) is an effect of its own
+      const { default: ItemHelpers } = await import("./item-helpers.js");
+      await ItemHelpers.createMissingModifierEffects(item, added);
+      await ItemHelpers.syncAEStatus(item, item.effects);
+    }
+    return true;
   },
   /** Create a conjured item on an ally. */
   createItem: async ({ actorUuid, data }) => {
@@ -504,7 +531,7 @@ export default class ForceEffects {
     if (!message) return postLines([done.line], { speaker: ChatMessage.getSpeaker({ actor }), icon: "fa-solid fa-jedi" });
     return ForcePoints.request({
       messageId: message.id,
-      applied: { id: foundry.utils.randomID(8), itemId: power.id, key, line: String(done.line).slice(0, 600), marks: done.marks ?? [], to: (done.targets ?? []).map((target) => target.actor.uuid) },
+      applied: { id: foundry.utils.randomID(8), itemId: power.id, key, line: String(done.line).slice(0, 600), marks: done.marks ?? [], ...(done.spent ? { spent: done.spent } : {}), to: (done.targets ?? []).map((target) => target.actor.uuid) },
     });
   }
 
@@ -522,11 +549,122 @@ export default class ForceEffects {
   static async process(request, message) {
     const applied = message.flags?.starwarsffg?.[FLAG]?.applied ?? [];
     if (request.ended) return message.update({ [`flags.starwarsffg.${FLAG}.applied`]: applied.filter((entry) => entry.id !== request.ended) });
-    const { id, itemId, key, line, marks, to } = request.applied ?? {};
+    const { id, itemId, key, line, marks, to, spent } = request.applied ?? {};
     if (!id || !line) return;
-    const entry = { id: String(id), itemId: itemId ?? null, key: String(key), line: String(line), marks: Array.isArray(marks) ? marks.map(({ uuid, key: tool, statusId, sustain }) => ({ uuid, ...(tool ? { key: tool } : {}), ...(statusId ? { statusId } : {}), ...(sustain ? { sustain } : {}) })) : [], to: Array.isArray(to) ? to.map(String).slice(0, 60) : [] };
+    const entry = { id: String(id), itemId: itemId ?? null, key: String(key), line: String(line), marks: Array.isArray(marks) ? marks.map(({ uuid, key: tool, statusId, sustain }) => ({ uuid, ...(tool ? { key: tool } : {}), ...(statusId ? { statusId } : {}), ...(sustain ? { sustain } : {}) })) : [], to: Array.isArray(to) ? to.map(String).slice(0, 60) : [], ...(spent ? { spent: Object.fromEntries(Object.entries(spent).slice(0, 10).map(([name, count]) => [name, nat(count)])) } : {}) };
     return message.update({ [`flags.starwarsffg.${FLAG}.applied`]: [...applied, entry] });
   }
+
+  /* -------------------------------------------- */
+  /*  The Force tab's list                        */
+  /* -------------------------------------------- */
+
+  /** What an effect lasts as long as. */
+  static _lifetime(effect, holder) {
+    const { forceSustain, expiry, talentEncounter, talentSession, duration } = flagsOf(effect);
+    if (forceSustain) return t("Active.Committed");
+    if (duration === "once") return t("Active.Once");
+    if (expiry) {
+      if (expiry.type === "rounds") return t("Active.Round", { round: expiry.endRound });
+      const owner = expiry.turnOf ? fromUuidSync(expiry.turnOf, { strict: false }) : holder;
+      return t(expiry.type === "untilTurnStart" ? "Active.TurnStart" : "Active.TurnEnd", { name: owner?.name ?? holder.name });
+    }
+    if (talentSession !== undefined) return t("Active.Session");
+    if (talentEncounter !== undefined) return t("Active.Encounter");
+    return "";
+  }
+
+  /**
+   * Everything an actor's powers keep up: what they put on anybody, one row for all who have the same effect, and the
+   * committed dice that hold nothing listed. Read from the markers, so it does not need the chat card.
+   * @returns {{key: string, name: string, power: string, img: string, who: string, lasts: string, dice: number, marks: object[], tools: string[]}[]}
+   */
+  static activeList(actor) {
+    if (!this.enabled || !actor) return [];
+    const rows = new Map();
+    const holds = new Map(ForcePowers.commitments(actor).map((effect) => [flagsOf(effect).tool, effect]));
+    const listed = new Set();
+    for (const holder of everyActor()) {
+      for (const effect of holder.effects) {
+        const flags = flagsOf(effect);
+        // the markers of an unlinked token's actor keep the uuid of whoever made them, whether token or sheet
+        if (!flags.forceFx || flags.forceFx.user !== actor.uuid) continue;
+        // comes and goes with the committed dice by itself (ForceTalents._stillness)
+        if (flags.tool === `${FX}stillness`) continue;
+        const key = [flags.forceFx.item, flags.tool, flags.forceSustain ?? ""].join("|");
+        const row = rows.get(key) ?? { key, name: effect.name, power: flags.forceFx.power, img: effect.img, names: [], lasts: this._lifetime(effect, holder), dice: 0, marks: [], tools: [] };
+        if (!rows.has(key)) rows.set(key, row);
+        row.names.push(holder.token?.name ?? holder.name);
+        row.marks.push({ uuid: holder.uuid, ...(String(flags.tool ?? "").startsWith("talent-") ? { key: flags.tool } : { statusId: flags.tool }) });
+        const hold = holds.get(flags.forceSustain);
+        if (hold && !row.tools.includes(flags.forceSustain)) {
+          listed.add(flags.forceSustain);
+          row.tools.push(flags.forceSustain);
+          row.dice = nat(flagsOf(hold).dice);
+        }
+      }
+    }
+    for (const [tool, effect] of holds) {
+      if (listed.has(tool)) continue;
+      rows.set(tool, { key: tool, name: effect.name, power: "", img: effect.img, names: [actor.name], lasts: t("Active.Committed"), dice: nat(flagsOf(effect).dice), marks: [], tools: [tool] });
+    }
+    return [...rows.values()]
+      .map(({ names, ...row }) => ({ ...row, who: [...new Set(names)].join(", "), diamonds: Array.from({ length: Math.min(row.dice, 12) }) }))
+      .sort((a, b) => String(a.power).localeCompare(String(b.power)) || a.name.localeCompare(b.name));
+  }
+
+  /** End a row of the list: its effects, the item conjured with it, and the dice that then hold nothing. */
+  static async endActive(actor, key) {
+    const row = actor?.isOwner ? this.activeList(actor).find((entry) => entry.key === key) : null;
+    if (!row) return;
+    // what waits for the first use of a conjured item goes with it
+    const items = new Set();
+    for (const { uuid, key: tool } of row.marks) {
+      const holder = fromUuidSync(uuid, { strict: false });
+      const item = flagsOf(holder?.effects?.find?.((effect) => flagsOf(effect).tool === tool)).forceItem?.uuid;
+      if (item) items.add(item);
+    }
+    const about = [];
+    if (items.size) for (const other of this.activeList(actor)) for (const mark of other.marks) {
+      const effect = fromUuidSync(mark.uuid, { strict: false })?.effects?.find?.((candidate) => flagsOf(candidate).tool === mark.key);
+      if (effect && [...items].some((uuid) => isAbout(effect, uuid))) about.push(mark);
+    }
+    // the active GM's client takes off what hung on released dice and on a conjured item (_onDeleted): asking for it as
+    // well would have it delete the same effect twice
+    const freed = row.tools.filter((tool) => !this._holdsMore(actor, tool, row.marks));
+    if (!game.users.activeGM) await takeBack([...row.marks, ...about]);
+    else if (!freed.length) await takeBack(row.marks);
+    let dice = 0;
+    for (const tool of freed) dice += await ForcePowers._release(actor, tool);
+    await postLines([t(dice ? "Active.EndedDice" : "Active.Ended", { name: row.name, power: row.power || actor.name, dice })], { speaker: ChatMessage.getSpeaker({ actor }), icon: "fa-solid fa-hand-holding" });
+    await this._tidyCards([...row.marks, ...about]);
+  }
+
+  /** Whether committed dice still keep an effect, other than the marks just taken off (they may be on their way out yet). */
+  static _holdsMore(actor, tool, except = []) {
+    const gone = new Set(except.map((entry) => `${entry.uuid}|${entry.key ?? entry.statusId}`));
+    return everyActor().some((holder) => holder.effects.some((effect) => flagsOf(effect).forceSustain === tool && !gone.has(`${holder.uuid}|${flagsOf(effect).tool}`)));
+  }
+
+  /** The cards those marks came from say so too: an entry with nothing left to end goes. */
+  static async _tidyCards(marks) {
+    const same = (a, b) => a.uuid === b.uuid && (a.key ?? a.statusId) === (b.key ?? b.statusId);
+    for (const message of game.messages) {
+      const applied = message.flags?.starwarsffg?.[FLAG]?.applied;
+      if (!Array.isArray(applied) || !ForcePoints.canUse(game.user, message)) continue;
+      for (const entry of applied) {
+        if (!entry.marks?.some((mark) => marks.some((gone) => same(mark, gone)))) continue;
+        const left = entry.marks.some((mark) => !marks.some((gone) => same(mark, gone)) && fromUuidSync(mark.uuid, { strict: false })?.effects?.some?.((effect) => flagsOf(effect).tool === (mark.key ?? mark.statusId)));
+        if (!left) await ForcePoints.request({ messageId: message.id, ended: entry.id });
+      }
+    }
+  }
+
+  /** Whose open sheets list an effect: the one whose power put it there. */
+  static _refresh = foundry.utils.debounce((uuid) => {
+    const sheet = fromUuidSync(uuid, { strict: false })?.sheet;
+    if (sheet?.rendered && sheet.element?.querySelector?.(".ffg-force-tab")) sheet.render(false);
+  }, 150);
 
   /* -------------------------------------------- */
   /*  Committed dice                              */
@@ -534,7 +672,7 @@ export default class ForceEffects {
 
   /** What a power has put on others for this user: the committed dice of its Duration now keep it. */
   static async sustain(actor, power, name, tool) {
-    if (!this.enabled || !isDuration(name) || powerKind(power.name) === "healharm") return 0;
+    if (!this.enabled || !isDuration(name, powerKind(power.name)) || powerKind(power.name) === "healharm") return 0;
     let kept = 0;
     for (const holder of everyActor()) {
       for (const effect of [...holder.effects]) {
@@ -580,6 +718,9 @@ export default class ForceEffects {
       // the marker may only have been put on again with a new lifetime
       const again = effect.parent?.effects?.some?.((other) => flagsOf(other).forceItem?.uuid === flags.forceItem.uuid);
       if (item?.flags?.starwarsffg?.forceItem && !again) await item.delete();
+      // with what was waiting for its first use
+      const waiting = again ? [] : (effect.parent?.effects ?? []).filter((other) => isAbout(other, flags.forceItem.uuid)).map((other) => other.id);
+      if (waiting.length) await effect.parent.deleteEmbeddedDocuments("ActiveEffect", waiting);
     }
     if (flags.forceMended?.uuid) {
       const item = await fromUuid(flags.forceMended.uuid).catch(() => null);
@@ -606,15 +747,18 @@ export default class ForceEffects {
    * `forceSituation`:
    *   side    "own": the bearer's checks; "against": checks at the bearer; "for": attacks at an engaged ally of the bearer;
    *           "aura": checks of the bearer's foes within `band`
-   *   attack / skills / melee / ranged   which checks (none: every check)
+   *   attack / noAttack / skills / career / melee / ranged   which checks (none: every check)
    *   vs      own checks only against this actor; `by`: against only from this actor
    *   add     fields of the extras: boost, setback, advantage, threat, success, failure, triumph, despair, upgrade,
-   *           upgradeDifficulty, removeSetback, defence, pierce, ...
+   *           upgradeDifficulty, removeSetback, defence, pierce, difficulty (up to `cap` dice), reduceDifficulty (down to
+   *           `floor`), noChallenge, ...
    *   use     "once": the marker is used up; "round": `uses` times a round
+   * `only` narrows the markers read down (a vehicle's gunnery, TalentCombat.gunnery).
    */
-  static situation(actor, weapon, kind, targets, skill, out) {
+  static situation(actor, weapon, kind, targets, skill, out, only = () => true) {
     if (!actor) return;
     const seen = new Set();
+    const held = (bearer) => holding(bearer, "forceSituation").filter(only);
     const apply = (effect, entry, holder) => {
       const label = `${effect.name}${holder && holder.uuid !== actor.uuid ? ` (${holder.name})` : ""}`;
       // one effect on several targets (an aura) counts once
@@ -622,6 +766,8 @@ export default class ForceEffects {
       if (seen.has(once)) return;
       seen.add(once);
       for (const [field, value] of Object.entries(entry.add ?? {})) out[field] = (Number(out[field]) || 0) + (Number(value) || 0);
+      if (entry.floor !== undefined) out.difficultyFloor = Math.max(out.difficultyFloor ?? 0, nat(entry.floor));
+      if (entry.cap !== undefined) out.difficultyCap = Math.min(out.difficultyCap ?? Infinity, nat(entry.cap));
       if (entry.surplus) out.forceSurplus = true;
       if (entry.sees) out.removeSetback = (Number(out.removeSetback) || 0) + Math.max(0, ...targets.map((target) => this.concealment(target.actor)));
       if (entry.add?.pierce) (out.pierceFrom ??= []).push(effect.name);
@@ -633,6 +779,8 @@ export default class ForceEffects {
     };
     const fits = (effect, entry, other) => {
       if (entry.attack && !weapon) return false;
+      if (entry.noAttack && weapon) return false;
+      if (entry.career && !isCareerSkill(actor, skill)) return false;
       if (entry.item && entry.item !== weapon?.uuid) return false;
       if (entry.ranged && kind !== "ranged") return false;
       if (entry.melee && kind !== "melee") return false;
@@ -642,17 +790,17 @@ export default class ForceEffects {
       if (entry.use === "round" && !this._usesLeft(effect, entry)) return false;
       return true;
     };
-    for (const effect of holding(actor, "forceSituation")) {
+    for (const effect of held(actor)) {
       for (const entry of flagsOf(effect).forceSituation) if (entry.side === "own" && fits(effect, entry, null)) apply(effect, entry, actor);
     }
     for (const target of targets) {
-      for (const effect of holding(target.actor, "forceSituation")) {
+      for (const effect of held(target.actor)) {
         for (const entry of flagsOf(effect).forceSituation) if (entry.side === "against" && fits(effect, entry, actor.uuid)) apply(effect, entry, target.actor);
       }
       // Protective Instincts: the one engaged with the target
       if (!weapon) continue;
       for (const near of tokensNear(target, { side: "ally", band: "engaged" })) {
-        for (const effect of holding(near.actor, "forceSituation")) {
+        for (const effect of held(near.actor)) {
           for (const entry of flagsOf(effect).forceSituation) if (entry.side === "for" && fits(effect, entry, actor.uuid)) apply(effect, entry, near.actor);
         }
       }
@@ -660,7 +808,7 @@ export default class ForceEffects {
     // auras: those of the foes around the roller (Dread Presence, Overwhelming Aura)
     const own = tokenOf(actor);
     for (const near of own ? tokensNear(own, { side: "enemy", band: "extreme" }) : []) {
-      for (const effect of holding(near.actor, "forceSituation")) {
+      for (const effect of held(near.actor)) {
         for (const entry of flagsOf(effect).forceSituation) {
           if (entry.side !== "aura" || !fits(effect, entry, actor.uuid)) continue;
           if (BANDS.indexOf(RangeBands.measure(own, near)?.band) <= BANDS.indexOf(entry.band ?? "short")) apply(effect, entry, near.actor);
@@ -688,8 +836,22 @@ export default class ForceEffects {
     return nat(used.count) < (nat(entry.uses) || 1);
   }
 
-  /** The one field the talents' extras have no place for. */
+  /** More or fewer difficulty dice, before anything is upgraded. */
+  static applyDifficulty(pool, extras) {
+    const dice = () => nat(pool.difficulty) + nat(pool.challenge);
+    if (extras.difficulty) pool.difficulty = nat(pool.difficulty) + Math.max(0, Math.min(extras.difficulty, (extras.difficultyCap ?? Infinity) - dice()));
+    for (let left = nat(extras.reduceDifficulty); left > 0 && dice() > nat(extras.difficultyFloor); left--) {
+      if (nat(pool.difficulty)) pool.difficulty -= 1;
+      else pool.challenge -= 1;
+    }
+  }
+
+  /** What the talents' extras have no place for. */
   static applyExtras(pool, extras) {
+    if (extras.noChallenge && nat(pool.challenge)) {
+      pool.difficulty = nat(pool.difficulty) + nat(pool.challenge);
+      pool.challenge = 0;
+    }
     if (extras.forceClear) {
       const cleared = Math.min(extras.forceClear, nat(pool.setback));
       pool.setback = nat(pool.setback) - cleared;
@@ -699,7 +861,12 @@ export default class ForceEffects {
   }
 
   static anything(extras) {
-    return Boolean(extras.despair || extras.forceClear || extras.forceUses?.length);
+    return Boolean(extras.despair || extras.difficulty || extras.reduceDifficulty || extras.noChallenge || extras.forceClear || extras.forceUses?.length);
+  }
+
+  /** Write a marker's uses this round. */
+  static countUse(holder, effect, used) {
+    return asGM("used", { actorUuid: holder.uuid, effectId: effect.id, used }, holder.isOwner);
   }
 
   /** Once the check is rolled: a use of the round gone. */
@@ -711,9 +878,7 @@ export default class ForceEffects {
       const effect = holder?.effects?.find((candidate) => flagsOf(candidate).tool === key);
       if (!effect) continue;
       const used = flagsOf(effect).forceUsed;
-      const flags = {};
-      flags.forceUsed = { round, count: used?.round === round ? nat(used.count) + 1 : 1 };
-      await asGM("used", { actorUuid: holder.uuid, effectId: effect.id, used: flags.forceUsed }, holder.isOwner);
+      await this.countUse(holder, effect, { round, count: used?.round === round ? nat(used.count) + 1 : 1 });
     }
   }
 
@@ -967,6 +1132,17 @@ export default class ForceEffects {
     }
   }
 
+  static async _itemGone(actor, effects) {
+    const marks = [...actor.effects].filter((effect) => effects.includes(effect) || effects.some((other) => isAbout(effect, flagsOf(other).forceItem.uuid))).map((effect) => ({ uuid: actor.uuid, key: flagsOf(effect).tool }));
+    const held = effects.map((effect) => ({ user: flagsOf(effect).forceFx?.user, tool: flagsOf(effect).forceSustain })).filter((entry) => entry.user && entry.tool);
+    await actor.deleteEmbeddedDocuments("ActiveEffect", effects.map((effect) => effect.id));
+    for (const { user, tool } of held) {
+      const caster = await fromUuid(user);
+      if (caster && !this._holdsMore(caster, tool)) await ForcePowers._release(caster, tool);
+    }
+    await this._tidyCards(marks);
+  }
+
   static register() {
     if (CONFIG.queries) {
       CONFIG.queries[QUERY] = async ({ kind, data } = {}) => {
@@ -994,12 +1170,19 @@ export default class ForceEffects {
       ui.notifications.info(t("Errors.Immune", { name: actor.name, effect: immune.name }));
       return false;
     });
-    // a conjured item given up ends the effect that kept it
+    // the Force tab of whoever keeps an effect up on somebody else
+    for (const hook of ["createActiveEffect", "updateActiveEffect", "deleteActiveEffect"]) {
+      Hooks.on(hook, (effect) => {
+        const user = flagsOf(effect).forceFx?.user;
+        if (user && user !== effect.parent?.uuid) this._refresh(user);
+      });
+    }
+    // a conjured item given up ends the effect that kept it, and frees the dice committed to it
     Hooks.on("deleteItem", (item) => {
       if (!game.users.activeGM?.isSelf || !item.flags?.starwarsffg?.forceItem || !item.actor) return;
       for (const actor of everyActor()) {
-        const ids = holding(actor, "forceItem").filter((effect) => flagsOf(effect).forceItem.uuid === item.uuid).map((effect) => effect.id);
-        if (ids.length) guard(actor.deleteEmbeddedDocuments("ActiveEffect", ids));
+        const effects = holding(actor, "forceItem").filter((effect) => flagsOf(effect).forceItem.uuid === item.uuid);
+        if (effects.length) guard(this._itemGone(actor, effects));
       }
     });
     Hooks.on("updateCombat", (combat) => {

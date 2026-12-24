@@ -18,6 +18,7 @@ import TalentAutomation from "./talent-automation.js";
 import TalentAttacks from "./talent-attacks.js";
 import TalentReactions from "./talent-reactions.js";
 import ForceEffects from "./force-effects.js";
+import SignatureRules from "./signature-rules.js";
 import { escapeHTML } from "./html.js";
 import PcAbilities from "./pc-abilities.js";
 import Sunder from "./sunder.js";
@@ -383,6 +384,8 @@ export class ApplyDamage {
     const defenceTalents = TalentAutomation.enabled ? TalentReactions.damageTalents(a) : [];
     // Protect on the target, and what its committed dice take off every hit (helpers/force-effects.js)
     const protections = ForceEffects.protections(a);
+    // signature abilities: a soak to ignore, hits to halve, Peerless Interception (helpers/signature-rules.js)
+    const abilities = TalentAutomation.enabled ? SignatureRules.damageState(a, attacker, itemData) : {};
 
     // Get Away From da Boss!: the one guarding the target may Block or Deflect for it (helpers/pc-abilities.js)
     const guard = PcAbilities.blocker(a);
@@ -416,6 +419,7 @@ export class ApplyDamage {
       ${TalentAttacks.damageTalentsHTML(damageTalents)}
       ${TalentReactions.damageTalentsHTML(defenceTalents)}
       ${ForceEffects.protectHTML(protections)}
+      ${SignatureRules.damageHTML(abilities)}
     `;
 
     const weaponName = itemData.name || itemSystem.name || "weapon";
@@ -446,14 +450,18 @@ export class ApplyDamage {
             const damage = num("damage", 0, 0);
             const pierce = num("pierce", 0, 0);
             const reduction = num("reduction", 0, 0);
-            const blockValue = num("block", 0, 0);
+            const block = num("block", 0, 0);
+            const interception = block > 0 ? abilities.interception : null;
+            const blockValue = block + (interception?.extra ?? 0);
             // Block / Deflect is declared per incoming hit, so it can never be
             // spent more times than there are hits to spend it on.
             const blockUses = blockValue > 0 ? Math.min(num("blockUses", 0, 0), hits) : 0;
             const strainPerUse = num("strainPerUse", 1, 3);
-            const blockStrain = blockUses * strainPerUse;
+            // Reduce Strain: only the first use in a round costs any
+            const paidUses = interception?.strain ? Math.min(blockUses, interception.free ? 0 : 1) : blockUses;
+            const blockStrain = paidUses * strainPerUse;
             const blockedBy = guard && blockStrain && root.querySelector('[name="blockBy"]')?.value === "guard" ? guard : null;
-            const blockName = game.i18n.localize(BLOCK_TIERS.find((t) => t.value === blockValue)?.name ?? "SWFFG.ApplyDamage.BlockNone");
+            const blockName = game.i18n.localize(BLOCK_TIERS.find((t) => t.value === block)?.name ?? "SWFFG.ApplyDamage.BlockNone");
 
             // the defender's talents first: a Destiny Point each, for soak or (Hold Together) system strain
             let defence = { soak: 0, holdTogether: false, lines: [] };
@@ -482,7 +490,8 @@ export class ApplyDamage {
             // subtract Breach from Armour first, then convert to soak-equivalent via the scale
             // multiplier (x10 vs a personal weapon, x1 vs a ship weapon). For every other target
             // the multiplier is 1 and this is the original soak-minus-pierce calculation.
-            const effectiveSoak = Math.max(0, soakValue + defence.soak - pierce) * armourMultiplier;
+            const noSoak = Boolean(abilities.noSoak && root.querySelector('[name="signatureNoSoak"]')?.checked);
+            const effectiveSoak = noSoak ? 0 : Math.max(0, soakValue + defence.soak - pierce) * armourMultiplier;
 
             // Every hit is resolved on its own: soak and Damage Reduction apply to each one, and
             // Block / Deflect only to the hits it was actually spent on. That is what makes
@@ -527,6 +536,20 @@ export class ApplyDamage {
               applied += resolveHit(mitigation + protect.amount, hitDamage).applied - before.applied;
             }
 
+            // Unmatched Protection halves hits, rounded up, before soak: the biggest one first, then plain ones, then blocked
+            const halved = abilities.halve ? Math.min(num("signatureHalve", 0, 0), abilities.halve.left, hits) : 0;
+            const abilityLines = [];
+            if (halved) {
+              const mitigation = (plainHits > 0 ? 0 : blockValue) + (protect?.amount ?? 0);
+              applied += resolveHit(mitigation, Math.ceil(hitDamage / 2)).applied - resolveHit(mitigation, hitDamage).applied;
+              const plain = Math.min(halved - 1, Math.max(0, plainHits - 1));
+              const half = Math.ceil(scaledDamage / 2);
+              applied += plain * (resolveHit(0, half).applied - plainHit.applied) + (halved - 1 - plain) * (resolveHit(blockValue, half).applied - blockedHit.applied);
+              abilityLines.push(game.i18n.format("SWFFG.Signature.Damage.Halved", { effect: abilities.halve.effect.name, count: halved }));
+            }
+            if (noSoak) abilityLines.push(game.i18n.format("SWFFG.Signature.Damage.NoSoakDone", { effect: abilities.noSoak.effect.name, name: a.name }));
+            if (interception && blockUses) abilityLines.push(game.i18n.format("SWFFG.Signature.Damage.InterceptionDone", { effect: interception.effect.name, count: interception.extra }));
+
             const speaker = ChatMessage.getSpeaker({ token: target });
 
             // Strain paid for Block / Deflect lands on the defender's strain track regardless of
@@ -538,7 +561,7 @@ export class ApplyDamage {
             const costLabel = strainPath || blockedBy ? strainLabel : woundLabel;
             const deltas = [{ path, delta: applied }];
             if (blockStrain && !blockedBy) deltas.push({ path: costPath, delta: blockStrain });
-            const ruleLines = [];
+            const ruleLines = [...abilityLines];
             if (itemRules.staticCharged && pool === "wounds" && applied > 0 && strainPath) {
               deltas.push({ path: strainPath, delta: 1 });
               ruleLines.push(game.i18n.format("SWFFG.ItemRules.StaticCharged", { name: a.name }));
@@ -596,7 +619,7 @@ export class ApplyDamage {
                 `<p>${game.i18n.format(strainPath || blockedBy ? "SWFFG.ApplyDamage.BreakdownStrain" : "SWFFG.ApplyDamage.BreakdownStrainAsWounds", {
                   actorName: blockedBy?.name ?? a.name,
                   blockName,
-                  uses: blockUses,
+                  uses: paidUses,
                   perUse: strainPerUse,
                   total: blockStrain,
                   costLabel,
@@ -681,6 +704,8 @@ export class ApplyDamage {
               content: publicContent,
               flags: { [game.system.id]: { damageBreakdown: breakdown } },
             });
+            if (halved) await SignatureRules.countRound(a, abilities.halve.effect, halved).catch((err) => CONFIG.logger?.warn?.("ApplyDamage: could not count a halved hit", err));
+            if (interception?.strain && blockUses) await SignatureRules.countRound(a, interception.effect, blockUses, interception.kind).catch((err) => CONFIG.logger?.warn?.("ApplyDamage: could not count a use", err));
             if (pair) await TwoWeapon.recordApplied(message, second ? "second" : "primary", hits);
             // the ram's damage is taken, so its Critical in place of it no longer is
             if (ram) await Ramming.mark(message, "damage");
@@ -698,6 +723,11 @@ export class ApplyDamage {
             }
             // Mind Bleed, Martyrdom, Return Fire! on an incapacitation (helpers/talent-reactions.js)
             if (attacker && applied > 0) await TalentReactions.afterDamage(message, { attacker, target, applied, pool }).catch((err) => CONFIG.logger?.warn?.("ApplyDamage: talent reactions failed", err));
+            // The Harder They Fall: the Critical a hit on a vehicle or droid brings by itself
+            if (attacker && applied > 0 && pool !== "strain" && SignatureRules.autoCrit(attacker, a)) {
+              const { ApplyCrit } = await import("./apply-crit.js");
+              await ApplyCrit.show(message, { automatic: true }).catch((err) => CONFIG.logger?.warn?.("ApplyDamage: the automatic Critical failed", err));
+            }
           },
         },
         {

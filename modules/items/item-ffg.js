@@ -265,6 +265,8 @@ export class ItemFFG extends ItemBaseFFG {
     // An import that updates a compendium item rebuilds the item's effects itself once the update
     // is in (ImportHelpers.resyncImportedEffects); syncing them here as well raced that rebuild.
     if (options.ffgImport) return;
+    // the NPC refit (helpers/npc-refit.js) writes an item's effects along with it
+    if (options.ffgNpcRefit) return;
 
     const existingEffects = this.getEmbeddedCollection("ActiveEffect");
     CONFIG.logger.debug(`On item ${this.name} update, found the following active effects:`);

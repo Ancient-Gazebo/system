@@ -14,6 +14,19 @@
     {{/if}}
   </div>
 
+  {{#if forceTab.active.length}}
+  <section class="ffg-force-active-list">
+    <div class="ffg-force-active-title">{{localize "SWFFG.ForceEffects.Active.Title"}}</div>
+    {{#each forceTab.active}}
+    <div class="ffg-force-active-row">
+      <img src="{{img}}" alt="" />
+      <span class="ffg-force-active-name"><strong>{{name}}</strong>{{#if diamonds.length}} <span class="ffg-force-diamonds">{{#each diamonds}}<i class="fa-solid fa-diamond"></i>{{/each}}</span>{{/if}}<small>{{who}}{{#if lasts}} &middot; {{lasts}}{{/if}}</small></span>
+      {{#if ../forceTab.owner}}<button type="button" class="ffg-force-active-end" data-active-key="{{key}}" title="{{localize 'SWFFG.ForceEffects.Active.EndTip'}}">{{localize "SWFFG.PowerCards.EndButton"}}</button>{{/if}}
+    </div>
+    {{/each}}
+  </section>
+  {{/if}}
+
   {{#unless forceTab.powers}}<p class="ffg-force-empty">{{localize "SWFFG.PowerCards.Empty"}}</p>{{/unless}}
 
   {{#each forceTab.powers}}

@@ -4,7 +4,7 @@
       <div class="block-title">
         {{#if headerlink}}
         <a class="{{headerclass}}" {{{headerattributes}}}>{{localize title}}</a>
-        {{else}} {{localize title}}{{/if}}
+        {{else}} {{localize title}}{{/if}}{{#if sendcurrency}}<button type="button" class="ffg2-rest ffg-send-currency-button" data-currency="{{sendcurrency}}" title="{{localize "SWFFG.SendCurrency.Button" currency=title}}"><i class="fa-solid fa-paper-plane"></i></button>{{/if}}
       </div>
       <div class="block-attribute">
         {{#if (eq blocktype "pills")}}

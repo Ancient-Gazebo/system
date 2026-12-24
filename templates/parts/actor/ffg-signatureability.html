@@ -7,6 +7,7 @@
     <header class="ffg-force-head" data-item-id="{{id}}" data-item-name="{{name}}" role="button" tabindex="0" aria-expanded="{{#if open}}true{{else}}false{{/if}}">
       <i class="fa-solid fa-chevron-right ffg-force-caret"></i>
       <span class="ffg-force-name">{{name}}</span>
+      {{#if uses}}<span class="ffg-signature-uses{{#if used}} spent{{/if}}">{{uses}}</span>{{/if}}
       <span class="ffg-force-count">{{count}}</span>
       <span class="ffg-force-controls">
         <a class="item-control ffg-force-send" data-upgrade-key="basic" title="{{localize 'SWFFG.Signature.SendBase'}}"><i class="far fa-comment"></i></a>
@@ -37,6 +38,11 @@
       </div>
       {{/each}}
       {{/each}}
+      {{#if usable}}
+      <div class="ffg-force-actions">
+        <button type="button" class="ffg-signature-use"><i class="fa-solid fa-star"></i> {{localize "SWFFG.Signature.Use"}}</button>
+      </div>
+      {{/if}}
     </div>
   </section>
   {{/each}}

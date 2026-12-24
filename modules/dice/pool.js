@@ -28,6 +28,8 @@ export class DicePoolFFG {
     this.despair = obj.despair || 0;
 
     this.upgrades = obj.upgrades || 0;
+    // the fewest difficulty dice this check may have (helpers/attack-minimum.js)
+    this.minDifficulty = obj.minDifficulty || 0;
 
     this.source = {};
 
@@ -213,6 +215,10 @@ export class DicePoolFFG {
     if (times < 0) {
       downgrade = true;
       times = Math.abs(times);
+    }
+    // a check that cannot go below one difficulty die has that die to upgrade
+    if (!downgrade && times > 0 && this.minDifficulty > 0 && this.difficulty + this.challenge <= 0) {
+      this.difficulty = this.minDifficulty;
     }
 
     for (let i = 0; i < times; i++) {

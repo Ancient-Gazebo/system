@@ -4193,7 +4193,7 @@ li.item.ffg-improvised-broken .ffg-improvised-badge {
   color: #c0392b !important;
 }
 
-/* Destiny tracker (templates/ffg-destiny-tracker.html): the Group Manager button left of the points, the other
+/* Destiny tracker (templates/ffg-destiny-tracker.html): the Group Manager (and Playing Tonight) buttons left of the points, the other
    menu buttons in a row under them. !important, since the theme's older one-column rules are unlayered. */
 #destiny-tracker .swffg-destiny {
   align-items: flex-start !important;
@@ -4202,6 +4202,9 @@ li.item.ffg-improvised-broken .ffg-improvised-badge {
   min-width: 0 !important;
 }
 #destiny-tracker .swffg-destiny .group-manager {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
   position: static !important;
   padding: 0.25rem 0 0 0 !important;
 }

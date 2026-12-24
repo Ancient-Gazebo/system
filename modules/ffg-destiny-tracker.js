@@ -5,7 +5,7 @@ const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 /**
  * The floating Destiny Tracker chrome widget: shows the light/dark destiny
  * pool, lets users flip points, and shows the menu entries swffg-main passes in
- * (the Group Manager beside the points, the others in a row under them). A native
+ * (the Group Manager and Playing Tonight beside the points, the others in a row under them). A native
  * ApplicationV2 -- not a form. It is draggable by its body and remembers its
  * position per-user, and never closes via the UI.
  *

@@ -32,6 +32,15 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.11`
+* New: the system works with the Stylish Action HUD module (not included). With the module off, nothing changes.
+  * Party cards show wounds, strain, soak, defence and statuses with their stacks. A ship's card shows hull trauma, system strain and armour. Wounds and strain can go past the threshold. Their bars start full and run down as wounds and strain are taken; the figures still count up.
+  * The action menu has Attacks, Skills (with each skill's dice), Maneuvers, Talents, Force, Gear (stimpacks, recovering strain, equipping) and, for turns, Turn. Everything goes through the same steps as the sheet and the Character Pilot, so attacks open the usual roll dialog and maneuvers are counted.
+  * In combat, the card of whoever claimed the slot lights up, and a strip under the menu shows the action and maneuvers left with Claim Slot or End Turn.
+  * New HUD theme: Datapad. Pick it in the module's settings, or with the button in Playing Tonight. Its cards stand in a row above the hotbar, clear of the players list and the destiny points, and the action menu stands above them. Moving the HUD yourself in the module still wins, and a Reset button in its layout editor puts it back.
+* New: Playing Tonight (the button under the Group Manager's on the destiny tracker, and Configure Settings, GM only, needs Stylish Action HUD). A switch per character puts their card on or off everybody's HUD, for players who are away. Connected Players shows only the characters of who is online. A hidden card keeps its place and looks.
+  * The first time, homesteads and ships the module added by itself are taken off the HUD.
+
 `6.0.10`
 * New: you can aim from the attack dialog. The Aim row takes up to two aims, or three with Dead-Eye on Ranged (Light) and Ranged (Heavy) attacks, and shows what each costs. Aims already made on the Character Pilot count towards the limit. Nothing is spent until the attack is rolled.
   * In combat, on the character's turn, the aims use the turn's maneuvers: the free one and granted ones first, then strain for the second. Dead-Eye's third aim may go past the maneuver limit for another maneuver's strain. Adversaries without strain take wounds.

@@ -85,6 +85,7 @@ const FLAG = "pilot";
 const DEFAULT_MAX_MANEUVERS = 2;
 const EXTRA_MANEUVER_STRAIN = 2;
 const FREE_KEY = "free";
+const MANEUVERS = ["aim", "guarded", "cover", "stand-up", "move", "assist", "gear"];
 
 /** Statuses the GM can toggle on a target from the panel. */
 const GM_STATUSES = ["prone", "disoriented", "immobilized", "blinded", "invisible"];
@@ -163,6 +164,25 @@ export default class CharacterPilot extends ApplicationV2 {
     else if (canPilot(actor)) this.instance.actorUuid = actor.uuid;
     this.instance.render({ force: true });
     return this.instance;
+  }
+
+  /**
+   * Do what one of the panel's buttons does without opening it (the action HUD, integrations/stylish-action-hud.js).
+   * With the Character Pilot switched off nothing is counted: maneuvers and attacks simply happen.
+   * @param {Actor} actor
+   * @param {string} action  a `data-pilot` name
+   * @param {object} [data]  the button's other data
+   */
+  static async act(actor, action, data = {}) {
+    if (!canPilot(actor)) return;
+    if (!this.enabled) {
+      if (MANEUVERS.includes(action)) return this.performManeuver(actor, action, { pay: async () => true });
+      if (action === "attack") {
+        const item = actor.items.get(data.itemId);
+        return !item || SpecialAmmo.refuse(item) ? undefined : DiceHelpers.rollItem(item.id, actor);
+      }
+    }
+    return new this({ actorUuid: actor.uuid })._onAction(action, data);
   }
 
   /** A key for the panel, assigned by whoever wants one: open it on the character in hand, or close it. Call at init. */

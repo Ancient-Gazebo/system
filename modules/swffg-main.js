@@ -73,6 +73,8 @@ import { registerAutoAnimationsShim } from "./integrations/autoanimations.js";
 import { registerCinematicCutInsShim } from "./integrations/cinematic-cut-ins.js";
 import { registerMonksCombatDetailsShim } from "./integrations/monks-combat-details.js";
 import { registerRipperAbstractionShim } from "./integrations/ripper-system-abstraction.js";
+import { registerStylishActionHud } from "./integrations/stylish-action-hud.js";
+import PlayingTonight from "./apps/playing-tonight.js";
 import { registerChromiumAudioFix } from "./helpers/chromium-audio-fix.js";
 import { registerProseMirrorTypingFix } from "./helpers/prosemirror-typing-fix.js";
 import { registerSidebarFreezeFix } from "./helpers/sidebar-freeze-fix.js";
@@ -201,6 +203,9 @@ Hooks.once("init", async function () {
   registerMonksCombatDetailsShim();
   CharacterPilot.registerKeybinding();
   registerRipperAbstractionShim();
+  // The action HUD's adapter and Datapad theme (no-op if the module is absent).
+  registerStylishActionHud();
+  PlayingTonight.register();
 
   // Chromium sticks at the end of some audio buffers (no loop, no `ended`); trim those by a frame.
   registerChromiumAudioFix();
@@ -289,6 +294,8 @@ Hooks.once("init", async function () {
     ImportReview,
     // `game.ffg.NpcRefit.open()` brings the items of older NPCs up to date, keeping their numbers (GM).
     NpcRefit,
+    // `game.ffg.PlayingTonight.open()` picks whose cards the Stylish Action HUD shows this session (GM).
+    PlayingTonight,
     ForcePoints,
     ForceEffects,
     TalentUses,
@@ -2267,6 +2274,17 @@ Hooks.once("ready", async () => {
       // drawn to the left of the points; every other entry goes in the row under them
       beside: true,
     },
+    ...(PlayingTonight.installed
+      ? [
+          {
+            name: game.i18n.localize("SWFFG.PlayingTonight.Title"),
+            icon: '<i class="fa-solid fa-users-viewfinder"></i>',
+            callback: () => PlayingTonight.open(),
+            minimumRole: CONST.USER_ROLES.GAMEMASTER,
+            beside: true,
+          },
+        ]
+      : []),
     {
       name: game.i18n.localize("SWFFG.CriticalRoller.MenuEntry"),
       icon: '<i class="fa-solid fa-user-injured"></i>',

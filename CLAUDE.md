@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `6.0.10`, compatibility minimum 14 /
+(`system.json`: id `starwarsffg`, version `6.0.11`, compatibility minimum 14 /
 verified `"14.371"` — **V14 only**; V13 support was dropped in 5.0.27). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -78,6 +78,15 @@ on purpose — they are not build output to be regenerated.
     Whether a weapon may fire is `SpecialAmmo.problem` (`refuse` before opening a dialog: it lets one open while other ammo
     could be picked; `refuseRoll` at the Roll button), never `WeaponAmmo.isEmpty` alone. `runDry` (threat / despair) stamps
     `flags.starwarsffg.outOfAmmo` `{period, ammo}` with TalentUses' encounter period.
+  - `integrations/stylish-action-hud.js` (6.0.11; soft dependency) — adapter (cards, action menu) and "Datapad" theme for the Stylish
+    Action HUD module, through its public hooks only: the module is protected, so never edit or copy its files. Rows are rebuilt for every
+    drawing and click, each with a `run` that goes through `CharacterPilot.act` / `DiceHelpers`, so never add a second way to do something
+    there. Row ids sit inside inline handlers: only letters, digits and "-%._" (`rowId`). The module takes the slot's roller for whoever acts;
+    `fixTurn`, `drawStrip` and `onEndTurn` go by the claimant, redrawn from MutationObservers since the module announces no redraw.
+    `styles/ffg-action-hud.css` is appended as a `<link>`, NOT listed in system.json: the module's styles are in a stronger CSS layer. Its
+    layered `!important` rules still win over ours. The module replaces its whole card layer on a refresh, so the place of the row above
+    the hotbar (`placeRow`) is written as classes and variables on `#interface`, never on the layer. `apps/playing-tonight.js` (who has a card; world setting `playingTonight` `{order}`, since
+    the module stores only the actors shown). `helpers/medical-items.js` is the one place a stimpack / patch use is worked out.
   - `helpers/item-rules.js` — rules an item carries in `flags.starwarsffg` (5.0.26), written by modules (the
     Crafting Wizard): `critRollModifier` (Apply Crit), `spendCosts` / `incomingSpendCosts` (weapon-qualities.js'
     activation costs and Spend Results' table options, by quality key or option id; the incoming ones from the

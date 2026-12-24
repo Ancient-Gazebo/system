@@ -17,7 +17,7 @@ import SendCurrency from "../helpers/send-currency.js";
 import EmbeddedItemHelpers from "../helpers/embeddeditem-helpers.js";
 import EffectHelpers from "../helpers/effects.js";
 import TalentOrganization from "../helpers/talent-organization.js";
-import PcForms from "../helpers/pc-forms.js";
+import MedicalItems from "../helpers/medical-items.js";
 import GearOrganization from "../helpers/gear-organization.js";
 import WeaponOrganization from "../helpers/weapon-organization.js";
 import AbilityOrganization from "../helpers/ability-organization.js";
@@ -1279,48 +1279,10 @@ export class ActorSheetFFG extends FFGActorSheet {
     // data-medical-kind attribute set in ffg-healingitem.html.
     html.find(".medical").click(async (ev) => {
       const kind = $(ev.currentTarget).closest("[data-medical-kind]").data("medicalKind") || "stim";
-      const isPatch = kind === "patch";
-      const usesPath = isPatch ? "system.stats.medical.patchUses" : "system.stats.medical.uses";
-      const prevUses = foundry.utils.getProperty(this.object, usesPath) ?? 0;
-      const currentWounds = this.object.system?.stats?.wounds?.value ?? 0;
-      const stimName = this.object?.flags?.starwarsffg?.config?.medicalItemName || game.i18n.localize("SWFFG.DefaultMedicalItemName");
-      const label = isPatch ? game.i18n.localize("SWFFG.DefaultPatchItemName") : stimName;
-      const isPlus = ev.currentTarget.className.includes("fa-plus-circle");
-
-      let updateData = {};
-      let msg_content;
-
-      if (isPlus) {
-        // Uses cap at 5. The fifth use still heals (stim 1, patch 3); the sixth and beyond
-        // do nothing and heal nothing.
-        if (prevUses >= 5) {
-          return;
-        }
-        // Apply a use: heal escalating (stim) or flat 3 (patch).
-        const newUses = prevUses + 1;
-        const heal = isPatch ? 3 : Math.max(5 - prevUses, 0);
-        const newWounds = Math.max(currentWounds - heal, 0);
-        foundry.utils.setProperty(updateData, usesPath, newUses);
-        foundry.utils.setProperty(updateData, "system.stats.wounds.value", newWounds);
-        msg_content = `<i>${game.i18n.localize("SWFFG.MedicalItemUse")} ${label} #${newUses} (${heal})</i>`;
-      } else {
-        // Minus only decrements the counter: it does not restore wounds or post to chat.
-        if (prevUses <= 0) {
-          return;
-        }
-        foundry.utils.setProperty(updateData, usesPath, prevUses - 1);
-        await this.object.update(updateData);
-        return;
-      }
-
-      ChatMessage.create({
-        speaker: { alias: this.object.name },
-        content: msg_content,
-      });
-
-      await this.object.update(updateData);
-      // Just To Take The Edge Off... (helpers/pc-forms.js)
-      if (!isPatch) await PcForms.tookDrug(this.object);
+      if (ev.currentTarget.className.includes("fa-plus-circle")) return void (await MedicalItems.apply(this.object, kind));
+      // Minus only decrements the counter: it does not restore wounds or post to chat.
+      const used = MedicalItems.used(this.object, kind);
+      if (used > 0) await this.object.update({ [MedicalItems.usesPath(kind)]: used - 1 });
     });
 
     html.find(".resetMedical").click(async (ev) => {
@@ -2371,68 +2333,7 @@ export class ActorSheetFFG extends FFGActorSheet {
       .on("click", async (event) => {
         event.stopPropagation();
 
-        // Get current item's quantity
-        const li = $(event.currentTarget).parents(".item");
-        const itemId = li.data("itemId");
-        const item = this.actor.items.get(itemId);
-        const medicalType = item?.flags?.starwarsffg?.config?.medicalType;
-        const isPatch = medicalType == 2;
-        // Respect the per-actor box toggles (Sheet Options): if the matching healing box
-        // is disabled, the item can't be used from the inventory list either. Stimpacks
-        // default enabled (only an explicit `false` blocks them); repair patches default
-        // disabled (they require an explicit `true`).
-        const stimEnabled = this.actor.flags?.starwarsffg?.config?.enableStimpacks !== false;
-        const patchEnabled = this.actor.flags?.starwarsffg?.config?.enableRepairPatches === true;
-        if ((medicalType == 1 && !stimEnabled) || (isPatch && !patchEnabled)) {
-          const stimName = this.actor?.flags?.starwarsffg?.config?.medicalItemName || game.i18n.localize("SWFFG.DefaultMedicalItemName");
-          const disabledLabel = isPatch ? game.i18n.localize("SWFFG.DefaultPatchItemName") : stimName;
-          ui.notifications.warn(game.i18n.format("SWFFG.MedicalItemDisabled", { name: disabledLabel }));
-          return;
-        }
-        // Medical items are always consumed on use, so there must be at least one to use.
-        if (item && item.system.quantity.value > 0) {
-          // Stimpacks and emergency repair patches track their uses independently, so
-          // using a patch must not advance (decay) the stimpack counter, and vice versa.
-          const usesPath = isPatch ? "system.stats.medical.patchUses" : "system.stats.medical.uses";
-          const prevUses = foundry.utils.getProperty(this.actor, usesPath) ?? 0;
-
-          // Uses cap at 5; the sixth and beyond don't heal and aren't consumed.
-          if (prevUses >= 5) {
-            const stimName = this.actor?.flags?.starwarsffg?.config?.medicalItemName || game.i18n.localize("SWFFG.DefaultMedicalItemName");
-            const maxedLabel = isPatch ? game.i18n.localize("SWFFG.DefaultPatchItemName") : stimName;
-            ui.notifications.info(game.i18n.format("SWFFG.MedicalItemMaxed", { name: maxedLabel }));
-            return;
-          }
-
-          // Always consume one; delete the item when the last is used.
-          const count = item.system.quantity.value - 1;
-          if (count <= 0) {
-            await item.delete();
-          } else {
-            await item.update({["system.quantity.value"]: count});
-          }
-          const newUses = prevUses + 1;
-          const currentWounds = this.actor.system?.stats?.wounds?.value ?? 0;
-          let woundsHealing = 0;
-          if (medicalType == 1) { // stimpack: heal decays 5/4/3/2/1 by prior uses
-            woundsHealing = Math.max(5 - prevUses, 0);
-          }
-          else if (isPatch) { // emergency repair patch: flat 3, no decay
-            woundsHealing = 3;
-          }
-          const newWounds = Math.max(currentWounds - woundsHealing, 0);
-          await this.actor.update({
-            [usesPath]: newUses,
-            ["system.stats.wounds.value"]: newWounds,
-          });
-          const stimName = this.actor?.flags?.starwarsffg?.config?.medicalItemName || game.i18n.localize("SWFFG.DefaultMedicalItemName");
-          const itemName = isPatch ? game.i18n.localize("SWFFG.DefaultPatchItemName") : stimName;
-          ChatMessage.create({
-            speaker: { alias: this.actor.name },
-            content: `<i>${game.i18n.localize("SWFFG.MedicalItemUse")} ${itemName} #${newUses} (${woundsHealing})</i>`,
-          });
-          if (medicalType == 1) await PcForms.tookDrug(this.actor);
-        }
+        await MedicalItems.useItem(this.actor, this.actor.items.get($(event.currentTarget).parents(".item").data("itemId")));
       });
 
     // Roll crew

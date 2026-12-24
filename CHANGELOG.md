@@ -32,6 +32,9 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.13`
+* Fixed: with the Datapad theme, the Stylish Action HUD's menu could sit on top of the last party card instead of above the row. In some worlds the HUD has an old default position stored, which was taken for one somebody had chosen.
+
 `6.0.12`
 * Fixed: Stylish Action HUD cards showed only a name and picture in a world where the HUD was switched on before the system supported it. The missing wounds, strain, soak and defence are filled in the next time a GM loads the world. A list you empty yourself later is left alone.
 * The Datapad cards stay in one row with six or more characters. They get narrower first, then the row shrinks a little; the narrowest cards leave out the words Wounds and Strain. Only a real crowd makes a second row.

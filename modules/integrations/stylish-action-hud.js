@@ -773,6 +773,8 @@ function isModulePlace(pos) {
 /** The same for the action menu: beside the sidebar, just above the hotbar (how high depends on the hotbar). */
 function isModuleMenuPlace(pos) {
   if (!pos || !Object.keys(pos).length) return true;
+  // its older default, still written into a new world's settings and read by the module as "no place chosen"
+  if (pos.anchorX == null && Number(pos.left) === 1200 && Number(pos.top) === 800) return true;
   return pos.anchorX === "right" && pos.anchorY === "bottom" && Math.round(pos.offsetX) === MENU_PLACE.offsetX && Number(pos.offsetY) <= MENU_PLACE.highest;
 }
 

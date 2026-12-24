@@ -32,6 +32,23 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.10`
+* New: you can aim from the attack dialog. The Aim row takes up to two aims, or three with Dead-Eye on Ranged (Light) and Ranged (Heavy) attacks, and shows what each costs. Aims already made on the Character Pilot count towards the limit. Nothing is spent until the attack is rolled.
+  * In combat, on the character's turn, the aims use the turn's maneuvers: the free one and granted ones first, then strain for the second. Dead-Eye's third aim may go past the maneuver limit for another maneuver's strain. Adversaries without strain take wounds.
+  * Untick Pay the Strain to aim for nothing and past the maneuver limit.
+  * Called Shot uses the same aims, so it now takes a maneuver as well. A third aim (Dead-Eye) removes its last setback die.
+  * Low Blow and One Shot, One Kill count aims made in the dialog.
+* Characters with Additional Limbs (Besalisk, Harch, Quermian, Xexto) have their second free maneuver on the Character Pilot.
+* New: Block and Deflect are asked for on each hit. When Apply Damage opens, the player of the character that was hit sees the damage, what lands with and without the talent, and what it costs, and their answer is filled into the window. Nothing is paid until the damage is applied, which can be done without waiting. For NPCs, and characters whose player is away, the window has a Use Block / Use Deflect button that fills in the right reduction. Can be switched off under Table Tools (Ask for Block, Deflect and Other Reactions on Each Hit).
+* The same window asks about the other talents used once an attack hits:
+  * Heroic Resilience and Stronger Than Flesh (Supreme), which used to be tick boxes only the person applying the damage saw; for a vehicle, Hold Together and the new Barrel Roll (3 system strain take the pilot's Piloting ranks off one hit, off every hit with Improved; Supreme sends an Auto-fire, Blast or Guided hit at another vehicle from Spend Results).
+  * Body Guard (Improved) and Lead From the Back: somebody else takes the hit. Apply Damage moves to them, they are asked for their own talents, and Apply Crit follows. With several hits, Body Guard (Improved) takes one of them.
+  * Unyielding and Hit The Deck: the cost is paid and the move announced; the token is moved by hand. Hit The Deck is also asked for by Apply Blast, which leaves out whoever gets out of the blast (Improved: allies nearby too), also when they got out as the attack hit. Both are in the Character Pilot as well.
+* Block (Improved) and Deflect (Improved): an attack that hits the character and rolls a despair or three threat (two with Supreme) offers the hit back in Spend Results. Block uses a melee weapon or bare hands, Deflect sends the shot at a foe within medium range.
+* The Dodge window also asks about Baleful Gaze, Strong Roots, Fade Away and Test of Mettle, and asks allies nearby about Personal Body Guard. After an attack that misses a character using Fade Away, nobody may attack them until their next turn.
+* Fixed: the Critical that The Harder They Fall opens by itself could leave out the weapon's Vicious on a slow computer.
+* The Dodge window offers Unnatural Reflexes only against attackers within long range, as the talent says.
+
 `6.0.9`
 * Signature abilities can be used from their card on the Talents tab, or from the Character Pilot on your turn. Use asks for the skill when there is a choice, opens the check with the right difficulty, boost and setback, and once it is rolled spends the Destiny Points and counts the use. The card shows how many uses are left this session; a GM can right-click it for Give a Use Back.
 * The chat card of a used ability has its base text and every learned upgrade as chips to open, and buttons for its effects (part of Talent Automation). Applied effects can be ended from the card, and otherwise last as long as the ability says.

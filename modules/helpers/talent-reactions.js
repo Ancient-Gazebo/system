@@ -10,11 +10,16 @@
  *                         with at least one success (written into the stored roll); the character's next melee check at
  *                         that foe this encounter adds a triumph.
  *   Heroic Resilience / Stronger Than Flesh (Supreme) / Hold Together   Apply Damage tick boxes (a Destiny Point each).
+ *   Barrel Roll           an Apply Damage tick box for a vehicle of silhouette 3 or less: 3 system strain take the pilot's
+ *                         Piloting ranks off one hit (Improved: every hit), once per attack.
+ *   Unyielding, Hit The Deck   also Pilot entries; asked for on a hit by helpers/block-prompt.js.
  *   Stronger Than Flesh, Savage Response, Return Fire!   crit card buttons (helpers/talent-attacks.js draws them).
  *   Mind Bleed, Martyrdom, Return Fire! on an incapacitation   a reactions card posted after Apply Damage. Martyrdom is a
  *                         Pilot entry too: the GM may allow it for a soaked hit, or an injury from something else.
  *   Lateral Thinking      a Talent Reroll entry for the defender (helpers/talent-rerolls.js).
- * Spend Results, from an enemy's roll: Overbalance, Unarmed Parry (Improved), Rebuke, Side Step (Improved), Twisted
+ * Spend Results, from an enemy's roll: Block (Improved) / Deflect (Improved) (an attack that hit the character: 3 threat, 2
+ *   with Supreme, or a despair; Block hits back with a melee weapon or unarmed, Deflect sends the shot at a foe within medium
+ *   range), Overbalance, Unarmed Parry (Improved), Rebuke, Side Step (Improved), Twisted
  *   Words, Respond In Kind.
  * Initiative (combat-ffg.js): Know the Enemy / Hyperspace Assault (helpers/talent-automation.js lists the skills), Get
  *   The Drop, On The Lookout, Ready for Anything (+ Improved).
@@ -27,7 +32,7 @@
 import DestinySession from "./destiny-session.js";
 import TalentAutomation, { talentRanks } from "./talent-automation.js";
 import TalentUses from "./talent-uses.js";
-import { MARK, askChoices, askCount, chargeStrain, marker, mayUse, payDestiny, postLines, slug, stampUse, targetsOf, tokenOf, tokensNear } from "./talent-combat.js";
+import { MARK, askChoices, askCount, chargeStrain, marker, mayUse, payDestiny, postLines, skillKind, slug, stampUse, targetsOf, tokenOf, tokensNear } from "./talent-combat.js";
 import { TMARK, askAmounts, charOf, encounterCounter, mark, rankOf, recover, rollTalentCheck, skillChanges } from "./talent-tactics.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { activeCombat } from "./combat-turns.js";
@@ -40,10 +45,14 @@ import PcAbilities from "./pc-abilities.js";
 import TalentMystic from "./talent-mystic.js";
 import { resolveHitDamage, scaleProfile } from "./apply-damage.js";
 import { shownStat } from "./shown-stat.js";
+import { hasFixedDamage } from "./weapon-qualities.js";
+import HitTalents, { DECK, UNYIELDING } from "./hit-talents.js";
 
 const { DialogV2 } = foundry.applications.api;
 const REWRITE_QUERY = "starwarsffg.talentRollRewrite";
 const CARD_FLAG = "talentReactions";
+const BARREL = "Barrel Roll";
+const BARREL_STRAIN = 3;
 const SOCIAL = ["charm", "coercion", "deception", "leadership", "negotiation"];
 const MELEE = ["melee", "brawl", "lightsaber"];
 const RANGED = ["rangedlight", "rangedheavy"];
@@ -72,6 +81,11 @@ function ffgOf(message) {
 /** Equipped weapons of an actor using one of the skills. */
 function equippedWeapons(actor, skills) {
   return (actor?.items ?? []).filter((item) => item.type === "weapon" && item.system?.equippable?.equipped !== false && skills.includes(normalize(item.system?.skill?.value ?? item.system?.skill)));
+}
+
+/** The unarmed profile, for a talent that may be used with bare hands. */
+function unarmed(actor) {
+  return { id: "unarmed", type: "weapon", name: t("Unarmed"), flags: {}, system: { damage: { value: charOf(actor, "Brawn") } } };
 }
 
 /** Whether an actor is past a threshold. */
@@ -104,9 +118,13 @@ function crewWith(vehicle, talent) {
  * @returns {Promise<{damage: number, applied: number, pierce: number}>}
  */
 async function hitWith(weapon, foe) {
-  const damage = shownStat(weapon?.system?.damage);
+  return hitFor(shownStat(weapon?.system?.damage), { type: weapon?.type, name: weapon?.name, flags: weapon?.flags, system: { doNotSubmit: summarizedQualities(weapon) } }, foe);
+}
+
+/** One hit for a given damage, with the qualities of a weapon as a chat card carries them. As {@link hitWith}. */
+async function hitFor(damage, itemData, foe) {
   const isVehicle = foe?.type === "vehicle";
-  const profile = scaleProfile({ type: weapon?.type, name: weapon?.name, flags: weapon?.flags, system: { doNotSubmit: summarizedQualities(weapon) } }, isVehicle);
+  const profile = scaleProfile(itemData, isVehicle);
   const soak = Number(isVehicle ? foe?.system?.stats?.armour?.value : foe?.system?.stats?.soak?.value) || 0;
   const { applied } = resolveHitDamage(damage, soak, profile.autoPierce, profile);
   const path = isVehicle ? "system.stats.hullTrauma.value" : "system.stats.wounds.value";
@@ -184,6 +202,8 @@ export default class TalentReactions {
     if (has("Personal Body Guard") && PcAbilities.bodyGuardRanks(actor) > 0) entry("personalBodyGuard", "Personal Body Guard", "fa-solid fa-user-shield", { used: used("Personal Body Guard", "encounter") });
     if (has("Unnatural Reflexes")) entry("unnaturalReflexes", "Unnatural Reflexes", "fa-solid fa-bolt", { used: used("Unnatural Reflexes", "round"), active: !!marker(actor, RMARK.unnaturalReflexes) });
     if (has("Test of Mettle")) entry("testOfMettle", "Test of Mettle", "fa-solid fa-hand-fist", { used: used("Test of Mettle", "encounter"), active: !!marker(actor, RMARK.testOfMettle) });
+    if (has(UNYIELDING)) entry("unyielding", UNYIELDING, "fa-solid fa-person-running");
+    if (has(DECK)) entry("hitTheDeck", DECK, "fa-solid fa-person-falling-burst");
     if (has("Martyrdom")) entry("martyrdom", "Martyrdom", "fa-solid fa-heart-crack");
     if (has("Lighten the Mood")) entry("lightenTheMood", "Lighten the Mood", "fa-solid fa-face-laugh-beam");
     return out;
@@ -211,8 +231,7 @@ export default class TalentReactions {
         const count = Math.clamp(Math.trunc(Number(picked?.form?.count) || 0), 0, max);
         if (!ally || !count) return;
         const track = await chargeStrain(actor, count);
-        // the Body Guard maneuver's own lifetime: until the guard's next turn begins
-        await mark(ally.actor, { key: MARK.bodyGuard, name: game.i18n.format("SWFFG.TalentCombat.Marker.BodyGuard", { name: actor.name, count }), img: "icons/svg/holy-shield.svg", flags: { incomingUpgrades: count, ...PcAbilities.guardFlags(actor, ally.actor), guard: actor.uuid, guardName: actor.name }, life: { untilNextTurnStart: true, turnOf: actor.uuid } });
+        await mark(ally.actor, PcAbilities.guardMarker(actor, ally.actor, count));
         await stampUse(actor, "Personal Body Guard", "encounter");
         return postLines([game.i18n.format(track === "wounds" ? "SWFFG.TalentCombat.Done.BodyGuardWounds" : "SWFFG.TalentCombat.Done.BodyGuard", { name: actor.name, ally: ally.name, count })], { speaker, icon: "fa-solid fa-user-shield" });
       }
@@ -232,6 +251,10 @@ export default class TalentReactions {
         await stampUse(actor, "Test of Mettle", "encounter");
         return postLines([t("Done.TestOfMettle", { name: actor.name }), DestinySession.spentText(paid.side, paid.pool)], { speaker, icon: "fa-solid fa-hand-fist" });
       }
+      case "unyielding":
+        return HitTalents.unyielding(actor);
+      case "hitTheDeck":
+        return HitTalents.askTheDeck(actor);
       case "martyrdom": {
         const line = await this._martyrdom(actor);
         return line ? postLines([line], { speaker, icon: "fa-solid fa-heart-crack" }) : null;
@@ -380,6 +403,15 @@ export default class TalentReactions {
       }
       if (defender && attacker) await mark(defender, { key: RMARK.testOfMettleTriumph, name: t("Marker.TestOfMettleTriumph", { name: attacker.name }), img: "icons/svg/combat.svg", flags: { against: attacker.uuid }, life: { encounter: true } });
     }
+    // Fade Away, bought at the Dodge prompt: the attack missed, so nobody may attack the character until its next turn
+    if (extras?.fadeAway?.length && !extras.testOfMettle && !(Number(ffgOf(message)?.success) > 0)) {
+      for (const entry of extras.fadeAway) {
+        const defender = await fromUuid(entry.actorUuid).catch(() => null);
+        if (!defender) continue;
+        await mark(defender, { key: MARK.fadeAway, name: "Fade Away", img: "icons/svg/invisible.svg", life: { untilNextTurnStart: true, turnOf: defender.uuid } });
+        lines.push(t("Done.FadeAway", { name: entry.name }));
+      }
+    }
     return lines;
   }
 
@@ -452,6 +484,24 @@ export default class TalentReactions {
         if (step?.flags?.starwarsffg?.sideStepImproved && equippedWeapons(token.actor, RANGED).length) add(`side-step-${token.id}`, "SideStep", negative(3), { type: "tr-hitBack", actorUuid: token.actor.uuid, from: token.name }, { name: token.name });
       }
     }
+    if (attack) {
+      // Block (Improved), Deflect (Improved): an attack that hit the character, blocked or not (table ruling: never a miss)
+      const landed = Number(ffg.success) > 0;
+      const kind = skillKind(message.rolls?.[0]?.data?.system?.skill?.value ?? skill);
+      const talent = kind === "melee" ? "Block" : kind === "ranged" ? "Deflect" : null;
+      for (const uuid of talent && landed ? message.flags?.starwarsffg?.attack?.targets ?? [] : []) {
+        const token = fromUuidSync(uuid, { strict: false });
+        if (!token?.actor || talentRanks(token.actor, `${talent} (Improved)`) <= 0 || incapacitated(token.actor)) continue;
+        const cost = talentRanks(token.actor, `${talent} (Supreme)`) > 0 ? 2 : 3;
+        add(`${talent.toLowerCase()}-${token.id}`, `${talent}Improved`, negative(cost), { type: talent === "Block" ? "tr-blockBack" : "tr-deflectBack", tokenUuid: uuid, from: token.name }, { name: token.name });
+      }
+      // Barrel Roll (Supreme): the vehicle rolled away from an Auto-fire, Blast or Guided weapon's hit
+      const spray = (message.rolls?.[0]?.data?.system?.doNotSubmit?.qualities ?? []).some((quality) => /auto-?\s?fire|\bblast\b|\bguided\b/i.test(quality?.name ?? ""));
+      for (const uuid of spray ? message.flags?.starwarsffg?.barrelRoll ?? [] : []) {
+        const token = fromUuidSync(uuid, { strict: false });
+        if (token?.actor && crewWith(token.actor, `${BARREL} (Supreme)`).length) add(`barrel-${token.id}`, "BarrelRoll", negative(3), { type: "tr-barrelBack", tokenUuid: uuid, from: token.name }, { name: token.name });
+      }
+    }
     if (!attack && SOCIAL.includes(skill) && targetActor && (Number(ffg.threat) >= 2 || Number(ffg.despair) >= 1)) {
       const coercion = rankOf(targetActor, "Coercion");
       if (talentRanks(targetActor, "Twisted Words") > 0 && coercion > 0) add("twisted-words", "TwistedWords", negative(2), { type: "tr-twistedWords", actorUuid: targetActor.uuid, amount: coercion }, { name: targetActor.name, count: coercion });
@@ -495,6 +545,42 @@ export default class TalentReactions {
         if (!weapon) throw new Error(t("Errors.NoWeapon"));
         const hit = await hitWith(weapon, foe);
         return { summary: t("Done.HitBack", { name: foe.name, from: defender.name, weapon: weapon.name, damage: hit.damage, count: hit.applied }) };
+      }
+      case "tr-blockBack": {
+        const defender = (await fromUuid(automation.tokenUuid).catch(() => null))?.actor;
+        const weapons = equippedWeapons(defender, MELEE);
+        const weapon = await pickWeapon("Block (Improved)", [...weapons, unarmed(defender)]);
+        if (!weapon) throw new Error(t("Errors.NoWeapon"));
+        const hit = await hitWith(weapon, foe);
+        return { summary: t("Done.HitBack", { name: foe.name, from: automation.from, weapon: weapon.name, damage: hit.damage, count: hit.applied }) };
+      }
+      case "tr-deflectBack": {
+        const defender = await fromUuid(automation.tokenUuid).catch(() => null);
+        const own = defender?.object ?? null;
+        // the attacker is offered first, when it is close enough
+        const foes = own ? tokensNear(own, { side: "enemy", band: "medium" }).sort((a, b) => (b.actor.uuid === foe.uuid) - (a.actor.uuid === foe.uuid)) : [];
+        if (!foes.length) throw new Error(t("Errors.NoFoeMedium"));
+        const picked = await this._pickFoe("Deflect (Improved)", foes, foe);
+        if (!picked) throw new Error(t("Errors.NoFoeMedium"));
+        // "the same damage as the initial hit"
+        const itemData = message.rolls?.[0]?.data;
+        const success = hasFixedDamage(itemData) ? 0 : Math.max(0, Number(ffgOf(message)?.success) || 0);
+        const hit = await hitFor(shownStat(itemData?.system?.damage) + success, itemData, picked.actor);
+        return { summary: t("Done.Deflected", { name: picked.name, from: automation.from, damage: hit.damage, count: hit.applied }) };
+      }
+      case "tr-barrelBack": {
+        const vehicle = await fromUuid(automation.tokenUuid).catch(() => null);
+        const own = vehicle?.object ?? null;
+        // vehicles are neutral unless someone set their disposition, so only those plainly on its own side are left out
+        const { FRIENDLY, HOSTILE } = CONST.TOKEN_DISPOSITIONS;
+        const same = (token) => token.document.disposition === own.document.disposition && [FRIENDLY, HOSTILE].includes(own.document.disposition);
+        const foes = own ? tokensNear(own, { side: "any", band: "extreme" }).filter((token) => token.actor.type === "vehicle" && !same(token)) : [];
+        if (!foes.length) throw new Error(t("Errors.NoFoeVehicle"));
+        const picked = await this._pickFoe(`${BARREL} (Supreme)`, foes, foe);
+        if (!picked) throw new Error(t("Errors.NoFoeVehicle"));
+        const itemData = message.rolls?.[0]?.data;
+        const hit = await hitFor(shownStat(itemData?.system?.damage), itemData, picked.actor);
+        return { summary: t("Done.BarrelBack", { name: picked.name, from: automation.from, damage: hit.damage, count: hit.applied }) };
       }
     }
     return null;
@@ -591,13 +677,25 @@ export default class TalentReactions {
   /*  Apply Damage                                */
   /* -------------------------------------------- */
 
-  /** The defender's soak talents and Hold Together, offered in the Apply Damage dialog. */
-  static damageTalents(targetActor) {
+  /**
+   * The defender's soak talents, Hold Together and Barrel Roll, offered in the Apply Damage dialog.
+   * @param {?Actor} targetActor
+   * @param {{message?: ChatMessage, tokenUuid?: string}} [attack]
+   */
+  static damageTalents(targetActor, { message = null, tokenUuid = null } = {}) {
     if (!this.enabled || !targetActor) return [];
     const out = [];
     if (targetActor.type === "vehicle") {
       const crew = crewWith(targetActor, "Hold Together")[0];
       if (crew) out.push({ key: "holdTogether", talent: "Hold Together", payer: crew.uuid, label: t("Damage.HoldTogether", { name: crew.name }) });
+      const stats = targetActor.system?.stats ?? {};
+      const rolled = (message?.flags?.starwarsffg?.barrelRoll ?? []).includes(tokenUuid);
+      const pilot = rolled || !(Number(stats.silhouette?.value) <= 3) ? null : vehiclePilots(targetActor).find((actor) => talentRanks(actor, BARREL) > 0 && !incapacitated(actor));
+      const ranks = pilot ? Math.max(0, Number(pilot.system?.skills?.[pilotSkillKey(targetActor, pilot)]?.rank) || 0) : 0;
+      if (ranks > 0) {
+        const all = talentRanks(pilot, `${BARREL} (Improved)`) > 0;
+        out.push({ key: "barrelRoll", talent: BARREL, payer: pilot.uuid, destiny: false, barrel: { value: ranks, strain: BARREL_STRAIN, all }, label: t(all ? "Damage.BarrelRollAll" : "Damage.BarrelRoll", { name: pilot.name, count: ranks, strain: BARREL_STRAIN }) });
+      }
       return out;
     }
     const resilience = rankOf(targetActor, "Resilience");
@@ -618,14 +716,19 @@ export default class TalentReactions {
   }
 
   /**
-   * The ticked defence talents, paid for. @returns {Promise<{soak: number, holdTogether: boolean, lines: string[]}>}
+   * The ticked defence talents, paid for (Barrel Roll's system strain goes with the damage).
+   * @returns {Promise<{soak: number, holdTogether: boolean, barrel: ?{value: number, strain: number, all: boolean}, lines: string[]}>}
    * Throws when a Destiny Point cannot be paid.
    */
   static async payDamageTalents(root, entries) {
     const ticked = [...(root?.querySelectorAll?.("input[name=defenceTalent]:checked") ?? [])].map((input) => input.value);
     const chosen = entries.filter((entry) => ticked.includes(entry.key));
-    const out = { soak: 0, holdTogether: false, lines: [] };
+    const out = { soak: 0, holdTogether: false, barrel: null, lines: [] };
     for (const entry of chosen) {
+      if (entry.barrel) {
+        out.barrel = entry.barrel;
+        continue;
+      }
       const payer = await fromUuid(entry.payer);
       const paid = await payDestiny(payer);
       out.lines.push(t("Damage.Paid", { name: payer.name, talent: entry.talent }), DestinySession.spentText(paid.side, paid.pool));

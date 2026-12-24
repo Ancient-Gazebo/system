@@ -150,10 +150,7 @@ export default class TalentAttacks {
 
     const oneShot = talentRanks(actor, "One Shot, One Kill");
     if (oneShot > 0 && ["rangedlight", "rangedheavy"].includes(kind)) {
-      const boost = findStatusEffect(actor, NEXT_CHECK.boost);
-      const flags = boost?.flags?.starwarsffg ?? {};
-      // the Character Pilot counts its Aim maneuvers on the boost (`aims`); older boosts say only `aim`
-      const aims = Math.min(stackCount(boost), Math.max(0, Math.trunc(Number(flags.aims)) || (flags.aim ? 1 : 0)));
+      const aims = this.heldAims(actor);
       if (aims > 0) {
         pierce += 2 * aims;
         from.push("One Shot, One Kill");
@@ -187,6 +184,13 @@ export default class TalentAttacks {
     }
   }
 
+  /** One Shot, One Kill for aims made in the roll dialog (helpers/aim-maneuver.js), on top of those `passives` read. */
+  static addAims(actor, weapon, count, out) {
+    if (!(talentRanks(actor, "One Shot, One Kill") > 0) || !["rangedlight", "rangedheavy"].includes(weaponSkill(weapon))) return;
+    out.pierce = (out.pierce ?? 0) + 2 * count;
+    out.pierceFrom = [...new Set([...(out.pierceFrom ?? []), "One Shot, One Kill"])];
+  }
+
   /** Feint: an attack at someone who feinted the attacker is upgraded, and uses the Feint up. */
   static targetSide(actor, targets, out) {
     for (const target of targets) {
@@ -204,6 +208,13 @@ export default class TalentAttacks {
   static defenceDown(actor) {
     const effect = marker(actor, MARK_B.nowhereIsSafe);
     return Math.max(0, Number(effect?.flags?.starwarsffg?.defenceDown) || 0);
+  }
+
+  /** The aims waiting on the character: the Pilot counts them on the boost (`aims`); older boosts say only `aim`. */
+  static heldAims(actor) {
+    const boost = findStatusEffect(actor, NEXT_CHECK.boost);
+    const flags = boost?.flags?.starwarsffg ?? {};
+    return Math.min(stackCount(boost), Math.max(0, Math.trunc(Number(flags.aims)) || (flags.aim ? 1 : 0)));
   }
 
   /** The Aim maneuver's count, kept on the boost it gives (One Shot, One Kill). */

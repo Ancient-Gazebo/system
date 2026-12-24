@@ -74,6 +74,8 @@ export const MARK = Object.freeze({
   // put on by helpers/talent-actions.js, read here
   knowTheirWeakness: "talent-know-their-weakness",
   doNoHarm: "talent-do-no-harm",
+  // put on by helpers/talent-reactions.js after a miss, read here
+  fadeAway: "talent-fade-away",
 });
 
 const IMG = {
@@ -381,6 +383,7 @@ export default class TalentCombat {
         out.lines.push(t("Lines.CoordinationDodge", { name: target.name, count: failures }));
       }
       if (marker(target.actor, MARK.doNoHarm)) out.warnings.push(t("Lines.DoNoHarm", { name: target.name }));
+      if (marker(target.actor, MARK.fadeAway)) out.warnings.push(t("Lines.FadeAway", { name: target.name }));
     }
     // Feint: the target feinted this attacker (helpers/talent-attacks.js)
     TalentAttacks.targetSide(actor, targets, out);
@@ -421,6 +424,17 @@ export default class TalentCombat {
       out.lowBlow = 1 + lowBlow;
       out.lines.push(t("Lines.LowBlow", { count: out.lowBlow }));
     }
+  }
+
+  /** The talents that count aims, for those made in the roll dialog (helpers/aim-maneuver.js). */
+  static addAims(app, actor, count) {
+    const weapon = app?.roll?.item;
+    if (!this.enabled || !actor || weapon?.type !== "weapon") return;
+    const targets = targetsOf(actor);
+    const extras = (app.talentCombat ??= this._blankExtras(actor, targets));
+    const lowBlow = talentRanks(actor, "Low Blow");
+    if (lowBlow > 0 && targets.length) extras.lowBlow = 1 + lowBlow;
+    TalentAttacks.addAims(actor, weapon, count, extras);
   }
 
   /** The attacker's own talents that do not depend on the target. */
@@ -509,21 +523,24 @@ export default class TalentCombat {
   }
 
   /**
-   * Do No Harm: an attack at someone under it. A player is stopped; the GM is warned and may go on.
+   * Do No Harm, Fade Away: an attack at someone under it. A player is stopped; the GM is warned and may go on.
    * @returns {Promise<boolean>} whether the attack may be made
    */
   static async mayAttack(actor, item, skillName = null) {
     // Antique Safeguards, Get Away From da Boss!, Harmless, Hunter-Killer Training (helpers/pc-abilities.js)
     if (!(await PcAbilities.mayAttack(actor, item, skillName))) return false;
     if (!this.enabled || item?.type !== "weapon") return true;
-    const protectedTargets = targetsOf(actor).filter((token) => marker(token.actor, MARK.doNoHarm));
-    if (!protectedTargets.length) return true;
-    const names = protectedTargets.map((token) => token.name).join(", ");
-    if (!game.user.isGM) {
-      ui.notifications.warn(t("DoNoHarmRefused", { names }));
-      return false;
+    for (const [key, talent, text] of [[MARK.doNoHarm, "Do No Harm", "DoNoHarm"], [MARK.fadeAway, "Fade Away", "FadeAway"]]) {
+      const protectedTargets = targetsOf(actor).filter((token) => marker(token.actor, key));
+      if (!protectedTargets.length) continue;
+      const names = protectedTargets.map((token) => token.name).join(", ");
+      if (!game.user.isGM) {
+        ui.notifications.warn(t(`${text}Refused`, { names }));
+        return false;
+      }
+      if ((await DialogV2.confirm({ window: { title: talent }, content: `<p>${escapeHTML(t(`${text}GM`, { names }))}</p>`, rejectClose: false })) !== true) return false;
     }
-    return (await DialogV2.confirm({ window: { title: "Do No Harm" }, content: `<p>${escapeHTML(t("DoNoHarmGM", { names }))}</p>`, rejectClose: false })) === true;
+    return true;
   }
 
   /* -------------------------------------------- */

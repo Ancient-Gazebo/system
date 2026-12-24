@@ -2768,6 +2768,15 @@ body > .ffg-combat-carousel {
   flex: 0 0 auto;
   width: auto;
 }
+.ffg-block-line {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.ffg-block-line .waiting i {
+  animation: fa-fade 1.5s infinite;
+}
 .ffg-dodge-prompt fieldset {
   display: flex;
   flex-direction: column;
@@ -3962,13 +3971,13 @@ body > .ffg-combat-carousel {
 }
 
 /* the roll dialog's Called Shot row */
-.ffg-quality-panel.ffg-ion-called .ffg-ion-called-row {
+.ffg-quality-panel.ffg-aim-panel .ffg-aim-row {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 6px;
   align-items: center;
 }
-.ffg-quality-panel.ffg-ion-called .ffg-ion-called-row span {
+.ffg-quality-panel.ffg-aim-panel .ffg-aim-row span {
   font-weight: 700;
 }
 

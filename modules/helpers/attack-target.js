@@ -13,6 +13,8 @@
  *      (`flags.starwarsffg.attack.targets`, see RollBuilderFFG) and Spend Results already acts on;
  *   3. the token the user has selected - only when exactly one is, and never the attacker's own,
  *      which is usually the one selected when a GM rolls for it.
+ * A token whose hit somebody else took (Body Guard (Improved), Lead From the Back: helpers/hit-talents.js) stands for the one
+ * that took it.
  * For a player, a targeted token they do not own comes after 2: on an adversary's attack (see
  * playersMayApply) the player is usually the one hit, with their own last target still set on an
  * enemy.
@@ -75,6 +77,19 @@ export function ownTargetsOnly(message) {
   return !attackerActor(message)?.isOwner;
 }
 
+/** The token a hit on this one went to instead, else the token itself. */
+function redirected(token, message) {
+  const redirects = message?.flags?.starwarsffg?.attack?.redirects ?? [];
+  let found = token;
+  for (let step = 0; step < redirects.length; step += 1) {
+    const to = redirects.find((entry) => entry.from === found.uuid)?.to;
+    const next = to ? fromUuidSync(to, { strict: false }) : null;
+    if (!next?.actor) break;
+    found = next;
+  }
+  return found;
+}
+
 /**
  * @param {ChatMessage} message  the attack's chat message
  * @returns {?TokenDocument} the target to apply to, or null when there is none
@@ -83,7 +98,7 @@ export function attackTarget(message) {
   const ownOnly = ownTargetsOnly(message);
   const allowed = (token) => !!token?.actor && (!ownOnly || token.isOwner || token.actor.isOwner);
   const live = Array.from(game.user.targets ?? [])[0]?.document;
-  if (live && allowed(live) && (game.user.isGM || live.isOwner)) return live;
+  if (live && allowed(live) && (game.user.isGM || live.isOwner)) return redirected(live, message);
   for (const uuid of message?.flags?.starwarsffg?.attack?.targets ?? []) {
     let token = null;
     try {

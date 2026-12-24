@@ -76,6 +76,7 @@ import { activeCombat, combatantDisposition, currentCombatant, isActorsTurn, tur
 import { escapeHTML, loc } from "../helpers/html.js";
 import { GuardedDialogV2 as DialogV2 } from "../helpers/dialog-helpers.js";
 import { chargeActionStrain, turnRestrictions } from "../helpers/crit-automation.js";
+import { hasAbility } from "../helpers/unique-abilities.js";
 import SpecialAmmo from "../integrations/special-ammo.js";
 
 const { ApplicationV2 } = foundry.applications.api;
@@ -233,9 +234,12 @@ export default class CharacterPilot extends ApplicationV2 {
     };
   }
 
-  /** The free maneuver: one, unless a critical injury has taken it away, and those of Unmatched Mobility. */
+  /**
+   * The free maneuver: one, unless a critical injury has taken it away, and those of Unmatched Mobility and of a
+   * species with Additional Limbs (which keeps to the limit, so its second one costs no strain).
+   */
   static freeManeuvers(actor) {
-    return (turnRestrictions(actor).noFreeManeuver ? 0 : 1) + SignatureRules.maneuvers(actor).free;
+    return (turnRestrictions(actor).noFreeManeuver ? 0 : 1) + SignatureRules.maneuvers(actor).free + (hasAbility(actor, "Additional Limbs") ? 1 : 0);
   }
 
   /** The most maneuvers this turn may hold: the character's limit, or less for a critical injury. */
@@ -329,11 +333,72 @@ export default class CharacterPilot extends ApplicationV2 {
       ui.notifications.warn(game.i18n.localize("SWFFG.Pilot.Errors.NoManeuver"));
       return false;
     }
-    // Reach For the Sky: a maneuver costs the marked character 1 strain (helpers/talent-tactics.js)
-    await TalentTactics.onManeuver(actor).catch((err) => CONFIG.logger?.warn?.("Reach For the Sky failed", err));
-    // Strength of the Ancients: every maneuver of the large form costs 1 strain (helpers/pc-forms.js)
-    await PcForms.onManeuver(actor).catch((err) => CONFIG.logger?.warn?.("Strength of the Ancients failed", err));
+    await this._maneuverTaken(actor);
     return true;
+  }
+
+  /**
+   * What taking maneuvers along with a check would come to (the Aim row of the roll dialog, helpers/aim-maneuver.js):
+   * the turn's own first, then granted ones, then those bought with strain. Out of combat every check is a turn of its
+   * own, and so is one made outside the character's turn, where only granted maneuvers are counted off.
+   * @param {Actor} actor
+   * @param {number} count
+   * @param {object} [options]
+   * @param {number} [options.beyondLimit]  which of them (from 1) may go past the turn's limit, for strain
+   * @param {boolean} [options.free]        the table's call: no strain, and no limit
+   * @param {number} [options.before]       maneuvers already made for this check, counted when it is a turn of its own
+   * @returns {?{strain: number, granted: number, state: ?object}} null when they cannot all be taken; `state` is the
+   *   turn record to save, null when there is no turn to keep
+   */
+  static planManeuvers(actor, count, { beyondLimit = 0, free = false, before = 0 } = {}) {
+    const combat = activeCombat();
+    const ownTurn = !!combat && isActorsTurn(actor, combat);
+    const state = ownTurn ? this.turnState(actor) : { actionConverted: false, maneuversUsed: before, extraManeuvers: Math.max(0, before - this.freeManeuvers(actor)) };
+    const limit = this.maneuverLimit(actor);
+    const mayBuy = !turnRestrictions(actor).noStrainManeuver && !!strainTrack(actor, true);
+    const available = this.grantedManeuvers(actor);
+    let granted = 0;
+    let strain = 0;
+    for (let i = 1; i <= count; i++) {
+      const own = state.maneuversUsed < this.capacity(actor, state);
+      // outside the turn a granted one is what there is, so it goes first
+      if (granted < available && (!own || (combat && !ownTurn))) {
+        granted += 1;
+        continue;
+      }
+      if (!own) {
+        if (!free) {
+          if (!mayBuy || (this.capacity(actor, state) >= limit && i !== beyondLimit)) return null;
+          strain += PcForms.extraManeuverStrain(actor, EXTRA_MANEUVER_STRAIN);
+        }
+        state.extraManeuvers += 1;
+      }
+      state.maneuversUsed += 1;
+    }
+    return { strain, granted, state: ownTurn ? state : null };
+  }
+
+  /** Take the maneuvers {@link planManeuvers} worked out. For the actor's owner; others go through gm-bridge's "take-maneuvers". */
+  static async takeManeuvers(actor, count, options = {}) {
+    const plan = this.planManeuvers(actor, count, options) ?? this.planManeuvers(actor, count, { ...options, free: true });
+    const update = {};
+    const record = {};
+    if (plan.state) record.turn = plan.state;
+    if (plan.granted) record.granted = { key: this._grantKey(), count: this.grantedManeuvers(actor) - plan.granted };
+    if (Object.keys(record).length) update[`flags.starwarsffg.${FLAG}`] = record;
+    const track = strainTrack(actor, true);
+    if (plan.strain && track) update[`system.stats.${track}.value`] = (Number(actor.system.stats[track]?.value) || 0) + plan.strain;
+    if (Object.keys(update).length) await actor.update(update);
+    if (options.free) return;
+    for (let i = 0; i < count; i++) await this._maneuverTaken(actor);
+  }
+
+  /** What a maneuver costs on top: Reach For the Sky and Strength of the Ancients, 1 strain each. */
+  static async _maneuverTaken(actor) {
+    // helpers/talent-tactics.js
+    await TalentTactics.onManeuver(actor).catch((err) => CONFIG.logger?.warn?.("Reach For the Sky failed", err));
+    // helpers/pc-forms.js
+    await PcForms.onManeuver(actor).catch((err) => CONFIG.logger?.warn?.("Strength of the Ancients failed", err));
   }
 
   /**

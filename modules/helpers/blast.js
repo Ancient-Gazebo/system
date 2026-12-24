@@ -14,6 +14,8 @@
  * a hit, the member the attack hit is the original target: Blast reaches the others (members - 1).
  * Pierce and Breach lower soak as they do for the attack (ruling), with the scale rules of Apply Damage.
  *
+ * Hit The Deck is asked for while the dialog is open, and unticks whoever gets out (helpers/block-prompt.js).
+ *
  * Who may apply it follows Apply Damage (the GM, or anyone on an adversary's attack, see
  * playersMayApply), and a player applying an adversary's Blast sees only their own characters.
  */
@@ -29,6 +31,7 @@ import { escapeHTML } from "./html.js";
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
 import TalentAutomation from "./talent-automation.js";
 import ForceEffects from "./force-effects.js";
+import BlockPrompt from "./block-prompt.js";
 
 const OPTION_IDS = { primary: "quality-blast", second: "quality2-blast" };
 const SUPPORTED = ["character", "nemesis", "rival", "minion", "vehicle"];
@@ -223,6 +226,9 @@ export default class Blast {
       ui.notifications.warn(t("NoTargets"));
       return;
     }
+    // got out of it with Hit The Deck when the hit's damage was applied (helpers/hit-talents.js)
+    const deckOut = message.flags?.starwarsffg?.deckOut ?? [];
+    for (const row of rows) row.out = deckOut.includes(row.token.uuid);
     // Protect, and what committed dice take off every hit (helpers/force-effects.js)
     for (const row of rows) Object.assign(row, { protect: ForceEffects.protections(row.actor)[0] ?? null, reduction: ForceEffects.reduction(row.actor) });
     const personal = scaleProfile(itemData, false);
@@ -230,12 +236,12 @@ export default class Blast {
 
     const rowHtml = rows
       .map((row, index) => {
-        const tags = [row.original ? t("Original") : "", row.engaged ? (row.band === "short" ? game.i18n.localize("SWFFG.TalentAttacks.Blast.InShort") : t("Engaged")) : "", !row.original && !row.engaged ? t("Targeted") : "", row.attacker ? t("Attacker") : ""].filter(Boolean).join(", ");
+        const tags = [row.original ? t("Original") : "", row.engaged ? (row.band === "short" ? game.i18n.localize("SWFFG.TalentAttacks.Blast.InShort") : t("Engaged")) : "", !row.original && !row.engaged ? t("Targeted") : "", row.attacker ? t("Attacker") : "", row.out ? "Hit The Deck" : ""].filter(Boolean).join(", ");
         const count = row.group
           ? `<input type="number" name="count-${index}" value="${row.count}" min="0" style="width:3.5em;" title="${escapeHTML(t("CountHint"))}" />`
           : "";
         return `<tr data-row="${index}">
-          <td><input type="checkbox" name="use-${index}" checked /></td>
+          <td><input type="checkbox" name="use-${index}" ${row.out ? "" : "checked"} /></td>
           <td>${escapeHTML(row.token.name)}<br><small>${escapeHTML(tags)}</small>${row.protect ? `<br><label><input type="checkbox" name="protect-${index}" checked /> <small>${escapeHTML(game.i18n.format("SWFFG.ForceEffects.Damage.Protect", { name: row.protect.name, count: row.protect.amount }))}</small></label>` : ""}</td>
           <td>${count}</td>
           <td><input type="number" name="soak-${index}" value="${row.soak}" min="0" style="width:3.5em;" title="${escapeHTML(row.vehicle ? t("ArmourHint") : t("SoakHint"))}" /></td>
@@ -289,6 +295,20 @@ export default class Blast {
     };
 
     let submitted = false;
+    let callOff = null;
+    const askTheDeck = (root) => BlockPrompt.attachBlast(root, {
+      rows,
+      itemData,
+      attacker: message.speaker?.alias ?? "",
+      weapon: context.name,
+      spare: (uuids) => {
+        for (const [index, row] of rows.entries()) {
+          const box = uuids.includes(row.token.uuid) ? root.querySelector(`[name="use-${index}"]`) : null;
+          if (box) box.checked = false;
+        }
+        paint(root);
+      },
+    });
     await DialogV2.wait({
       window: { title: t("Title", { weapon: context.name }) },
       position: { width: 520 },
@@ -297,6 +317,7 @@ export default class Blast {
         this._open.set(message.id, dialog);
         const root = dialog.element;
         paint(root);
+        callOff ??= askTheDeck(root);
         root.addEventListener("input", () => paint(root));
         root.addEventListener("change", () => paint(root));
       },
@@ -309,13 +330,15 @@ export default class Blast {
           callback: async (_event, _button, dialog) => {
             if (submitted) return;
             submitted = true;
+            // applied without waiting: an answer now would be too late
+            callOff?.();
             await this._apply(message, weapon, context, read(dialog.element));
           },
         },
         { action: "cancel", icon: "fas fa-times", label: game.i18n.localize("SWFFG.ApplyDamage.Cancel") },
       ],
       rejectClose: false,
-    });
+    }).finally(() => callOff?.());
   }
 
   /** Deal the damage, post one card for everyone, and keep the arithmetic for the Damage Breakdown menu. */

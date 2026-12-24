@@ -22,6 +22,8 @@ import SignatureRules from "./signature-rules.js";
 import { escapeHTML } from "./html.js";
 import PcAbilities from "./pc-abilities.js";
 import Sunder from "./sunder.js";
+import BlockPrompt from "./block-prompt.js";
+import HitTalents, { cardDrawn } from "./hit-talents.js";
 import { shownStat } from "./shown-stat.js";
 
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
@@ -230,10 +232,13 @@ export class ApplyDamage {
    * damage math on Apply, and post the chat messages.
    * @param {ChatMessage} message
    * @param {?("primary"|"second")} [weapon]  which weapon of a two-weapon attack; asked when not given
+   * @param {?{token: TokenDocument, hits: ?number, beside: boolean}} [moved]  somebody else takes the hit
+   *   (helpers/hit-talents.js); beside: one hit of several, so the first target's window stays open next to this one
    */
-  static async show(message, weapon = null) {
-    if (ApplyDamage._openDialogs.has(message.id)) {
-      ApplyDamage._openDialogs.get(message.id)?.bringToFront?.();
+  static async show(message, weapon = null, moved = null) {
+    const openKey = moved?.beside ? `${message.id}:${moved.token.uuid}` : message.id;
+    if (ApplyDamage._openDialogs.has(openKey)) {
+      ApplyDamage._openDialogs.get(openKey)?.bringToFront?.();
       return;
     }
 
@@ -264,7 +269,7 @@ export class ApplyDamage {
     }
 
     // The current target, else the one the attack was rolled against, else a selected token (see attack-target.js).
-    const target = attackTarget(message);
+    const target = moved?.token ?? attackTarget(message);
     if (!target) {
       ui.notifications.warn(game.i18n.localize(ownTargetsOnly(message) ? "SWFFG.ApplyDamage.NoOwnTarget" : "SWFFG.ApplyDamage.NoTarget"));
       return;
@@ -373,6 +378,7 @@ export class ApplyDamage {
       const hits = TwoWeapon.hits(message);
       defaultHits = second ? Math.max(1, hits.second - hits.appliedSecond) : Math.max(1, hits.primary - hits.appliedPrimary);
     }
+    if (moved?.hits) defaultHits = moved.hits;
 
     const blockOptions = BLOCK_TIERS.map((t) => `<option value="${t.value}">${game.i18n.localize(t.label)}</option>`).join("");
     const strainOptions = STRAIN_PER_USE_OPTIONS.map((n) => `<option value="${n}">${n}</option>`).join("");
@@ -380,8 +386,8 @@ export class ApplyDamage {
     // Soft Spot, Targeted Blow, Walk the Walk, There Are More Of Us: a Destiny Point for damage on one hit
     const attacker = TalentAutomation.enabled ? TalentAutomation.attacker(message) : null;
     const damageTalents = attacker ? TalentAttacks.damageTalents(message, attacker, itemData) : [];
-    // the defender's side: Heroic Resilience, Stronger Than Flesh (Supreme), Hold Together (helpers/talent-reactions.js)
-    const defenceTalents = TalentAutomation.enabled ? TalentReactions.damageTalents(a) : [];
+    // the defender's side: Heroic Resilience, Stronger Than Flesh (Supreme), Hold Together, Barrel Roll (helpers/talent-reactions.js)
+    const defenceTalents = TalentAutomation.enabled ? TalentReactions.damageTalents(a, { message, tokenUuid: target.uuid }) : [];
     // Protect on the target, and what its committed dice take off every hit (helpers/force-effects.js)
     const protections = ForceEffects.protections(a);
     // signature abilities: a soak to ignore, hits to halve, Peerless Interception (helpers/signature-rules.js)
@@ -429,12 +435,54 @@ export class ApplyDamage {
     // running the callback -- and deducting the damage -- twice.
     let submitted = false;
 
-    ApplyDamage._openDialogs.set(message.id, null);
-    DialogV2.wait({
+    // whoever plays the target is asked for Block / Deflect and the like while the window is open (helpers/block-prompt.js)
+    let callOffBlock = null;
+    let waiting = null;
+    // somebody else takes the hit: the whole attack in this window's place, or one hit of it beside it
+    const moveHit = async (token, all) => {
+      const weaponKey = second ? "second" : "primary";
+      const field = ApplyDamage._openDialogs.get(openKey)?.element?.querySelector('[name="hits"]');
+      const count = Math.max(1, parseInt(field?.value, 10) || 1);
+      if (all) {
+        await ApplyDamage._openDialogs.get(openKey)?.close();
+        await waiting;
+        await cardDrawn(message);
+        // not awaited: it is open until that damage is applied
+        ApplyDamage.show(message, weaponKey, { token, hits: count, beside: Boolean(moved?.beside) });
+        return;
+      }
+      if (field) field.value = String(Math.max(1, count - 1));
+      ApplyDamage.show(message, weaponKey, { token, hits: 1, beside: true });
+    };
+    const askBlock = (root) => BlockPrompt.attach(root, {
+      message,
+      token: target.document ?? target,
+      actor: a,
+      guard,
+      itemData,
+      attacker: message.speaker?.alias ?? "",
+      attackerActor: attacker ?? TalentAutomation.attacker(message),
+      hits: defaultHits,
+      // one hit beside the attack's others, or the hit of one weapon out of two: the rest of the attack stays with its target
+      partial: Boolean(moved?.beside) || (Boolean(pair) && (second || TwoWeapon.hits(message).second > 0)),
+      ticks: defenceTalents,
+      moveHit,
+      interception: abilities.interception ?? null,
+      preview: (blocked) => {
+        const { scaledDamage, applied } = resolveHitDamage(autoDamage, soakValue, autoPierce, profile, blocked + ForceEffects.reduction(a));
+        return { incoming: scaledDamage, applied };
+      },
+    });
+
+    ApplyDamage._openDialogs.set(openKey, null);
+    waiting = DialogV2.wait({
       window: { title },
       position: { width: 420 },
       content,
-      render: (_event, dialog) => ApplyDamage._openDialogs.set(message.id, dialog),
+      render: (_event, dialog) => {
+        ApplyDamage._openDialogs.set(openKey, dialog);
+        callOffBlock ??= askBlock(dialog.element);
+      },
       buttons: [
         {
           action: "apply",
@@ -444,6 +492,8 @@ export class ApplyDamage {
           callback: async (event, button, dialog) => {
             if (submitted) return;
             submitted = true;
+            // applied without waiting: an answer now would be too late
+            callOffBlock?.();
             const root = dialog.element;
             const num = (name, min, fallback) => Math.max(min, parseInt(root.querySelector(`[name="${name}"]`)?.value, 10) || fallback);
             const hits = num("hits", 1, 1);
@@ -451,20 +501,20 @@ export class ApplyDamage {
             const pierce = num("pierce", 0, 0);
             const reduction = num("reduction", 0, 0);
             const block = num("block", 0, 0);
-            const interception = block > 0 ? abilities.interception : null;
-            const blockValue = block + (interception?.extra ?? 0);
+            let interception = block > 0 ? abilities.interception : null;
+            let blockValue = block + (interception?.extra ?? 0);
             // Block / Deflect is declared per incoming hit, so it can never be
             // spent more times than there are hits to spend it on.
-            const blockUses = blockValue > 0 ? Math.min(num("blockUses", 0, 0), hits) : 0;
-            const strainPerUse = num("strainPerUse", 1, 3);
+            let blockUses = blockValue > 0 ? Math.min(num("blockUses", 0, 0), hits) : 0;
+            let strainPerUse = num("strainPerUse", 1, 3);
             // Reduce Strain: only the first use in a round costs any
-            const paidUses = interception?.strain ? Math.min(blockUses, interception.free ? 0 : 1) : blockUses;
-            const blockStrain = paidUses * strainPerUse;
-            const blockedBy = guard && blockStrain && root.querySelector('[name="blockBy"]')?.value === "guard" ? guard : null;
-            const blockName = game.i18n.localize(BLOCK_TIERS.find((t) => t.value === block)?.name ?? "SWFFG.ApplyDamage.BlockNone");
+            let paidUses = interception?.strain ? Math.min(blockUses, interception.free ? 0 : 1) : blockUses;
+            let blockStrain = paidUses * strainPerUse;
+            let blockedBy = guard && blockStrain && root.querySelector('[name="blockBy"]')?.value === "guard" ? guard : null;
+            let blockName = game.i18n.localize(BLOCK_TIERS.find((t) => t.value === block)?.name ?? "SWFFG.ApplyDamage.BlockNone");
 
             // the defender's talents first: a Destiny Point each, for soak or (Hold Together) system strain
-            let defence = { soak: 0, holdTogether: false, lines: [] };
+            let defence = { soak: 0, holdTogether: false, barrel: null, lines: [] };
             if (defenceTalents.length) {
               try {
                 defence = await TalentReactions.payDamageTalents(root, defenceTalents);
@@ -473,6 +523,17 @@ export class ApplyDamage {
                 submitted = false;
                 return;
               }
+            }
+            // Barrel Roll is a vehicle's Block: it takes damage off before Armour, for one price however many hits it covers
+            if (defence.barrel) {
+              interception = null;
+              blockedBy = null;
+              blockValue = defence.barrel.value;
+              blockUses = defence.barrel.all ? hits : 1;
+              paidUses = 1;
+              strainPerUse = defence.barrel.strain;
+              blockStrain = defence.barrel.strain;
+              blockName = "Barrel Roll";
             }
             const pool = defence.holdTogether && strainPath ? "strain" : (canChoosePool ? root.querySelector('select[name="pool"]')?.value : "wounds") || "wounds";
             const path = pool === "strain" ? strainPath : woundPath;
@@ -696,7 +757,7 @@ export class ApplyDamage {
                 cost: blockStrain,
                 costLabel,
                 blockName,
-                uses: blockUses,
+                uses: defence.barrel ? 1 : blockUses,
               })}</p>`;
             }
             await ChatMessage.create({
@@ -706,6 +767,12 @@ export class ApplyDamage {
             });
             if (halved) await SignatureRules.countRound(a, abilities.halve.effect, halved).catch((err) => CONFIG.logger?.warn?.("ApplyDamage: could not count a halved hit", err));
             if (interception?.strain && blockUses) await SignatureRules.countRound(a, interception.effect, blockUses, interception.kind).catch((err) => CONFIG.logger?.warn?.("ApplyDamage: could not count a use", err));
+            // once per attack, and what Barrel Roll (Supreme) answers in Spend Results
+            if (defence.barrel) {
+              await HitTalents.recordBarrelRoll(message, target.uuid).catch((err) => CONFIG.logger?.warn?.("ApplyDamage: could not record Barrel Roll", err));
+              // the Ion rules below read the card's qualities
+              await cardDrawn(message);
+            }
             if (pair) await TwoWeapon.recordApplied(message, second ? "second" : "primary", hits);
             // the ram's damage is taken, so its Critical in place of it no longer is
             if (ram) await Ramming.mark(message, "damage");
@@ -726,6 +793,8 @@ export class ApplyDamage {
             // The Harder They Fall: the Critical a hit on a vehicle or droid brings by itself
             if (attacker && applied > 0 && pool !== "strain" && SignatureRules.autoCrit(attacker, a)) {
               const { ApplyCrit } = await import("./apply-crit.js");
+              // what was recorded on the card just now (Ion, Sunder, Barrel Roll) drops its qualities until it is drawn again
+              await cardDrawn(message);
               await ApplyCrit.show(message, { automatic: true }).catch((err) => CONFIG.logger?.warn?.("ApplyDamage: the automatic Critical failed", err));
             }
           },
@@ -737,6 +806,9 @@ export class ApplyDamage {
         },
       ],
       rejectClose: false,
-    }).finally(() => ApplyDamage._openDialogs.delete(message.id));
+    }).finally(() => {
+      ApplyDamage._openDialogs.delete(openKey);
+      callOffBlock?.();
+    });
   }
 }

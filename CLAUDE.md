@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `6.0.9`, compatibility minimum 14 /
+(`system.json`: id `starwarsffg`, version `6.0.10`, compatibility minimum 14 /
 verified `"14.371"` — **V14 only**; V13 support was dropped in 5.0.27). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -173,9 +173,14 @@ on purpose — they are not build output to be regenerated.
     of the turn's own are `flags.starwarsffg.pilot.granted` `{key, count}`, given through `grantManeuver` or gm-bridge's
     "grant-maneuver" op, for the round; an automated talent is run through `CharacterPilot.runTalent`, never `TalentActions.run`
     directly, so its action or maneuver is counted), `helpers/talent-cards.js` (Use buttons on talent rows and on talent cards
-    in chat, flag `talentCard`; `entriesFor` matches a name to its Pilot entries), `helpers/defense-prompt.js` (Dodge asked for per
-    attack: `before` runs in the roll dialog's Roll click ahead of the pool snapshot, asks over the `starwarsffg.dodgePrompt` query,
-    and the target's own client pays),
+    in chat, flag `talentCard`; `entriesFor` matches a name to its Pilot entries), `helpers/defense-prompt.js` (Dodge and the other
+    talents used "when targeted" asked for per attack: `before` runs in the roll dialog's Roll click ahead of the pool snapshot, asks
+    over the `starwarsffg.dodgePrompt` query, and the target's own client pays), `helpers/block-prompt.js` (Block / Deflect and the
+    other talents used once hit, asked for when Apply Damage opens; what changes the damage is filled into its fields and tick
+    boxes, and Apply Damage does the paying; `attachBlast` asks for Hit The Deck over Apply Blast) and `helpers/hit-talents.js` (what
+    those talents do: the moves are paid on the defender's client; a hit somebody else takes is written on the card by the active GM,
+    `attack.targets` + `attack.redirects`, which `attackTarget` follows. `ApplyDamage.show`'s `moved` opens the window for them;
+    Barrel Roll goes through the Block fields' maths, for one price),
     `apps/combat-carousel.js` (initiative strip in `#ui-top`),
     `apps/relationship-web.js` (every Stylish Relationship Tracker bond drawn as one
     web, Fabula Ultima style; reads the tracker only through its public API, and adds
@@ -196,6 +201,11 @@ on purpose — they are not build output to be regenerated.
     merged into the roll's Attack Boosts, Anything Can Kill as a Survival check whose card builds the
     weapon, its Improved version as a roll dialog tick box),
     `settings/defense-skills-settings.js` (extra skills that face defence),
+    `helpers/aim-maneuver.js` (the roll dialog's Aim row, and the dice of ion.js's Called Shot: up to 2 aims, 3 with Dead-Eye,
+    those waiting on "Boost Next Check" (`TalentAttacks.heldAims`) included. Priced by `CharacterPilot.planManeuvers` and taken
+    after the roll by gm-bridge's "take-maneuvers"; "Pay the Strain" unticked is its `free`. Code that adds maneuvers to a
+    check goes through those two. Out of combat, or outside the turn, a check is a turn of its own (earlier aims count in it as `before`) and only
+    granted maneuvers are recorded),
     `helpers/attack-minimum.js` (house rule: an attack on a targeted actor has at least one difficulty die. Carried as
     `DicePoolFFG#minDifficulty`, read by `upgradeDifficulty` and laid over the finished pool in `RollBuilderFFG#_effectivePool`,
     never into the edited `dicePool`; what an attack is comes from `DiceHelpers.attackKind`, so a bare Melee check is none, and a
@@ -504,6 +514,9 @@ npx eslint modules
   it back loses one of two answers that land together (`FearCheck._changeCard`, `ForceDuel._enqueue`).
 - **Read a weapon's damage or Critical with `shownStat(stat)`** (helpers/shown-stat.js, also a Handlebars helper), never
   `stat.adjusted || stat.value`: a prepared 0 is a real 0, an unprepared copy's is not (it has no `sources` array).
+- **Updating an attack card drops its weapon's summed qualities for a moment.** `rolls[0].data.system.doNotSubmit` (Pierce, Blast,
+  damage) is filled in when the card is drawn, about 30 ms after the update. Code that writes to the message and then reads them
+  must `await cardDrawn(message)` (helpers/hit-talents.js) in between.
 - **Never read `game.*` at module scope.** Modules are imported before `game` is
   populated; a module-level `game.release`/`game.settings` read throws during
   init and takes the whole system down. Evaluate lazily inside a function.

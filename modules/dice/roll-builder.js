@@ -30,6 +30,7 @@ import { rollSpeaker } from "../helpers/roll-speaker.js";
 import WeaponAmmo from "../helpers/weapon-ammo.js";
 import DefensePrompt from "../helpers/defense-prompt.js";
 import AttackMinimum from "../helpers/attack-minimum.js";
+import AimManeuver from "../helpers/aim-maneuver.js";
 import DiceHelpers from "../helpers/dice-helpers.js";
 
 /**
@@ -125,6 +126,8 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
     this._improvisedAck = Boolean(rollOptions?.improvisedAck);
     /** Talent options chosen by whoever sent this pool: already in it, charged when it is rolled (helpers/talent-options.js). */
     this._talentSent = TalentOptions.fromSent(rollOptions?.talentOptions);
+    /** Aims taken by whoever sent this pool, likewise (helpers/aim-maneuver.js). */
+    AimManeuver.receive(this, rollOptions?.aim);
     // the talents around the check, read when the dialog opened (helpers/talent-combat.js)
     this.talentCombat = rollOptions?.talentCombat ?? null;
     this.adversaryRanks = RollBuilderFFG._computeAdversaryRanks();
@@ -227,7 +230,12 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       // its dice back out of the pool being rolled
       if (!this._rollerHookIds || !this.rendered) return;
       const current = $(this.element);
-      if (!this._syncSkillDice()) {
+      // a Called Shot has taken the boost dice of earlier aims out: they go back before the statuses are compared
+      AimManeuver.lift(this);
+      const synced = this._syncSkillDice();
+      // the turn's maneuvers and the aims already made may have changed with it
+      AimManeuver.refresh(this);
+      if (!synced) {
         // Flyn's Echo is not a skill die: it is laid over a pool with Force dice as the preview is drawn
         if (Number(this.dicePool.force) > 0) this._updatePreview(current);
         return;
@@ -490,8 +498,8 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
     // the ammo loaded in the weapon, and in the second one (integrations/special-ammo.js)
     SpecialAmmo.decorateRollBuilder(this, html);
     AttackBoosts.decorateRollBuilder(this, html);
-    // a Called Shot (the Aim maneuver aimed at an item or component; helpers/ion.js)
-    IonRules.decorateRollBuilder(this, html);
+    // the Aim maneuver, and a Called Shot with it (helpers/aim-maneuver.js)
+    AimManeuver.decorateRollBuilder(this, html);
     // what the items' rules add to this check (helpers/item-rules.js)
     ItemRules.decorateRollBuilder(this, html);
     // what Force powers and talents put on a check with Force dice (helpers/force-effects.js)
@@ -519,6 +527,8 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       if (this._rolling) return;
       // an empty weapon is not fired: the dialog stays open, to pick other ammo (integrations/special-ammo.js)
       if (SpecialAmmo.refuseRoll(this)) return;
+      // nor are aims taken that the turn no longer has room for, or at another price than shown
+      if (!AimManeuver.ready(this)) return;
       this._rolling = true;
       try {
         // the targets' Dodge and the like, asked for each attack; a pool sent to players asks when one of them rolls it
@@ -534,7 +544,9 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       // anything the roller's skill gained since the last refresh (that one runs a tick after the change),
       // then no more: `rollPool` below is often this.dicePool itself, and using the one-time statuses up
       // further down would otherwise take their dice back out of it before it is rolled
+      AimManeuver.lift(this);
       this._syncSkillDice();
+      AimManeuver.reapply(this);
       this._unwatchRoller();
       // Snapshot the pool to roll NOW, synchronously, before any of the awaits
       // below. In Adversary mode this returns a clone of the base pool upgraded by
@@ -638,6 +650,8 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
               improvisedAck: Boolean(this._improvisedAck),
               // the talent options ticked here: their dice are in the pool, their strain is charged at the roll
               talentOptions: TalentOptions.sendable(this),
+              // and so are the aims
+              aim: AimManeuver.sendable(this),
             },
           },
         };
@@ -661,6 +675,7 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       // Doomed To Fail on this check, read before the one-time statuses are used up (helpers/talent-mystic.js)
       const mystic = TalentMystic.beforeRoll(this);
       const force = ForceEffects.beforeRoll(this);
+      AimManeuver.beforeRoll(this);
 
       // Caretaker's reroll (helpers/caretaker.js), read before the one-time statuses are used up below
       let caretakerFlags = {};
@@ -819,6 +834,12 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       } catch (error) {
         CONFIG.logger.warn("Charging an attack option's strain failed", error);
       }
+      // the maneuvers and strain of the aims
+      try {
+        await AimManeuver.afterRoll(this, message);
+      } catch (error) {
+        CONFIG.logger.warn("Charging the aims failed", error);
+      }
       // the strain of the talent options, and the limited ones marked used
       try {
         await TalentOptions.afterRoll(this, message);
@@ -945,6 +966,7 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       critReduction: flags.critReduction,
       improvisedAck: flags.improvisedAck,
       talentOptions: flags.talentOptions,
+      aim: flags.aim,
     }).render(true);
   }
 
@@ -955,7 +977,7 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
     this._skillDice = this._readSkillDice();
     if (this._autoFire && !TalentTactics.ignoresAutoFire(this.roll.data?.document)) this.dicePool.difficulty += 1;
     AttackModifiers.reapply(this);
-    IonRules.reapply(this);
+    AimManeuver.reapply(this);
     TalentOptions.reapply(this);
     const html = $(this.element);
     this._initializeInputs(html);
@@ -1007,8 +1029,8 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       AttackModifiers.reapply(this);
       // and a two-weapon check's extra difficulty (picking the second weapon is itself such a swap)
       TwoWeapon.reapply(this);
-      // and a Called Shot's setback
-      IonRules.reapply(this);
+      // and the aims' dice, a Called Shot's too
+      AimManeuver.reapply(this);
       // and Anything Can Kill (Improved)'s proficiency die
       ImprovisedWeapons.reapply(this);
       // and the talent options' dice

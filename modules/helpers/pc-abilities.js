@@ -387,6 +387,18 @@ export default class PcAbilities {
     return has(ally, "around") || /\bgodfrey\b/i.test(ally?.name ?? "") ? { untargetable: true } : {};
   }
 
+  /** The guard's marker on an ally, as {@link mark} takes it: Personal Body Guard, from the Pilot or the Dodge prompt. */
+  static guardMarker(guard, ally, count) {
+    return {
+      key: MARK.bodyGuard,
+      name: game.i18n.format("SWFFG.TalentCombat.Marker.BodyGuard", { name: guard.name, count }),
+      img: "icons/svg/holy-shield.svg",
+      flags: { incomingUpgrades: count, ...this.guardFlags(guard, ally), guard: guard.uuid, guardName: guard.name },
+      // the Body Guard maneuver's own lifetime: until the guard's next turn begins
+      life: { untilNextTurnStart: true, turnOf: guard.uuid },
+    };
+  }
+
   /** Who may Block or Deflect for a target besides itself: the one guarding it, with the ability. */
   static blocker(targetActor) {
     const guard = this.enabled ? marker(targetActor, MARK.bodyGuard)?.flags?.starwarsffg?.guard : null;

@@ -240,6 +240,7 @@ export class toolsSettings extends ffgSettings {
       "starwarsffg.enableTalentUses",
       "starwarsffg.enableTalentAutomation",
       "starwarsffg.enableDodgePrompts",
+      "starwarsffg.enableBlockPrompts",
       "starwarsffg.enableVehiclePilot",
       "starwarsffg.enableForceDuels",
       "starwarsffg.enableNpcGenerator",

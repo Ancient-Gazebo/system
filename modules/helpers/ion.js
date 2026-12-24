@@ -33,8 +33,8 @@
  *
  * Called Shots are the Aim maneuver's second use (Age of Rebellion p.215): with exactly one target, a
  * weapon attack's roll dialog offers the target's wielded weapons and cybernetics (a vehicle's
- * components), at 2 setback after one Aim maneuver or 1 after two. The choice is kept on the attack
- * (`flags.starwarsffg.attack.calledShot`) and Apply Ion starts on it.
+ * components) in its Aim panel (helpers/aim-maneuver.js): 2 setback after one Aim maneuver, 1 after two. The
+ * choice is kept on the attack (`flags.starwarsffg.attack.calledShot`) and Apply Ion starts on it.
  */
 import WeaponQualities from "./weapon-qualities.js";
 import SpendResults from "./spend-results.js";
@@ -840,54 +840,21 @@ export default class IonRules {
   /* -------------------------------------------- */
 
   /**
-   * The Called Shot row of a weapon attack's roll dialog, with exactly one target. Picking something
-   * adds the Aim maneuver's setback dice; the dice added are remembered so a change takes back exactly
-   * them, and a pool rebuild (skill swap) puts them back (see reapply).
+   * What a Called Shot can aim at, for the Aim panel of a weapon attack's roll dialog (helpers/aim-maneuver.js,
+   * which has the dice): with exactly one target, read once as the dialog opens.
    */
-  static decorateRollBuilder(app, html) {
-    if (!this.enabled) return;
-    const item = app?.roll?.item;
-    // a vehicle's ram (helpers/ramming.js) hits the whole target, not an item it carries
-    if (!item || !["weapon", "shipweapon"].includes(item.type) || item.flags?.starwarsffg?.ram) return;
-    const root = html?.[0] ?? html;
-    const anchor = root?.querySelector?.(".dice-pool-dialog .dice-pool");
-    if (!anchor || root.querySelector(".ffg-ion-called")) return;
-    if (!app._calledShot) {
-      const targets = Array.from(game.user.targets ?? []);
-      if (targets.length !== 1 || !targets[0]?.actor) return;
-      const token = targets[0];
-      const actor = token.actor;
-      const vehicle = actor.type === "vehicle";
-      const choices = vehicle
-        ? this.components(actor).map((key) => ({ id: key, name: t(`Component.${key}.Name`) }))
-        : this.calledShotTargets(actor).map((entry) => ({ id: entry.id, name: entry.name }));
-      if (!choices.length) return;
-      app._calledShot = { actorUuid: actor.uuid, actorId: actor.id, targetName: token.name, vehicle, choices, value: "", aim: 1, added: 0 };
-    }
-    const state = app._calledShot;
-    const panel = document.createElement("div");
-    panel.className = "ffg-quality-panel ffg-ion-called";
-    panel.innerHTML = `<label class="ffg-ion-called-row"><span><i class="fa-solid fa-crosshairs"></i> ${tl("CalledShot.Label", { target: state.targetName })}</span>
-        <select data-called="target"><option value="">${tl("CalledShot.None")}</option>${state.choices
-          .map((choice) => `<option value="${escapeHTML(choice.id)}" ${choice.id === state.value ? "selected" : ""}>${escapeHTML(choice.name)}</option>`)
-          .join("")}</select></label>
-      <label class="ffg-ion-called-row"><span>${tl("CalledShot.Aim")}</span>
-        <select data-called="aim"><option value="1" ${state.aim === 1 ? "selected" : ""}>${tl("CalledShot.AimOne")}</option><option value="2" ${state.aim === 2 ? "selected" : ""}>${tl("CalledShot.AimTwo")}</option></select></label>`;
-    anchor.before(panel);
-    const update = () => {
-      state.value = panel.querySelector("[data-called=target]")?.value ?? "";
-      state.aim = Number(panel.querySelector("[data-called=aim]")?.value) === 2 ? 2 : 1;
-      app.dicePool.setback = Math.max(0, app.dicePool.setback - state.added);
-      state.added = state.value ? (state.aim === 2 ? 1 : 2) : 0;
-      app.dicePool.setback += state.added;
-      app._initializeInputs(html);
-    };
-    for (const select of panel.querySelectorAll("select")) select.addEventListener("change", update);
-  }
-
-  /** After the roll dialog rebuilt its pool: put the Called Shot's setback dice back. */
-  static reapply(app) {
-    if (app?._calledShot?.added) app.dicePool.setback += app._calledShot.added;
+  static prepareCalledShot(app) {
+    if (!this.enabled || app._calledShot) return;
+    const targets = Array.from(game.user.targets ?? []);
+    if (targets.length !== 1 || !targets[0]?.actor) return;
+    const token = targets[0];
+    const actor = token.actor;
+    const vehicle = actor.type === "vehicle";
+    const choices = vehicle
+      ? this.components(actor).map((key) => ({ id: key, name: t(`Component.${key}.Name`) }))
+      : this.calledShotTargets(actor).map((entry) => ({ id: entry.id, name: entry.name }));
+    if (!choices.length) return;
+    app._calledShot = { actorUuid: actor.uuid, actorId: actor.id, targetName: token.name, vehicle, choices, value: "", aim: 0 };
   }
 
   /** @returns {?object} what the attack was aimed at, for `flags.starwarsffg.attack.calledShot` */

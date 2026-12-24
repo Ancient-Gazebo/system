@@ -84,6 +84,8 @@ import { AE_MODES } from "./config/ffg-active-effect-modes.js";
 import RollRequestApp from "./apps/roll-request.js";
 import CharacterPilot from "./apps/character-pilot.js";
 import DefensePrompt from "./helpers/defense-prompt.js";
+import BlockPrompt from "./helpers/block-prompt.js";
+import HitTalents from "./helpers/hit-talents.js";
 import TalentCards from "./helpers/talent-cards.js";
 import RelationshipWeb from "./apps/relationship-web.js";
 import SpendResults from "./helpers/spend-results.js";
@@ -2351,6 +2353,8 @@ Hooks.once("ready", async () => {
   ForceTalents.register();
   SignatureAbilities.register();
   DefensePrompt.register();
+  BlockPrompt.register();
+  HitTalents.register();
   TalentCards.register();
   CharacteristicAbilities.register();
   PcForms.register();

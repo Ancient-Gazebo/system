@@ -201,19 +201,23 @@ export default class WeaponQualities {
 
   /**
    * Cumbersome X: each point the wielder's Brawn falls short of X adds a difficulty die to every
-   * check made with the weapon.
+   * check made with the weapon. Burly lowers X for whoever wields it (helpers/talent-automation.js).
    *
    * @param {?Item} item
    * @param {?object} actorData  the wielder's `system` data
+   * @param {object} [options]
+   * @param {?Actor} [options.wielder]  who holds the weapon, when it is not its owner's own item
+   * @param {boolean} [options.burly=true]  false: what it would be without Burly
    * @returns {number} difficulty dice to add
    */
-  static cumbersomePenalty(item, actorData) {
+  static cumbersomePenalty(item, actorData, { wielder = item?.actor, burly = true } = {}) {
     if (item?.type !== "weapon" || !this.enabled) return 0;
     const cumbersome = this.qualities(item).cumbersome;
     if (!cumbersome || cumbersome.configured) return 0;
     const brawn = Number(actorData?.characteristics?.Brawn?.value);
     if (!Number.isFinite(brawn)) return 0;
-    return Math.max(0, cumbersome.rank - brawn);
+    const rank = burly ? TalentAutomation.burly(wielder, cumbersome.rank) : cumbersome.rank;
+    return Math.max(0, rank - brawn);
   }
 
   /* -------------------------------------------- */
@@ -244,8 +248,16 @@ export default class WeaponQualities {
     const note = (icon, text) => lines.push(`<div class="ffg-quality-line"><i class="${icon}"></i><span>${escapeHTML(text)}</span></div>`);
 
     const actorData = app.roll.data?.data ?? app.roll.data?.document?.system;
-    const penalty = this.cumbersomePenalty(item, actorData);
-    if (penalty > 0) {
+    const wielder = item.actor ?? app.roll.data?.document ?? null;
+    const penalty = this.cumbersomePenalty(item, actorData, { wielder });
+    if (penalty < this.cumbersomePenalty(item, actorData, { burly: false })) {
+      note("fa-solid fa-weight-hanging", game.i18n.format(`SWFFG.Qualities.RollDialog.${penalty > 0 ? "CumbersomeBurly" : "CumbersomeBurlyNone"}`, {
+        rank: qualities.cumbersome.rank,
+        lowered: TalentAutomation.burly(wielder, qualities.cumbersome.rank),
+        brawn: Number(actorData?.characteristics?.Brawn?.value) || 0,
+        count: penalty,
+      }));
+    } else if (penalty > 0) {
       note("fa-solid fa-weight-hanging", game.i18n.format("SWFFG.Qualities.RollDialog.Cumbersome", {
         rank: qualities.cumbersome.rank,
         brawn: Number(actorData?.characteristics?.Brawn?.value) || 0,

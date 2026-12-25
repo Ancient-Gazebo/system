@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `6.0.16`, compatibility minimum 14 /
+(`system.json`: id `starwarsffg`, version `6.0.17`, compatibility minimum 14 /
 verified `"14.371"` — **V14 only**; V13 support was dropped in 5.0.27). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -78,6 +78,9 @@ on purpose — they are not build output to be regenerated.
     Whether a weapon may fire is `SpecialAmmo.problem` (`refuse` before opening a dialog: it lets one open while other ammo
     could be picked; `refuseRoll` at the Roll button), never `WeaponAmmo.isEmpty` alone. `runDry` (threat / despair) stamps
     `flags.starwarsffg.outOfAmmo` `{period, ammo}` with TalentUses' encounter period.
+    Mixed Load (6.0.17, `special-ammo.mixed` + `loads`): several kinds in one weapon, capped by its Limited Ammo. Read it through
+    `loadout`, never `loads`; `roundsLeft(ammo, weapon)` is then what is IN the weapon and `carriedRounds` what is carried. Loading only
+    reserves: the module calls `spendLoaded` BEFORE it takes the round off the stack (after it, the count is already cut to the stack).
   - `integrations/stylish-action-hud.js` (6.0.11; soft dependency) — adapter (cards, action menu) and "Datapad" theme for the Stylish
     Action HUD module, through its public hooks only: the module is protected, so never edit or copy its files. Rows are rebuilt for every
     drawing and click, each with a `run` that goes through `CharacterPilot.act` / `DiceHelpers`, so never add a second way to do something
@@ -239,7 +242,8 @@ on purpose — they are not build output to be regenerated.
     Apply Crit); vehicles get a Component Hit crit named after an AoR 7-10 / 7-11 component),
     `helpers/talent-automation.js` (Talent Automation, its own toggle: Exploit Weakness / Design Flaw through
     `AttackModifiers.personal` (so Situational Attack Modifiers must be on; Design Flaw's advantage reaches the
-    pool as `assemblePool`'s `extraAdvantage`), Iron Body's Brawl crit in `ActorFFG#prepareDerivedData`, Master
+    pool as `assemblePool`'s `extraAdvantage`), Iron Body's Brawl crit in `ActorFFG#prepareDerivedData`, Burly
+    (Cumbersome in `WeaponQualities.cumbersomePenalty`, the equipped weapons' weight off the carried total; never on the weapon), Master
     Grenadier's Blast cost and Powerful Blast's damage in weapon-qualities / blast.js, Confidence in the fear
     check, Rapid Reaction / Eyes and Ears Everywhere in `CombatFFG#rollInitiative`. Signature Vehicle: the
     character's `flags.starwarsffg.signatureVehicle` (a vehicle uuid), chosen from the talent row's ship button,

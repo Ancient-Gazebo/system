@@ -123,7 +123,7 @@ function attackRows(actor) {
   const stopped = !!activeCombat() && CharacterPilot.enabled && turnRestrictions(actor).noAction && !CharacterPilot.turnState(actor).actionUsed;
   const attack = (item) => {
     const crit = Number(shownStat(item.system.crit)) || 0;
-    const ammo = WeaponAmmo.tracks(item) ? Number(WeaponAmmo.of(item)?.value) || 0 : null;
+    const ammo = WeaponAmmo.tracks(item) ? Number(WeaponAmmo.of(item)?.value) || 0 : SpecialAmmo.loadState(item)?.count ?? null;
     const parts = [
       `<b>${escapeHTML(shownStat(item.system.damage) ?? 0)}</b><small>${loc(`${L}.Damage`)}</small>`,
       crit ? `<b>${crit}</b><small>${loc(`${L}.Crit`)}</small>` : "",

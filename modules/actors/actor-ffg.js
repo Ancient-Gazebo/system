@@ -482,7 +482,7 @@ export class ActorFFG extends Actor {
       this._applySkillDamage(actor);
       // Creative Killer's damage and Critical rating on improvised weapons (helpers/improvised-weapons.js)
       ImprovisedWeapons.applyTalents(actor);
-      // Iron Body's Critical rating on Brawl weapons (helpers/talent-automation.js)
+      // Iron Body's Critical rating on Brawl weapons, what Burly takes off the carried weight (helpers/talent-automation.js)
       TalentAutomation.applyDerived(actor);
     }
     // damaged armour and gear (helpers/item-damage.js)
@@ -518,6 +518,7 @@ export class ActorFFG extends Actor {
 
       const over = data.stats?.encumbranceOverThreshold ?? 0;
       const hint = [game.i18n.localize("SWFFG.EncumbranceCurrentHint")];
+      if (data.stats?.encumbranceBurly) hint.push(game.i18n.format("SWFFG.EncumbranceBurlyHint", { count: data.stats.encumbranceBurly }));
       if (over > 0) {
         hint.unshift(game.i18n.format(
           data.stats.encumbranceImmobilised

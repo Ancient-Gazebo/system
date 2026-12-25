@@ -426,6 +426,69 @@
   line-height: 22px;
   height: 24px;
 }
+.ffg-ammo-panel .ffg-ammo-choice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ffg-ammo-panel .ffg-ammo-choice > label {
+  flex: 1;
+  min-width: 0;
+}
+.ffg-ammo-panel .ffg-ammo-choice > button.ffg-ammo-reload {
+  margin-left: 0;
+}
+/* the window that loads a mix of ammo */
+.ffg-ammo-loader {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ffg-ammo-loader .hint {
+  margin: 0;
+}
+.ffg-ammo-loader-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ffg-ammo-loader-row img {
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  object-fit: contain;
+}
+.ffg-ammo-loader-row label {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+  text-align: left;
+}
+.ffg-ammo-loader-row label span {
+  overflow-wrap: anywhere;
+}
+.ffg-ammo-loader-row label small {
+  opacity: 0.75;
+}
+.ffg-ammo-loader-row input[type="number"] {
+  flex: 0 0 48px;
+  width: 48px;
+  text-align: center;
+}
+.ffg-ammo-loader-row button {
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  line-height: 1;
+}
+.ffg-ammo-loader-total {
+  font-weight: 700;
+  text-align: right;
+}
 .item-name.ffg-has-ammo-tag {
   flex-wrap: wrap;
 }
@@ -447,6 +510,10 @@
   height: 20px;
   padding: 0 2px;
   font-size: inherit;
+}
+.ffg-ammo-tag .ffg-ammo-load {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 .ffg-ammo-tag.ffg-ammo-empty {
   opacity: 1;

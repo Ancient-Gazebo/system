@@ -8,6 +8,10 @@
  *   Design Flaw        +1 advantage per rank on personal weapon attacks against droids (every target a
  *                      droid). Also through AttackModifiers.personal.
  *   Iron Body          Brawl weapons' Critical rating -1 per rank (to 1), in ActorFFG#prepareDerivedData.
+ *   Burly              a wielded weapon's Cumbersome and encumbrance -1 per rank (to 1): Cumbersome where its
+ *                      difficulty is worked out (WeaponQualities.cumbersomePenalty), the weight off the carried
+ *                      total of whoever has the weapon equipped, in ActorFFG#prepareDerivedData. The weapon's own
+ *                      numbers never change.
  *   Master Grenadier   Blast costs 1 advantage less on Spend Results (to 1).
  *   Powerful Blast     Apply Blast deals +1 damage per rank (not on an Improvised Detonation device,
  *                      whose Blast already counts it, nor a ram).
@@ -51,6 +55,7 @@ export const TALENT = Object.freeze({
   exploitWeakness: "Exploit Weakness",
   designFlaw: "Design Flaw",
   ironBody: "Iron Body",
+  burly: "Burly",
   masterGrenadier: "Master Grenadier",
   powerfulBlast: "Powerful Blast",
   confidence: "Confidence",
@@ -164,13 +169,14 @@ export default class TalentAutomation {
   }
 
   /**
-   * Iron Body: Brawl weapons' Critical rating lowered by the talent's ranks. Called by
+   * Iron Body: Brawl weapons' Critical rating lowered by the talent's ranks (and Strong Arm, Burly). Called by
    * ActorFFG#prepareDerivedData next to the other derived weapon stats.
    * @param {Actor} actor
    */
   static applyDerived(actor) {
     if (!this.enabled) return;
     this._strongArm(actor);
+    this._burlyWeight(actor);
     const ranks = talentRanks(actor, TALENT.ironBody);
     if (!ranks) return;
     for (const item of actor.items ?? []) {
@@ -183,6 +189,32 @@ export default class TalentAutomation {
       crit.adjusted = next;
       (crit.sources ??= []).push({ name: TALENT.ironBody, value: `${next - current}` });
     }
+  }
+
+  /** Burly: a figure of a wielded weapon (Cumbersome, encumbrance) lowered by the talent's ranks, never below 1. */
+  static burly(actor, value) {
+    const ranks = value > 1 ? this.ranks(actor, TALENT.burly) : 0;
+    return ranks > 0 ? Math.max(1, value - ranks) : value;
+  }
+
+  /**
+   * Burly: what the equipped weapons weigh less, taken off the carried total. ActorFFG#_calculateDerivedValues adds
+   * the total up before the talents are listed, so this follows it; it does nothing where no total was worked out.
+   */
+  static _burlyWeight(actor) {
+    const stats = actor.system?.stats;
+    if (!Number.isFinite(stats?.encumbranceCarried) || talentRanks(actor, TALENT.burly) <= 0) return;
+    let relief = 0;
+    for (const item of actor.items ?? []) {
+      const equippable = item.system?.equippable;
+      if (item.type !== "weapon" || !equippable?.equipped || !equippable.carried) continue;
+      const weight = Number(item.system.encumbrance?.adjusted ?? item.system.encumbrance?.value) || 0;
+      relief += (weight - this.burly(actor, weight)) * (Number(item.system.quantity?.value) || 0);
+    }
+    if (relief <= 0) return;
+    stats.encumbranceCarried -= relief;
+    stats.encumbrance.value -= relief;
+    stats.encumbranceBurly = relief;
   }
 
   /** Whether a weapon is thrown: a Ranged weapon whose name or text says grenade / thrown / throwing. */

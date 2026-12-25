@@ -32,6 +32,13 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.17`
+* New talent automated: **Burly**. Each rank lowers the Cumbersome and encumbrance of a wielded weapon by 1, to a minimum of 1. Cumbersome adds that much less difficulty, for the second weapon of a Two-Weapon attack as well, and the roll dialog says so. An equipped weapon counts for less in the character's carried encumbrance; one that is only carried keeps its full weight. The weapon's own numbers do not change.
+* **Mixed Load** for Special Ammo (needs FFG Star Wars Enhancements 3.1.6). With the new box ticked on a weapon's sheet, it holds different kinds of ammo at once, such as three frag and two stun grenades, together no more than its Limited Ammo. A weapon without Limited Ammo holds everything carried of the kinds ticked.
+  * The Load button (on the weapon's sheet, under the weapon on the character sheet and in the roll dialog) sets how many of each go in. Dropping ammo on the weapon opens the same window.
+  * The Ammo dropdown then offers what is in the weapon, with the shots left. Each shot leaves the weapon and the inventory as it is fired.
+  * An empty weapon has to be reloaded. The Reload button puts the same mix in again, as far as there is ammo for it.
+
 `6.0.16`
 * New talent automated: **Don't Shoot The Messenger** (Propagandist, reSpecialized .64). When damage is applied to a character with it, the reaction card offers to add a despair to the attack for 3 strain, once per encounter. The failure a despair normally brings is left out. It is offered on a hit that was fully soaked as well.
 * **Fog of War** gives cover to allies within medium range for the first Force point, then long and extreme range. Before, it started at engaged.

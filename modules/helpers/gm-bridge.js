@@ -69,7 +69,7 @@ const APPLY_EVENT = "ffgApplyToTarget";
  * is allowed to modify.
  * @param {Actor} actor
  * @param {object} op
- * @param {"damage"|"crit"|"heal-crit"|"crit-attempt"|"medicine"|"kill-minion"|"destroy-ship"|"next-check"|"status"|"remove-status"|"remove-marker"|"vehicle-pilot"|"roll-costs"|"ion-item"|"improvised-broken"|"grant-maneuver"|"take-maneuvers"} op.type
+ * @param {"damage"|"crit"|"heal-crit"|"crit-attempt"|"medicine"|"kill-minion"|"destroy-ship"|"next-check"|"status"|"remove-status"|"remove-marker"|"vehicle-pilot"|"roll-costs"|"ion-item"|"improvised-broken"|"weapon-timing"|"drop-weapon"|"grant-maneuver"|"take-maneuvers"} op.type
  * @param {string} [op.path]    For "damage": the numeric system path to bump.
  * @param {number} [op.delta]   For "damage": the amount to add to the current value.
  * @param {{path: string, delta: number}[]} [op.deltas] For "damage": several paths to bump in a
@@ -111,7 +111,7 @@ const APPLY_EVENT = "ffgApplyToTarget";
  *   with Force dice (Flyn's Echo), for a roll that used them.
  * @param {boolean} [op.actionStrain] For "roll-costs": charge At the Brink's strain, if it is due.
  * @param {string} [op.ammoItemId]   For "roll-costs": the weapon (on this actor) that fired one round.
- * @param {string} [op.itemId]       For "ion-item": a weapon, armour or gear item on this actor.
+ * @param {string} [op.itemId]       For "ion-item": a weapon, armour or gear item on this actor; for "drop-weapon": the weapon.
  * @param {?object} [op.state]       For "ion-item": `{encounter, time}` to shut it down, null to bring it back.
  *   For "improvised-broken": `{reason, messageId, time}` to break an improvised weapon, null to mend it.
  * @returns {Promise<void>}
@@ -126,8 +126,11 @@ async function performApply(actor, op) {
       if (!path || !delta) continue;
       // Two deltas can name the same path (damage applied to strain plus the Block / Deflect
       // strain cost), so accumulate onto the pending value rather than re-reading the actor.
-      const base = path in update ? update[path] : Number(foundry.utils.getProperty(actor, path)) || 0;
-      update[path] = op.floor ? Math.max(0, base + delta) : base + delta;
+      // a shield zone is read as stored: effects raise and lower it (Defensive Driving, a Critical Hit), and writing the
+      // shown value back would make theirs permanent. It may go below zero: a point an effect gives can be angled away
+      const zone = path.startsWith("system.stats.shields.");
+      const base = path in update ? update[path] : Number(foundry.utils.getProperty(zone ? actor._source : actor, path)) || 0;
+      update[path] = op.floor && !zone ? Math.max(0, base + delta) : base + delta;
     }
     if (Object.keys(update).length) await actor.update(update);
   } else if (op.type === "crit") {
@@ -197,6 +200,18 @@ async function performApply(actor, op) {
       const state = op.state && typeof op.state === "object" ? { encounter: Number(op.state.encounter) || 1, time: Number(op.state.time) || Date.now() } : null;
       await item.update({ "flags.starwarsffg.ionDisabled": state });
     }
+  } else if (op.type === "weapon-timing") {
+    // when a weapon was fired and how far it is set up (helpers/weapon-timing.js); only that record
+    const item = actor.items.get(op.itemId);
+    if (item && ["weapon", "shipweapon"].includes(item.type) && op.timing && typeof op.timing === "object") {
+      const count = (value) => Math.max(0, Math.trunc(Number(value)) || 0);
+      const { encounter, prepared, combat, fired } = op.timing;
+      await item.update({ "flags.starwarsffg.timing": { encounter: count(encounter), prepared: count(prepared), combat: String(combat ?? ""), fired: count(fired) } });
+    }
+  } else if (op.type === "drop-weapon") {
+    // a disarmed weapon (helpers/talent-swashbuckler.js): no longer in hand, nothing else changes
+    const item = actor.items.get(op.itemId);
+    if (item?.type === "weapon") await item.update({ "system.equippable.equipped": false });
   } else if (op.type === "next-dice") {
     // symbols on the actor's next check (helpers/item-rules.js first-check entries, scope "next"): a potion's or talisman's
     const pool = {};

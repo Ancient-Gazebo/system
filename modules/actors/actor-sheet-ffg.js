@@ -17,6 +17,7 @@ import SendCurrency from "../helpers/send-currency.js";
 import EmbeddedItemHelpers from "../helpers/embeddeditem-helpers.js";
 import EffectHelpers from "../helpers/effects.js";
 import TalentOrganization from "../helpers/talent-organization.js";
+import LongRecovery from "../helpers/long-recovery.js";
 import MedicalItems from "../helpers/medical-items.js";
 import GearOrganization from "../helpers/gear-organization.js";
 import WeaponOrganization from "../helpers/weapon-organization.js";
@@ -1216,6 +1217,12 @@ export class ActorSheetFFG extends FFGActorSheet {
         type: "Boolean",
         default: true,
       });
+      this.sheetoptions.register("massive", {
+        name: game.i18n.localize("SWFFG.Massive.Name"),
+        hint: game.i18n.localize("SWFFG.Massive.Hint"),
+        type: "String",
+        default: "",
+      });
       this.sheetoptions.register("enableSensors", {
         name: game.i18n.localize("SWFFG.EnableSensors"),
         hint: game.i18n.localize("SWFFG.EnableSensorsHint"),
@@ -1304,10 +1311,13 @@ export class ActorSheetFFG extends FFGActorSheet {
           buttons: [
             { action: "one", icon: "fas fa-bed", label: game.i18n.localize("SWFFG.RestWounds.One"), callback: () => "one" },
             { action: "roll", icon: "fas fa-dice-d20", label: game.i18n.format("SWFFG.RestWounds.Roll", { ranks }), default: true, callback: () => "roll" },
+            // a bacta tank, an oil bath or a week of rest (helpers/long-recovery.js)
+            { action: "long", icon: "fas fa-flask", label: game.i18n.localize("SWFFG.LongRecovery.Button"), callback: () => "long" },
             { action: "cancel", icon: "fas fa-times", label: game.i18n.localize("SWFFG.Cancel"), callback: () => null },
           ],
           rejectClose: false,
         });
+        if (choice === "long") return LongRecovery.open(actor);
         if (choice !== "one" && choice !== "roll") return;
 
         let healed = 1;

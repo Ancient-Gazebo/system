@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `6.0.18`, compatibility minimum 14 /
+(`system.json`: id `starwarsffg`, version `6.0.19`, compatibility minimum 14 /
 verified `"14.371"` — **V14 only**; V13 support was dropped in 5.0.27). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -89,7 +89,7 @@ on purpose — they are not build output to be regenerated.
     `styles/ffg-action-hud.css` is appended as a `<link>`, NOT listed in system.json: the module's styles are in a stronger CSS layer. Its
     layered `!important` rules still win over ours. What a card shows is stored once, when the module first runs in a world, and an empty list is never filled again: `fillEmptyCards` does. The module replaces its whole card layer on a refresh, so the place of the row above
     the hotbar (`placeRow`) is written as classes and variables on `#interface`, never on the layer. `apps/playing-tonight.js` (who has a card; world setting `playingTonight` `{order}`, since
-    the module stores only the actors shown). `helpers/medical-items.js` is the one place a stimpack / patch use is worked out.
+    the module stores only the actors shown). `helpers/medical-items.js` is the one place a stimpack / patch use is worked out (and who applies it: the Specialization talents are the healer's).
   - `helpers/item-rules.js` — rules an item carries in `flags.starwarsffg` (5.0.26), written by modules (the
     Crafting Wizard): `critRollModifier` (Apply Crit), `spendCosts` / `incomingSpendCosts` (weapon-qualities.js'
     activation costs and Spend Results' table options, by quality key or option id; the incoming ones from the
@@ -170,7 +170,7 @@ on purpose — they are not build output to be regenerated.
     lays the pips over such a pool and the roll uses them up through gm-bridge's roll-costs. A combat starting and the end of an
     encounter re-apply the session's results. Majority points above the roll give the OTHER side's pip, below it the
     character's own, equal or no majority both: everybody has an echo),
-    `helpers/weapon-qualities.js` (Cumbersome, Auto-fire and
+    `helpers/weapon-qualities.js` (Cumbersome and Unwieldy, added together by `handlingPenalty`, Auto-fire and
     the active qualities), `helpers/blast.js` (Apply Blast on the card once Blast is bought: everyone
     engaged with the target - the target too on a miss - each soaking it; a minion or vehicle group per
     member, (damage - soak) x members, the member hit left out on a hit; shares Apply Damage's
@@ -304,6 +304,29 @@ on purpose — they are not build output to be regenerated.
     `falseTrail`). Results are changed through `_rewrite`; a player changes a card they do not own over the
     `starwarsffg.accordingToMyDesign` query. Its and the Mystic helper's `connect(SpendResults)` run at INIT: the chat log
     draws its cards before `ready`, and before the canvas can measure a range, hence `_redrawCards`),
+    `helpers/talent-swashbuckler.js` (same toggle, 6.0.19: the Swashbuckler folio, "sb-..." entries and automations. Versatile
+    Fighter is part of `TwoWeapon.plan`: its tick box swaps the whole profile to the primary weapon's, so toggling rebuilds the
+    pool (`replan`). Bladeslinger (Improved) is a Dodge prompt tick whose dice are put in place of the attack's Average
+    difficulty by `oppose`; its card after a miss disarms through gm-bridge's "drop-weapon" op. Parting Shot is offered from
+    `preUpdateToken` / `updateToken` on the client that moves the token),
+    `helpers/talent-misc.js` (same toggle, 6.0.19: what a scan found left over, "tx-..." entries and automations, markers `XMARK`;
+    its header lists them. `afterDamage` / `felled` / `_onCrit` are the three ways a foe is seen to go down or be injured. Congenial
+    as a target is the "social" kind of `defense-prompt.js`. A `critRestrict` marker with `fromNextTurn` does nothing in the turn
+    it was made. Optical Camo and Blink Dash are in pc-abilities.js (camo is an Alter-style `forceConceal` / `forceSituation`
+    marker), Wookiee Rage as well: `_syncRage` switches the table's own abilities),
+    `helpers/talent-veterans.js` (same toggle, 6.0.19: "tv-..." entries and automations, markers `VMARK`; its header lists the
+    talents and where each comes up. A target is a droid through `_isDroidTarget`, which also reads "droid" / "Antique" (Zyraitix'
+    word for droids) in an NPC's name. Defensive Driving is an effect on the vehicle, kept in step by the active GM and taken off
+    at start-up when the toggle is off),
+    `helpers/weapon-timing.js` (6.0.19, the Weapon Qualities toggle: Stun Setting, Slow-Firing, Prepare, Guided; the record is
+    `flags.starwarsffg.timing` on the weapon, written through gm-bridge's "weapon-timing" op. Nothing is blocked, the Roll button asks),
+    `helpers/long-recovery.js` (6.0.19: bacta, oil bath, a week of rest, from the sheet's Rest window),
+    `helpers/collisions.js` (6.0.19: vehicle against vehicle or terrain, AoR's rules; Ram opens it for a vehicle target),
+    `helpers/species-choices.js` (6.0.19: `flags.starwarsffg.speciesChoices` / `speciesWeapons` written by the species importer, the
+    answers in `speciesPicks`; subspecies are one more choice. Copies from before have none and are never asked),
+    A target's effect on the Critical rating (Massive, Cybernetic Frailty, Center of Being) is read through
+    `ItemRules.critRatingAgainst(crit, target, {options, item})`; Massive is the vehicle's sheet option `config.massive`. gm-bridge's
+    "damage" op changes a shield zone's STORED value (never the shown one), which may go below zero,
     `apps/import-review.js` + `helpers/copy-sync.js` (Review Updates after an OggDude import: copies in
     the Items directory and on sheets that the import left out of date, approved by the GM and updated in
     place. A three-way compare: the importer records a hash of each changed field's old value in the entry's
@@ -650,6 +673,9 @@ npx eslint modules
   and the sidebar's first render waits for every tab's. Core's `waitForImages` keeps its callbacks in `img.onload`, so a chat
   message posted while chat images loaded left the sidebar dead until a reload. `helpers/sidebar-freeze-fix.js` fixes that, and
   warns in the console naming any tab that hangs its first render for 30 s. Never await images or the network in a tab's render.
+- **Foundry's server loses the first change to an unlinked token stored with `delta: null`** as soon as a second one comes
+  (14.371; every client still shows it until a reload). `helpers/token-delta-fix.js` gives such tokens an empty delta. To see
+  what is really stored, fetch the scene from the server (`SocketInterface.dispatch("modifyDocument", ... "get")`) or reload.
 - **Never edit `lib/`.** It's vendored and shipped; fixes belong in `modules/`,
   not in third-party code.
 

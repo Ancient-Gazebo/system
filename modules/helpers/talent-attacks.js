@@ -41,6 +41,7 @@ import { skillKeyIn } from "./skill-keys.js";
 import { escapeHTML } from "./html.js";
 import TalentReactions from "./talent-reactions.js";
 import TalentMystic from "./talent-mystic.js";
+import TalentVeterans from "./talent-veterans.js";
 import ForceTalents from "./force-talents.js";
 import SignatureRules from "./signature-rules.js";
 
@@ -698,6 +699,8 @@ export default class TalentAttacks {
       const damage = entry.characteristic ? characteristic(attacker, entry.characteristic) : skillRank(attacker, entry.skill);
       if (damage > 0) rows.push({ key: entry.key, talent: entry.talent, damage, label: t("Damage.OneHit", { count: damage }) });
     }
+    // Anatomy Lessons, Deathblow, Dead to Rights, Barrage, Deadly Accuracy (helpers/talent-veterans.js)
+    rows.push(...TalentVeterans.damageRows(message, attacker, itemData));
     // Power From Beyond: no Destiny Point, a committed Force die (helpers/talent-mystic.js)
     const beyond = TalentMystic.damageRow(message, attacker);
     if (beyond) rows.push(beyond);
@@ -728,17 +731,17 @@ export default class TalentAttacks {
       if (!root.querySelector(`[name="talentdmg-${row.key}"]`)?.checked) continue;
       const allies = row.perAlly ? Math.max(0, parseInt(root.querySelector(`[name="talentdmg-allies-${row.key}"]`)?.value, 10) || 0) : 0;
       const damage = row.perAlly ? row.perAlly * allies : row.damage;
-      if (damage > 0) chosen.push({ key: row.key, talent: row.talent, damage, perRound: Boolean(row.perAlly), free: Boolean(row.free), signature: Boolean(row.signature) });
+      if (damage > 0) chosen.push({ key: row.key, talent: row.talent, damage, perRound: Boolean(row.perAlly), free: Boolean(row.free), signature: Boolean(row.signature), veteran: Boolean(row.veteran) });
     }
     return { total: chosen.reduce((sum, entry) => sum + entry.damage, 0), chosen };
   }
 
   /** Pay the Destiny Points for the ticked talents (before the damage lands). @returns {Promise<string[]>} */
-  static async payDamageTalents(attacker, chosen, message = null) {
+  static async payDamageTalents(attacker, chosen, message = null, itemData = null) {
     const lines = [];
     for (const entry of chosen) {
       if (entry.free) {
-        lines.push(entry.signature ? SignatureRules.damageRowUsed(attacker, entry.damage) : await TalentMystic.damageRowUsed(message, attacker, entry.damage));
+        lines.push(entry.veteran ? await TalentVeterans.damageRowUsed(attacker, entry, itemData) : entry.signature ? SignatureRules.damageRowUsed(attacker, entry.damage) : await TalentMystic.damageRowUsed(message, attacker, entry.damage));
         continue;
       }
       const paid = await payDestiny(attacker);

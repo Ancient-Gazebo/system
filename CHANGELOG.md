@@ -32,6 +32,83 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.19`
+* New talents automated: the **Swashbuckler** beta's.
+  * **Versatile Fighter**: with a second weapon of another skill chosen in the roll dialog, a tick box pays 2 strain to skip
+    the +2 difficulty and roll with the primary weapon's skill. **(Improved)**: Apply Damage allows each hit on another target.
+  * **Bladeslinger**: an attack on the character offers a hit back in Spend Results for 3 threat or a despair, hit or miss: a
+    Ranged (Light) weapon against a melee attacker, a melee weapon on an engaged foe after a ranged attack.
+    **(Improved)**: a choice in the Dodge window (a Destiny Point, once per encounter) that opposes a melee attack with Ranged
+    (Light). If it misses, a button in the chat disarms the attacker and hits them.
+  * **Devil May Care**: a tick box in the roll dialog. The advantage is added only when the check succeeds.
+  * **Expect The Unexpected!**: a maneuver in the Character Pilot; Apply on its card staggers the foe.
+  * **Parting Shot**: offered in the chat when the character's token leaves an engaged foe in combat, and in the Pilot.
+  * **Thrill of Victory**: offered in the chat when Apply Damage defeats a foe, and in the Pilot.
+* More talents and abilities automated, each where it comes up:
+  * After a foe goes down or takes a Critical Injury: **Bloodlust**'s boost dice are added by themselves, and buttons in the chat
+    offer **Army of One** (opens the extra attack, costs no action) and **No Witnesses** (a foe going down only).
+  * Moving a token up to a foe in combat applies **Danger Close** and **Danger Close (Improved)**. **Duelist's Training** counts who
+    the character is engaged with. **From the Shadows** adds a tick box to the initiative dialog, on a character whose own copy of
+    the talent gives boost dice for an ambush.
+  * In the roll dialog on social checks: **Congenial**, **Greased Palms** (takes the Glass and the maneuver) and **...They Can't
+    Refuse**. **Loom** adds its advantage when an engaged ally's check succeeds. A Charm or Negotiation check at somebody with
+    Congenial asks them first, in the window Dodge uses.
+  * In Spend Results: **No Escape**, for 2 advantage on the character's Coercion or 2 threat on a foe's Discipline check.
+  * In the Character Pilot: **Defensive Stance**, **Nexus Search** and **Bad Info**, whose despair is a button on the target's later
+    rolls. Also **Optical Camo** (its 4 setback and boost dice, and 3 strain per Move) and **Blink Dash** (the strain, and
+    Knockdown on the next Brawl or Melee attack after moving into an enemy).
+  * **Wookiee Rage** follows the character's wounds and Critical Injuries: the "Wookie Rage (Damaged)" and "(Critical)" abilities
+    switch on and off by themselves, also for wounds from before this version once the GM logs in.
+  * **Additional Arms**: the second maneuver costs 1 strain less per arm, so nothing with "Additional Arms x2". It counts in the
+    Character Pilot, the action HUD and the roll dialog's Aim row.
+  * A character hidden by **No Witnesses** gets a No Longer Undetected button in the Character Pilot while it lasts.
+* **Species choices**: a species imported from this version on asks for what it leaves to the player as it lands on a
+  character: a free rank in one of two skills, ranks in non-career skills (once the character has a career), one of two
+  talents, a subspecies. The species' sheet (Talents tab) has a button to change an answer. Natural weapons (Claws, Tusks,
+  a Bellow) come and go with the species. Species already on a character stay as they are. The species have to be
+  imported again for this.
+* **Massive**: attacks against such a ship need that much more advantage for a Critical Hit. The importer fills it in; on a
+  vehicle it is in the Sheet Options.
+* **Stun Setting**: a tick box in the roll dialog adds Stun Damage and warns past short range. The weapon stays on it until
+  it is switched back.
+* **Slow-Firing** and **Prepare** are counted in combat. The roll dialog says where a weapon stands, and the Roll button asks
+  before one fires too early. A weapon is prepared from the Character Pilot, the action HUD or that question.
+* **Guided**: once activated on a miss, a card at the end of the round has a button for the follow-up attack.
+* **Bacta tanks, oil baths and a week of rest**: Bacta or a Week of Rest, in the window of the wounds box's Rest button. It
+  counts the wounds from the hours, Bacta Specialist included, and rolls Resilience against Critical Injuries.
+* **Vehicle collisions**: a Collision button in the Vehicle Pilot, and Ram with another vehicle as the target. Each vehicle
+  takes one Critical Hit, less 10 (minor) or 5 (major) for each point of defense in the zone that is hit. A despair on a
+  Piloting check offers one in Spend Results.
+* More talents automated:
+  * Apply Damage: **Anatomy Lessons**, **Barrage**, **Dead to Rights** (and Improved), **Deadly Accuracy**, **Deathblow** and
+    **Prime Positions** (in cover).
+  * The roll dialog: **Clanker Killer**, **Crippling Blow** and **Exhaust Port**.
+  * The Character Pilot: **Center of Being** (all ranks), **Clanker Killer (Improved)**, **Coordinated Assault**, **Fine Tuning
+    (Improved)**, **Solid Repairs (Improved)** and **Quick Draw** (and Improved), which makes Draw / Holster free. Clanker
+    Killer works on anything the system knows as a droid, and on NPCs with "droid" or "Antique" in their name.
+  * Spend Results: **Debilitating Shot**, **Overwhelm Defenses** and **Spare Clip** (a despair cannot empty the weapon).
+  * By themselves: **Conditioned** (and Improved), **Defensive Driving**, **Dodge (Improved)**, **Fine Tuning** and **Solid
+    Repairs** on Damage Control, and **Reinforced Frame** on a Signature Vehicle.
+  * **Encouraging Words**: a button on an ally's failed check. Improved and Supreme (in Talent Reroll) follow the next check.
+* Fixed: Angle Deflector Shields made the change of an effect permanent, such as a Critical Hit's lost defense.
+* Fixed: the second weapon of a Two-Weapon attack ignored what the target does to the cost of a Critical Injury.
+* Fixed: importing species gave some of them the dice of the first of several choices.
+* Talents that ask for one foe or ally (Deflect (Improved), Savage Response, Body Guard) no longer refuse a pick because the
+  suggested one was still ticked.
+* **Block (Improved)** and **Deflect (Improved)**: the hit back is offered in Spend Results when the attack misses too. A deflected
+  miss deals the weapon's base damage.
+* **Unwieldy** now works as Cumbersome does, for Agility: each point short adds a difficulty die, for the second weapon of a
+  Two-Weapon attack too, and the roll dialog says so. Burly does not lower it.
+* **Stimpack Specialization** and **Repair Patch Specialization** add their extra wounds. When somebody else would heal more than
+  the character alone (in a fight an ally engaged with them, otherwise any player character), the use asks who applies it.
+* **Jump Up**: Stand Up in the Character Pilot and the action HUD costs no maneuver, once per round on the character's own turn.
+  The talent's Use button stands the character up as well.
+* Fixed: **Unarmed Block (Improved)** was never offered, since it was looked for under its old name, Unarmed Parry (Improved).
+  Both names work now, and spending it takes the attacker's weapon out of their hands (never a Brawl weapon).
+* Fixed: an NPC token could lose its first wounds (or any other first change) at the next reload. Foundry's server drops the
+  first change to a new unlinked token when a second one follows. Tokens already on a map are covered once the GM opens
+  their scene; wounds already lost do not come back.
+
 `6.0.18`
 * **Burly** now lowers the encumbrance of every weapon the character carries, equipped or not. Before, only equipped weapons counted for less. Each weapon still counts for at least 1, and a weapon left behind (not carried) weighs nothing, as before.
 

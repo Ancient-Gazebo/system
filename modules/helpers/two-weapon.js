@@ -22,6 +22,10 @@
  *     and whether both weapons use the same one are read with it in place.
  *   - Spitfire: with two Ranged (Light) weapons, additional hits may go to other targets within range
  *     of the weapon making the hit. Apply Damage says so, and checks that range.
+ *   - Versatile Fighter: with two weapons of different skills, a tick box in the roll dialog: 2 strain, charged
+ *     when the roll is made, to skip the +2 difficulty and roll the primary weapon's own skill, better or worse
+ *     ("either skill, but that weapon must be the primary weapon": attack with the other one to use its skill).
+ *   - Versatile Fighter (Improved): with two weapons of different skills, what Spitfire does.
  *   - Guns Blazing (Improved): once per encounter, 4 advantage or a triumph for an extra hit with the
  *     primary weapon, which must go to a different enemy. A Spend Results option; using it marks the
  *     talent used for the encounter, as its Use button does (helpers/talent-uses.js).
@@ -56,6 +60,10 @@ import SpecialAmmo from "../integrations/special-ammo.js";
 import WeaponAmmo from "./weapon-ammo.js";
 import { workingAttachments } from "./working-attachments.js";
 import MartialProwess, { MARTIAL_PROWESS } from "./martial-prowess.js";
+import ItemRules from "./item-rules.js";
+import WeaponTiming from "./weapon-timing.js";
+import TalentAttacks from "./talent-attacks.js";
+import TalentAutomation from "./talent-automation.js";
 
 const SETTING = "enableTwoWeaponCombat";
 /** The Spend Results options this adds. */
@@ -69,6 +77,9 @@ const GUNS_BLAZING_IMPROVED = "Guns Blazing (Improved)";
 /** The key TalentUses marks a talent used under (its slug of the name). */
 const GBI_USE_KEY = "guns-blazing-improved";
 const GUNS_BLAZING_STRAIN = 2;
+const VERSATILE_FIGHTER = "Versatile Fighter";
+const VERSATILE_FIGHTER_IMPROVED = "Versatile Fighter (Improved)";
+const VERSATILE_FIGHTER_STRAIN = 2;
 const GBI_ADVANTAGE = 4;
 
 const normalize = (value) => String(value ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -143,14 +154,14 @@ export default class TwoWeapon {
 
   /**
    * The difficulty of an attack with one weapon on its own: the measured range (Average without one),
-   * the situation, a damaged weapon and Cumbersome - what the roll dialog would open at for it.
+   * the situation, a damaged weapon, Cumbersome and Unwieldy - what the roll dialog would open at for it.
    */
   static checkDifficulty(actor, actorData, weapon) {
     const range = RangeBands.attack(actor, weapon);
     const situation = AttackModifiers.personal(actor, weapon, { base: range?.difficulty ?? 2 });
     const status = damageStatus(weapon);
     const damaged = status > 1 && status < 99 ? 1 : 0;
-    return Math.max(0, (range?.difficulty ?? 2) + (situation?.difficulty ?? 0)) + damaged + WeaponQualities.cumbersomePenalty(weapon, actorData);
+    return Math.max(0, (range?.difficulty ?? 2) + (situation?.difficulty ?? 0)) + damaged + WeaponQualities.handlingPenalty(weapon, actorData);
   }
 
   /* -------------------------------------------- */
@@ -193,10 +204,13 @@ export default class TwoWeapon {
     const value = (key) => Number(actorData?.characteristics?.[key]?.value) || 0;
     const sameSkill = Boolean(p.skill) && p.skill === s.skill;
     const bothRangedLight = this.isRangedLight(primary) && this.isRangedLight(second);
+    const versatile = Boolean(p.skill) && Boolean(s.skill) && !sameSkill && this.talentRanks(actor, VERSATILE_FIGHTER) > 0;
+    const own = versatile && Boolean(state.versatile);
     return {
-      skill: s.skill && rank(s.skill) < rank(p.skill) ? s.skill : p.skill,
-      characteristic: s.characteristic && value(s.characteristic) < value(p.characteristic) ? s.characteristic : p.characteristic,
+      skill: !own && s.skill && rank(s.skill) < rank(p.skill) ? s.skill : p.skill,
+      characteristic: !own && s.characteristic && value(s.characteristic) < value(p.characteristic) ? s.characteristic : p.characteristic,
       sameSkill,
+      versatile,
       increase: sameSkill ? 1 : 2,
       harder: Math.max(0, this.checkDifficulty(actor, actorData, second) - this.checkDifficulty(actor, actorData, primary)),
       bothRangedLight,
@@ -230,8 +244,9 @@ export default class TwoWeapon {
     const plan = this.plan(app, second);
     state.plan = plan;
     state.gunsBlazingApplied = Boolean(state.gunsBlazing && plan.gunsBlazing);
+    state.versatileApplied = Boolean(state.versatile && plan.versatile);
     const before = app.dicePool.difficulty;
-    app.dicePool.difficulty = Math.max(0, before + plan.harder + (state.gunsBlazingApplied ? 0 : plan.increase));
+    app.dicePool.difficulty = Math.max(0, before + plan.harder + (state.gunsBlazingApplied || state.versatileApplied ? 0 : plan.increase));
     state.added = app.dicePool.difficulty - before;
     this._paint(app);
   }
@@ -302,6 +317,12 @@ export default class TwoWeapon {
         app._twoWeapon.gunsBlazing = input.checked;
         this.reapply(app);
         app._initializeInputs($(app.element));
+      } else if (input.matches("input[data-versatile-fighter]")) {
+        if (!app._twoWeapon) return;
+        this._reset(app);
+        app._twoWeapon.versatile = input.checked;
+        // the skill changes with it, so the dialog rebuilds its pool
+        this.replan(app);
       }
     });
   }
@@ -323,22 +344,25 @@ export default class TwoWeapon {
     const plan = state?.plan;
     if (state && plan) {
       const actorData = this._actor(app)?.system ?? {};
-      lines.push(t("Dialog.Pool", {
+      lines.push(t(state.versatileApplied ? "Dialog.PoolVersatile" : "Dialog.Pool", {
         skill: RollProfiles.skillLabel(actorData, plan.skill),
         characteristic: RollProfiles.characteristicLabel(plan.characteristic),
       }));
-      const increase = state.gunsBlazingApplied ? t("Dialog.GunsBlazingApplied") : t(plan.sameSkill ? "Dialog.SameSkill" : "Dialog.DifferentSkills", { count: plan.increase });
+      const increase = state.gunsBlazingApplied ? t("Dialog.GunsBlazingApplied") : state.versatileApplied ? t("Dialog.VersatileApplied") : t(plan.sameSkill ? "Dialog.SameSkill" : "Dialog.DifferentSkills", { count: plan.increase });
       lines.push(plan.harder ? t("Dialog.Harder", { count: plan.harder, increase }) : t("Dialog.Difficulty", { increase }));
       lines.push(t(plan.paired ? "Dialog.CostPaired" : "Dialog.Cost"));
     }
     const gunsBlazing = state && plan?.gunsBlazing
       ? `<label class="ffg-quality-autofire"><input type="checkbox" data-guns-blazing ${state.gunsBlazing ? "checked" : ""} /> ${escapeHTML(t("Dialog.GunsBlazing", { strain: GUNS_BLAZING_STRAIN, count: plan.increase }))}</label>`
       : "";
+    const versatile = state && plan?.versatile
+      ? `<label class="ffg-quality-autofire"><input type="checkbox" data-versatile-fighter ${state.versatile ? "checked" : ""} /> ${escapeHTML(t("Dialog.Versatile", { strain: VERSATILE_FIGHTER_STRAIN, count: plan.increase }))}</label>`
+      : "";
     panel.innerHTML = `
       <label class="ffg-two-weapon-choice"><i class="fa-solid fa-hand-fist"></i> ${escapeHTML(t("Dialog.Label"))}
         <select data-two-weapon><option value="">${escapeHTML(t("Dialog.None"))}</option>${options}</select>
       </label>
-      ${gunsBlazing}
+      ${gunsBlazing}${versatile}
       ${lines.map((line) => `<div class="ffg-quality-line"><i class="fa-solid fa-angle-right"></i><span>${escapeHTML(line)}</span></div>`).join("")}`;
   }
 
@@ -348,6 +372,8 @@ export default class TwoWeapon {
     if (panel && !app._twoWeapon?.locked) this._draw(app, panel);
     // the second weapon's ammo dropdown comes and goes with it
     SpecialAmmo.paint(app);
+    // and so do its Stun Setting and waits
+    if (panel) WeaponTiming.decorateRollBuilder(app);
   }
 
   /** A second weapon picked (an id) or dropped (""). */
@@ -372,6 +398,7 @@ export default class TwoWeapon {
       // what the dialog was set to before, to go back to when the second weapon is dropped again
       before: state?.before ?? app._talentChoices?.[MARTIAL_PROWESS]?.before ?? { skill: app._profileSelection?.skill ?? null, characteristic: app._profileSelection?.characteristic ?? null },
       gunsBlazing: state?.gunsBlazing ?? false,
+      versatile: state?.versatile ?? false,
       added: 0,
     };
     const plan = this.plan(app, second);
@@ -401,6 +428,7 @@ export default class TwoWeapon {
       bothRangedLight: plan.bothRangedLight,
       paired: plan.paired,
       gunsBlazing: Boolean(state.gunsBlazingApplied),
+      versatile: Boolean(state.versatileApplied),
     };
   }
 
@@ -427,7 +455,8 @@ export default class TwoWeapon {
     data.system = await second.getItemDetails();
     const pair = { ...info };
     // Killer Instincts, when the second weapon is improvised or a Brawl weapon
-    const boosts = await ImprovisedWeapons.secondWeaponBoosts(this._actor(app), second);
+    // and Stun Damage, when it is on its Stun Setting (helpers/weapon-timing.js)
+    const boosts = await WeaponTiming.stunBoosts(app, second, await ImprovisedWeapons.secondWeaponBoosts(this._actor(app), second));
     if (boosts) {
       pair.boosts = boosts;
       data = AttackBoosts.applyToItemData(data, boosts);
@@ -443,7 +472,7 @@ export default class TwoWeapon {
   }
 
   /**
-   * Once the roll is made: charge Guns Blazing's strain and the second weapon's round of ammunition.
+   * Once the roll is made: charge Guns Blazing's or Versatile Fighter's strain and the second weapon's round of ammunition.
    * @param {RollBuilderFFG} app
    * @param {ChatMessage} message
    * @param {RollFFG} roll
@@ -451,14 +480,15 @@ export default class TwoWeapon {
   static async afterRoll(app, message, roll) {
     const pair = roll?.twoWeapon;
     if (!pair) return;
-    if (pair.gunsBlazing) {
+    const paid = pair.gunsBlazing ? { option: GUNS_BLAZING, count: GUNS_BLAZING_STRAIN } : pair.versatile ? { option: VERSATILE_FIGHTER, count: VERSATILE_FIGHTER_STRAIN } : null;
+    if (paid) {
       const actor = this._actor(app);
       const track = strainTrack(actor, true);
       if (actor && track) {
-        await applyToTargetActor(actor, { type: "damage", path: `system.stats.${track}.value`, delta: GUNS_BLAZING_STRAIN });
+        await applyToTargetActor(actor, { type: "damage", path: `system.stats.${track}.value`, delta: paid.count });
         const data = {
           speaker: message?.speaker ?? ChatMessage.getSpeaker({ actor }),
-          content: `<div class="ffg-spend-card"><div class="ffg-spend-card-auto"><i class="fa-solid fa-bolt"></i> ${escapeHTML(game.i18n.format(track === "wounds" ? "SWFFG.AttackModifiers.PaidWounds" : "SWFFG.AttackModifiers.Paid", { name: actor.name, option: GUNS_BLAZING, count: GUNS_BLAZING_STRAIN }))}</div></div>`,
+          content: `<div class="ffg-spend-card"><div class="ffg-spend-card-auto"><i class="fa-solid fa-bolt"></i> ${escapeHTML(game.i18n.format(track === "wounds" ? "SWFFG.AttackModifiers.PaidWounds" : "SWFFG.AttackModifiers.Paid", { name: actor.name, ...paid }))}</div></div>`,
         };
         const whisper = (message?.whisper ?? []).map((entry) => entry?.id ?? entry).filter(Boolean);
         if (whisper.length) data.whisper = whisper;
@@ -515,7 +545,7 @@ export default class TwoWeapon {
       crit: shownStat(system.crit),
       qualities: system.doNotSubmit?.qualities ?? [],
       cost: t(pair.paired ? "Card.CostPaired" : "Card.Cost"),
-      gunsBlazing: pair.gunsBlazing ? t("Card.GunsBlazing") : "",
+      gunsBlazing: pair.gunsBlazing ? t("Card.GunsBlazing") : pair.versatile ? t("Card.VersatileFighter") : "",
       // Sorry About the Mess on this weapon (helpers/first-strike.js)
       critNote: pair.data.flags?.starwarsffg?.critReduction?.summary ?? "",
     };
@@ -568,7 +598,8 @@ export default class TwoWeapon {
           description: game.i18n.format("SWFFG.Spend.Options.criticalInjury.Description", {
             vicious: second.qualities.vicious ? game.i18n.format("SWFFG.Spend.Options.criticalInjury.Vicious", { bonus: second.qualities.vicious.rank * 10 }) : "",
           }).trim(),
-          costs: { advantage: second.crit, triumph: 1 },
+          // what the target does to it, as for the primary weapon (helpers/spend-results.js)
+          costs: { advantage: ItemRules.critRatingAgainst(second.crit, targetActor, { options: message.flags?.starwarsffg?.talentOptions, item: second.item }) + (TalentAutomation.enabled ? TalentAttacks.critCost(targetActor) : 0), triumph: 1 },
           max: CRIT_ACTIVATION_MAX,
         });
       }
@@ -671,7 +702,7 @@ export default class TwoWeapon {
   }
 
   /**
-   * Notes for the Apply Damage dialog: Spitfire and Guns Blazing (Improved), with a range check of
+   * Notes for the Apply Damage dialog: Spitfire, Versatile Fighter (Improved) and Guns Blazing (Improved), with a range check of
    * the weapon making the hit when the hit goes somewhere other than the attack's target.
    * @param {ChatMessage} message
    * @param {"primary"|"second"} weapon
@@ -700,7 +731,9 @@ export default class TwoWeapon {
     if (!elsewhere) return notes;
 
     const spitfire = pair.bothRangedLight && this.talentRanks(roller, SPITFIRE) > 0;
-    if (spitfire) notes.push({ text: t("Apply.Spitfire", { target: target.name }), warning: false });
+    // sameSkill is missing on rolls from before it was recorded: those say nothing of it
+    const versatile = pair.sameSkill === false && this.talentRanks(roller, VERSATILE_FIGHTER_IMPROVED) > 0;
+    if (spitfire || versatile) notes.push({ text: t("Apply.OtherTarget", { talent: spitfire ? SPITFIRE : VERSATILE_FIGHTER_IMPROVED, target: target.name }), warning: false });
     else if (!gunsBlazingImproved) notes.push({ text: t("Apply.NotTheTarget", { target: target.name }), warning: true });
 
     // the range of the weapon making this hit
@@ -722,6 +755,6 @@ export default class TwoWeapon {
 
   /** @returns {string[]} the talents and attachment this reads, for the settings hint */
   static get names() {
-    return [GUNS_BLAZING, SPITFIRE, GUNS_BLAZING_IMPROVED, "Paired Weapons"];
+    return [GUNS_BLAZING, SPITFIRE, GUNS_BLAZING_IMPROVED, VERSATILE_FIGHTER, VERSATILE_FIGHTER_IMPROVED, "Paired Weapons"];
   }
 }

@@ -1,0 +1,14 @@
+{{#if speciesChoices}}
+<div class="ffg-career-power-list">
+  <h2>{{localize "SWFFG.SpeciesChoices.Sheet.Title"}}</h2>
+  {{#each speciesChoices.choices as |choice|}}
+  <p><strong>{{choice.name}}</strong>: {{#if choice.picked}}{{choice.picked}}{{else}}{{choice.options}}{{/if}}</p>
+  {{/each}}
+  {{#if speciesChoices.weapons}}<p><strong>{{localize "SWFFG.SpeciesChoices.Sheet.Weapons"}}</strong>: {{speciesChoices.weapons}}</p>{{/if}}
+  {{#if speciesChoices.canPick}}
+  <div class="ffg-career-power-row">
+    <button type="button" data-species-choices><i class="fa-solid fa-list-check"></i> {{localize "SWFFG.SpeciesChoices.Choose"}}</button>
+  </div>
+  {{/if}}
+</div>
+{{/if}}

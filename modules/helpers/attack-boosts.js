@@ -81,7 +81,8 @@ export default class AttackBoosts {
   /**
    * The boosts with the empty parts dropped, or null when there is nothing left.
    * @param {?object} boosts
-   * @returns {?{damage: number, crit: number, qualities: object[], note: string}}
+   * @returns {?{damage: number, crit: number, qualities: object[], note: string, range: string}} `range`: the longest
+   *   range the attack has (a weapon on its Stun Setting: "Short", helpers/weapon-timing.js)
    */
   static normalize(boosts) {
     if (!boosts || typeof boosts !== "object") return null;
@@ -103,6 +104,7 @@ export default class AttackBoosts {
       note: String(boosts.note ?? "").trim(),
     };
     if (!out.damage && !out.crit && !out.qualities.length) return null;
+    if (boosts.range) out.range = String(boosts.range);
     return out;
   }
 
@@ -151,6 +153,12 @@ export default class AttackBoosts {
       const next = Math.max(0, shownStat(system.damage) + b.damage);
       system.damage = { ...(system.damage ?? {}), value: next, adjusted: next };
       (system.damage.sources ??= []).push({ name: source, value: b.damage > 0 ? `+${b.damage}` : `${b.damage}` });
+    }
+
+    if (b.range) {
+      const bands = Object.values(CONFIG.FFG.ranges).map((band) => band.value);
+      const now = system.range?.adjusted || system.range?.value;
+      if (bands.indexOf(now) > bands.indexOf(b.range)) system.range = { ...system.range, value: b.range, adjusted: b.range, label: `SWFFG.WeaponRange${b.range}` };
     }
 
     // A weapon without a Critical rating stays without one; one with a rating never goes below 1.

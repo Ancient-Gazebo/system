@@ -30,6 +30,7 @@ import { rollSpeaker } from "../helpers/roll-speaker.js";
 import WeaponAmmo from "../helpers/weapon-ammo.js";
 import DefensePrompt from "../helpers/defense-prompt.js";
 import AttackMinimum from "../helpers/attack-minimum.js";
+import WeaponTiming from "../helpers/weapon-timing.js";
 import AimManeuver from "../helpers/aim-maneuver.js";
 import DiceHelpers from "../helpers/dice-helpers.js";
 import MartialProwess from "../helpers/martial-prowess.js";
@@ -495,6 +496,8 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
     WeaponQualities.decorateRollBuilder(this, html);
     // an improvised weapon's threat and breaking, Killer Instincts, Anything Can Kill (Improved)
     ImprovisedWeapons.decorateRollBuilder(this, html);
+    // Stun Setting, Slow-Firing, Prepare (helpers/weapon-timing.js)
+    WeaponTiming.decorateRollBuilder(this);
     TwoWeapon.decorateRollBuilder(this, html);
     // the ammo loaded in the weapon, and in the second one (integrations/special-ammo.js)
     SpecialAmmo.decorateRollBuilder(this, html);
@@ -528,10 +531,12 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       if (this._rolling) return;
       // an empty weapon is not fired: the dialog stays open, to pick other ammo (integrations/special-ammo.js)
       if (SpecialAmmo.refuseRoll(this)) return;
-      // nor are aims taken that the turn no longer has room for, or at another price than shown
-      if (!AimManeuver.ready(this)) return;
       this._rolling = true;
       try {
+        // a weapon still cooling down or not set up asks whether to go on (helpers/weapon-timing.js); a sent pool asks its roller
+        if (!html.find(".user-selection")?.[0]?.value && !(await WeaponTiming.ready(this))) return;
+        // the maneuvers taken there may have left no room for the aims
+        if (!AimManeuver.ready(this)) return;
         // the targets' Dodge and the like, asked for each attack; a pool sent to players asks when one of them rolls it
         const sentTo = html.find(".user-selection")?.[0]?.value;
         if (!sentTo && !(await DefensePrompt.before(this))) return;
@@ -754,7 +759,8 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
         // Killer Instincts' Pierce rides along with them (helpers/improvised-weapons.js)
         // and Martial Grace's damage / Merciful Shot's Stun Damage (helpers/talent-options.js)
         // and Finish the Fight's (helpers/talent-combat.js)
-        const boosts = await ItemRules.withMode(this, await TalentCombat.withBoosts(this, await TalentOptions.withBoosts(this, await ImprovisedWeapons.withKillerInstincts(this, await AttackBoosts.forRoll(this)))));
+        // last: a weapon fired on its Stun Setting (helpers/weapon-timing.js)
+        const boosts = await WeaponTiming.stunBoosts(this, this.roll.item, await ItemRules.withMode(this, await TalentCombat.withBoosts(this, await TalentOptions.withBoosts(this, await ImprovisedWeapons.withKillerInstincts(this, await AttackBoosts.forRoll(this))))));
         if (boosts) roll.attackBoosts = boosts;
       } catch (error) {
         CONFIG.logger.warn("Could not read the attack boosts", error);
@@ -866,6 +872,12 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
         await ImprovisedWeapons.afterRoll(this, message, roll);
       } catch (error) {
         CONFIG.logger.warn("Checking the improvised weapon failed", error);
+      }
+      // a Slow-Firing weapon starts its wait (helpers/weapon-timing.js)
+      try {
+        await WeaponTiming.afterRoll(this);
+      } catch (error) {
+        CONFIG.logger.warn("Recording the shot failed", error);
       }
       // first checks used up, Jarring / Hot Grip / Back-Blast (helpers/item-rules.js)
       try {

@@ -35,6 +35,8 @@ import ForceChecks from "../helpers/force-checks.js";
 import ForceEffects from "../helpers/force-effects.js";
 import ForcePowers from "../helpers/force-powers.js";
 import GearOrganization from "../helpers/gear-organization.js";
+import WeaponTiming from "../helpers/weapon-timing.js";
+import TalentVeterans from "../helpers/talent-veterans.js";
 import { escapeHTML, loc } from "../helpers/html.js";
 import MedicalItems from "../helpers/medical-items.js";
 import Medicine from "../helpers/medicine.js";
@@ -225,9 +227,12 @@ function maneuverRows(actor) {
     row("cover", { label: pilotText(cover ? "Maneuver.LeaveCover" : "Maneuver.TakeCover"), icon: "fa-solid fa-shield", disabled: noManeuver && !cover, active: cover }),
     row("guarded", { label: pilotText("Maneuver.GuardedStance"), icon: "fa-solid fa-shield-halved", disabled: noManeuver || guarded, active: guarded }),
     row("assist", { label: pilotText("Maneuver.Assist"), icon: "fa-solid fa-handshake-angle", disabled: noManeuver }),
-    row("gear", { label: pilotText("Maneuver.Gear"), icon: "fa-solid fa-gun", disabled: noManeuver }),
+    row("gear", { label: `${pilotText("Maneuver.Gear")}${TalentVeterans.quickDraw(actor) ? " (Quick Draw)" : ""}`, icon: "fa-solid fa-gun", disabled: noManeuver && !TalentVeterans.quickDraw(actor) }),
   ];
-  if (findStatusEffect(actor, STATUS.prone)) rows.unshift(row("stand-up", { label: pilotText("Maneuver.StandUp"), icon: "fa-solid fa-person", disabled: noManeuver }));
+  if (findStatusEffect(actor, STATUS.prone)) rows.unshift(row("stand-up", { label: CharacterPilot.standUpLabel(actor), icon: "fa-solid fa-person", disabled: noManeuver }));
+  for (const { item, label } of WeaponTiming.toPrepare(actor)) {
+    rows.push({ ...row("prepare-weapon", { label, icon: "fa-solid fa-screwdriver-wrench", disabled: noManeuver, data: { itemId: item.id } }), id: rowId("ffg-maneuvers", `prepare-${item.id}`) });
+  }
   if (counted) {
     rows.push(
       header(t("MoreManeuvers")),

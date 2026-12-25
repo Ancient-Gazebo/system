@@ -21,6 +21,7 @@ import Ingenuity from "../helpers/ingenuity.js";
 import { workingAttachments } from "../helpers/working-attachments.js";
 import CreatureSize from "../helpers/creature-size.js";
 import CareerPowers from "../helpers/career-powers.js";
+import SpeciesChoices from "../helpers/species-choices.js";
 import { antiVehicleByName } from "../helpers/apply-damage.js";
 import SpecialAmmo from "../integrations/special-ammo.js";
 import TreeShowMore from "../helpers/tree-show-more.js";
@@ -596,6 +597,7 @@ export class ItemSheetFFG extends FFGDocumentSheet {
     }
 
     data.careerPowers = CareerPowers.sheetContext(this.object);
+    data.speciesChoices = SpeciesChoices.sheetContext(this.object);
 
     // prepare skills for career skill usage
     if (this?.actor?.system?.skills) {
@@ -1030,6 +1032,7 @@ export class ItemSheetFFG extends FFGDocumentSheet {
     if (!this.options.editable) return;
 
     CareerPowers.activateSheet(this, html);
+    SpeciesChoices.activateSheet(this, html);
 
     // Add or Remove Attribute
     html.find(".attributes").on("click", ".attribute-control", ModifierHelpers.onClickAttributeControl.bind(this));

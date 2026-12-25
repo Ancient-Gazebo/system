@@ -20,6 +20,7 @@
  *                            Critical Hit (difficulty its severity; repaired on a success)
  *   Ram                      house rule: the driver's combat check against the one targeted person or
  *                            creature, rolled as a weapon (helpers/ramming.js); the pilot's action
+ *   Collision                minor or major, with the terrain or the targeted vehicles (helpers/collisions.js)
  * The maneuver statuses are read by the roll builder (DiceHelpers.vehicleManeuvers).
  *
  * Writes to a vehicle the user does not own go through the GM bridge.
@@ -33,8 +34,10 @@ import { activeCombat } from "../helpers/combat-turns.js";
 import { escapeHTML, loc } from "../helpers/html.js";
 import { GuardedDialogV2 as DialogV2 } from "../helpers/dialog-helpers.js";
 import Ramming from "../helpers/ramming.js";
+import Collisions from "../helpers/collisions.js";
 import RangeBands from "../helpers/range-bands.js";
 import TalentReactions from "../helpers/talent-reactions.js";
+import TalentVeterans from "../helpers/talent-veterans.js";
 
 const FLAG = "vehiclePilot";
 const COUNTER = "recoveryEncounter";
@@ -152,6 +155,7 @@ export default class VehiclePilot {
           ${button("advantage", t("GainAdvantage"), "fa-solid fa-chess-knight", { disabled: !small || speed < 4 || state.action, tooltip: t("GainAdvantageHint") })}
           ${button("damage-control", t("DamageControl"), "fa-solid fa-screwdriver-wrench", { tooltip: t("DamageControlHint") })}
           ${button("ram", game.i18n.localize("SWFFG.Ram.Button"), "fa-solid fa-car-burst", { disabled: speed <= 0 || state.action, tooltip: game.i18n.format("SWFFG.Ram.ButtonHint", Ramming.numbers(speed, this.silhouette(vehicle))) })}
+          ${button("collision", game.i18n.localize("SWFFG.Collision.Button"), "fa-solid fa-explosion", { tooltip: game.i18n.localize("SWFFG.Collision.ButtonHint") })}
         </div>
       </section>
 
@@ -260,6 +264,8 @@ export default class VehiclePilot {
         return this.gainAdvantage(vehicle);
       case "vehicle-damage-control":
         return this.damageControl(vehicle);
+      case "vehicle-collision":
+        return Collisions.open(vehicle);
       case "vehicle-ram":
         return this.ram(vehicle);
       case "vehicle-talent":
@@ -424,12 +430,14 @@ export default class VehiclePilot {
           if (choice === "hull") await this.saveState(fresh, { ...this.state(fresh), hull: encounter });
           if (!successes) return this.announce(fresh, t("Said.RepairFailed", { vehicle: fresh.name, name: mechanic.name }));
           if (choice === "strain") {
-            const amount = Math.min(successes, n(fresh.system?.stats?.systemStrain?.value));
+            // Fine Tuning (helpers/talent-veterans.js)
+            const amount = Math.min(successes + TalentVeterans.repairBonus(mechanic, "strain"), n(fresh.system?.stats?.systemStrain?.value));
             await this.changeStats(fresh, { "system.stats.systemStrain.value": -amount });
             return this.announce(fresh, t("Said.RepairStrain", { vehicle: fresh.name, name: mechanic.name, amount }));
           }
           if (choice === "hull") {
-            const amount = Math.min(successes, n(fresh.system?.stats?.hullTrauma?.value));
+            // Solid Repairs
+            const amount = Math.min(successes + TalentVeterans.repairBonus(mechanic, "hull"), n(fresh.system?.stats?.hullTrauma?.value));
             await this.changeStats(fresh, { "system.stats.hullTrauma.value": -amount });
             return this.announce(fresh, t("Said.RepairHull", { vehicle: fresh.name, name: mechanic.name, amount }));
           }
@@ -467,6 +475,8 @@ export default class VehiclePilot {
     if (targets.length !== 1 || !target?.actor || target.actor.uuid === vehicle.uuid || target.actor === vehicle) {
       return ui.notifications.warn(r("Errors.OneTarget"));
     }
+    // another vehicle: the rulebook's head-on collision (helpers/collisions.js)
+    if (target.actor.type === "vehicle") return Collisions.open(vehicle, { kind: "major" });
     if (!Ramming.allowedTarget(target.actor)) return Ramming.refuseVehicle();
     const speed = n(vehicle.system?.stats?.speed?.value);
     if (speed < 1) return ui.notifications.warn(r("Errors.Stopped"));

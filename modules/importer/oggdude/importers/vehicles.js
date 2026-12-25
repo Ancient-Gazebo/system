@@ -180,6 +180,12 @@ export default class Vehicles {
 
             // the actor model has no field for the backup drive, so the sheet keeps it in this flag
             data.flags.starwarsffg.hyperdriveBackup = hyperdriveClass(item.HyperdriveBackup);
+            // Massive: attacks against it count their Critical rating as that much higher (ItemRules.massive). The Death
+            // Star's is only in the text of its modifiers. A sheet option, so it is stored where those are.
+            const mods = item.BaseMods?.Mod ?? item.BuiltInMods?.Mod ?? [];
+            const texts = (Array.isArray(mods) ? mods : [mods]).map((mod) => (typeof mod?.MiscDesc === "string" ? mod.MiscDesc : ""));
+            const massive = parseInt(item.Massive ?? texts.join("\n").match(/\[B\]\s*Massive\s*:?\s*(\d{1,2})\b/i)?.[1], 10);
+            data.flags.starwarsffg.config = { massive: massive > 0 ? String(massive) : "" };
 
             //data.system.biography += ImportHelpers.getSources(item?.Sources ?? item?.Source);
 

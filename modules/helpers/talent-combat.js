@@ -50,8 +50,11 @@ import TalentChecks from "./talent-checks.js";
 import TalentAttacks from "./talent-attacks.js";
 import TalentTactics from "./talent-tactics.js";
 import TalentReactions from "./talent-reactions.js";
+import TalentSwashbuckler from "./talent-swashbuckler.js";
 import PcAbilities from "./pc-abilities.js";
 import TalentMystic from "./talent-mystic.js";
+import TalentMisc from "./talent-misc.js";
+import TalentVeterans from "./talent-veterans.js";
 import ForceEffects from "./force-effects.js";
 import ForceTalents from "./force-talents.js";
 import SignatureRules from "./signature-rules.js";
@@ -208,13 +211,14 @@ export async function askCount(title, label, max, { initial = max } = {}) {
  * @param {object} spec
  * @param {{value: string, label: string, checked?: boolean}[]} spec.choices
  * @param {number} [spec.max]  how many may be ticked
+ * @param {boolean} [spec.one]  exactly one is chosen: ticking another takes the first one's place
  * @param {string} [spec.extra]  further form HTML (selects), read back by name
  * @returns {Promise<?{values: string[], form: object}>}
  */
-export async function askChoices({ title, hint = "", choices, max = Infinity, extra = "" }) {
+export async function askChoices({ title, hint = "", choices, max = Infinity, extra = "", one = false }) {
   if (!choices?.length && !extra) return null;
   const boxes = choices
-    .map((choice) => `<label class="ffg-talent-choice" style="display:flex;gap:0.4em;align-items:center;"><input type="checkbox" name="choice" value="${escapeHTML(choice.value)}" ${choice.checked ? "checked" : ""} /> ${escapeHTML(choice.label)}</label>`)
+    .map((choice) => `<label class="ffg-talent-choice" style="display:flex;gap:0.4em;align-items:center;"><input type="${one ? "radio" : "checkbox"}" name="choice" value="${escapeHTML(choice.value)}" ${choice.checked ? "checked" : ""} /> ${escapeHTML(choice.label)}</label>`)
     .join("");
   const result = await DialogV2.prompt({
     window: { title },
@@ -301,6 +305,10 @@ export default class TalentCombat {
         PcAbilities.situation(actor, weapon, kind, targets, skill, out);
         // the Mystic folios' talents (helpers/talent-mystic.js)
         TalentMystic.situation(actor, weapon, kind, targets, skill, out);
+        // Duelist's Training, Nexus Search, Loom (helpers/talent-misc.js)
+        TalentMisc.situation(actor, weapon, kind, targets, skill, out);
+        // Encouraging Words, Clanker Killer (Improved) (helpers/talent-veterans.js)
+        TalentVeterans.situation(actor, weapon, kind, targets, skill, out);
         ForceTalents.situation(actor, weapon, skill, out);
       }
       // what Force powers and committed dice have put on those involved (helpers/force-effects.js)
@@ -556,7 +564,9 @@ export default class TalentCombat {
     const pierce = app?.talentCombat?.pierce ?? 0;
     // Eye of the Storm's Blast, Saber Swarm's Linked (helpers/talent-tactics.js)
     const added = app?.talentCombat?.qualities ?? [];
-    if (!damage && !pierce && !added.length) return boosts;
+    // Clanker Killer (Improved)
+    const crit = app?.talentCombat?.crit ?? 0;
+    if (!damage && !pierce && !added.length && !crit) return boosts;
     const { default: AttackBoosts } = await import("./attack-boosts.js");
     const qualities = [...(boosts?.qualities ?? [])];
     for (const entry of added) {
@@ -567,14 +577,14 @@ export default class TalentCombat {
       const found = await AttackBoosts.lookupQuality("Pierce");
       qualities.push({ name: "Pierce", rank: pierce, description: found?.description ?? "", img: found?.img ?? null });
     }
-    const note = [boosts?.note, fight ? "Finish the Fight" : null, ...added.map((entry) => (entry.rank ? `${entry.name} ${entry.rank}` : entry.name)), ...(passive ? app.talentCombat.damageFrom ?? [] : []), ...(pierce ? app.talentCombat.pierceFrom ?? [] : [])].filter(Boolean).join(", ");
-    return AttackBoosts.normalize({ damage: (boosts?.damage ?? 0) + damage, crit: boosts?.crit ?? 0, qualities, note });
+    const note = [boosts?.note, fight ? "Finish the Fight" : null, ...added.map((entry) => (entry.rank ? `${entry.name} ${entry.rank}` : entry.name)), ...(passive ? app.talentCombat.damageFrom ?? [] : []), ...(pierce ? app.talentCombat.pierceFrom ?? [] : []), ...(crit ? [app.talentCombat.critFrom] : [])].filter(Boolean).join(", ");
+    return AttackBoosts.normalize({ damage: (boosts?.damage ?? 0) + damage, crit: (boosts?.crit ?? 0) + crit, qualities, note });
   }
 
   /** Extra message flags: Finish the Fight (Improved)'s Critical bonus, for Apply Crit. */
   static messageFlags(app) {
     const crit = app?.talentCombat?.finishTheFight?.crit ?? 0;
-    return { ...(crit ? { finishTheFight: { crit } } : {}), ...TalentMystic.messageFlags(app) };
+    return { ...(crit ? { finishTheFight: { crit } } : {}), ...TalentMystic.messageFlags(app), ...TalentMisc.messageFlags(app), ...TalentVeterans.messageFlags(app) };
   }
 
   /** Apply Crit: the bonus the attack carries (Finish the Fight (Improved)). */
@@ -603,6 +613,8 @@ export default class TalentCombat {
       await applyToTargetActor(target, { type: "remove-marker", key: MARK.dodge });
       // one made at the prompt was announced when it was paid for (helpers/defense-prompt.js)
       if (!dodge.asked) lines.push(t("Done.Dodge", { name: dodge.name }));
+      const move = TalentVeterans.dodgeLine(target, dodge.name);
+      if (move) lines.push(move);
       if (!hit && attacker && talentRanks(target, "Tactical Dodge") > 0 && dodge.count > 0) {
         await applyToTargetActor(target, {
           type: "status",
@@ -641,6 +653,9 @@ export default class TalentCombat {
     lines.push(...(await TalentTactics.afterRoll(extras, attacker, message).catch(() => [])));
     lines.push(...(await TalentReactions.afterRoll(extras, attacker, message).catch(() => [])));
     lines.push(...(await TalentMystic.afterRoll(extras, attacker, message).catch(() => [])));
+    lines.push(...(await TalentMisc.afterRoll(extras, message).catch(() => [])));
+    // Bladeslinger (Improved): the opposed attack missed
+    await TalentSwashbuckler.afterRoll(extras, attacker, message).catch((err) => CONFIG.logger?.warn?.("Bladeslinger: could not offer the hit", err));
 
     if (lines.length) await postLines(lines, { speaker: message?.speaker, whisperLike: message, icon: "fa-solid fa-shield-halved" });
   }
@@ -849,7 +864,7 @@ export default class TalentCombat {
           title: "Body Guard",
           hint: t("Ask.BodyGuard"),
           choices: allies.map((token, index) => ({ value: token.document.uuid, label: token.name, checked: index === 0 })),
-          max: 1,
+          one: true,
           extra: `<div class="form-group"><label>${escapeHTML(t("Ask.Strain", { max }))}</label><input type="number" name="count" min="1" max="${max}" value="${max}" /></div>`,
         });
         const ally = picked?.values?.length ? allies.find((token) => token.document.uuid === picked.values[0]) : null;

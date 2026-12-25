@@ -243,10 +243,9 @@ export default class ImportHelpers {
    */
   static async findCompendiumEntityByImportId(type, id, packId, itemType, skipCache) {
     if (skipCache) {
-      const pack = game.packs.get(packId);
-      const contents = await pack.getDocuments();
+      const contents = (await game.packs.get(packId)?.getDocuments()) ?? [];
       return contents.find((item) => {
-        return item.flags.starwarsffg.ffgimportid === id;
+        return item.flags?.starwarsffg?.ffgimportid === id;
       });
     }
     const cachePack = async (packid) => {

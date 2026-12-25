@@ -32,6 +32,7 @@ import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
 import TalentAutomation from "./talent-automation.js";
 import ForceEffects from "./force-effects.js";
 import BlockPrompt from "./block-prompt.js";
+import TalentMisc from "./talent-misc.js";
 
 const OPTION_IDS = { primary: "quality-blast", second: "quality2-blast" };
 const SUPPORTED = ["character", "nemesis", "rival", "minion", "vehicle"];
@@ -347,11 +348,13 @@ export default class Blast {
     if (!chosen.length) return;
     const publicLines = [];
     const details = [];
+    let felled = null;
     for (const row of chosen) {
       try {
         if (row.total > 0) {
           const ok = await applyToTargetActor(row.actor, { type: "damage", path: row.track.path, delta: row.total });
           if (!ok) continue;
+          if (TalentMisc.tookDown(row.actor, row.total, row.track.path.includes("strain") ? "strain" : "wounds")) felled ??= row.token;
         }
       } catch (err) {
         CONFIG.logger?.warn?.("Blast: could not apply the damage", err);
@@ -386,6 +389,8 @@ export default class Blast {
       content: `<div class="ffg-blast-card">${title}${publicLines.join("")}</div>`,
       flags: { [game.system.id]: { damageBreakdown: { speaker, content: details.join("") } } },
     });
+    // Bloodlust, Army of One, No Witnesses: once for the whole blast
+    if (felled) await TalentMisc.felled(message, felled);
     if (message.canUserModify?.(game.user, "update")) {
       try {
         await message.update({ [`flags.starwarsffg.blastApplied.${weapon}`]: true });

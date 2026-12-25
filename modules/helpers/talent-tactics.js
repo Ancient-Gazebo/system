@@ -265,8 +265,9 @@ export async function rollTalentCheck(actor, { key, talent, skills, difficulty =
   let base = difficulty;
   let upgrades = 0;
   if (opposed?.actor) {
-    const theirs = skillKeyOf(opposed.actor, opposed.skill);
-    const which = opposed.characteristic ?? opposed.actor.system?.skills?.[theirs]?.characteristic;
+    // `sameSkill`: by their ranks in whichever skill was chosen (Bad Info)
+    const theirs = skillKeyOf(opposed.actor, opposed.sameSkill ? chosen : opposed.skill);
+    const which = opposed.characteristic ?? opposed.actor.system?.skills?.[theirs]?.characteristic ?? (opposed.sameSkill ? actor.system.skills[chosen]?.characteristic : undefined);
     const c = charOf(opposed.actor, which);
     const r = Math.max(0, Number(opposed.actor.system?.skills?.[theirs]?.rank) || 0);
     base = Math.max(c, r);

@@ -10,6 +10,7 @@
  * What was missing, and is handled here:
  *
  *  - Cumbersome: the difficulty increase when the wielder's Brawn is short of the rating.
+ *  - Unwieldy: the same for Agility.
  *  - Auto-fire: the declared +1 difficulty, as a tick box in the roll dialog.
  *  - A reminder in the roll dialog for the qualities that are rules about WHEN a weapon may fire
  *    (Prepare, Slow-Firing, Limited Ammo), which no dice pool change can express.
@@ -25,6 +26,7 @@
  */
 import { applyToTargetActor } from "./gm-bridge.js";
 import { STATUS, strainTrack } from "./status-effects.js";
+import { activeCombat } from "./combat-turns.js";
 import { escapeHTML } from "./html.js";
 import TalentAutomation from "./talent-automation.js";
 import TalentTactics from "./talent-tactics.js";
@@ -69,6 +71,7 @@ const QUALITY_ALIASES = [
   ["prepare", ["prepare"]],
   ["stun", ["stun"]],
   ["sunder", ["sunder"]],
+  ["unwieldy", ["unwieldy"]],
   ["vicious", ["vicious"]],
 ];
 
@@ -220,6 +223,20 @@ export default class WeaponQualities {
     return Math.max(0, rank - brawn);
   }
 
+  /** Unwieldy X: as Cumbersome, for the wielder's Agility. Burly does nothing for it. */
+  static unwieldyPenalty(item, actorData) {
+    if (item?.type !== "weapon" || !this.enabled) return 0;
+    const unwieldy = this.qualities(item).unwieldy;
+    if (!unwieldy || unwieldy.configured) return 0;
+    const agility = Number(actorData?.characteristics?.Agility?.value);
+    return Number.isFinite(agility) ? Math.max(0, unwieldy.rank - agility) : 0;
+  }
+
+  /** The difficulty dice a weapon adds for a wielder too weak or too clumsy for it: Cumbersome and Unwieldy. */
+  static handlingPenalty(item, actorData) {
+    return this.cumbersomePenalty(item, actorData) + this.unwieldyPenalty(item, actorData);
+  }
+
   /* -------------------------------------------- */
   /*  Roll dialog                                 */
   /* -------------------------------------------- */
@@ -264,7 +281,16 @@ export default class WeaponQualities {
         count: penalty,
       }));
     }
-    for (const key of ["prepare", "slowfiring", "limitedammo"]) {
+    const clumsy = this.unwieldyPenalty(item, actorData);
+    if (clumsy > 0) {
+      note("fa-solid fa-weight-hanging", game.i18n.format("SWFFG.Qualities.RollDialog.Unwieldy", {
+        rank: qualities.unwieldy.rank,
+        agility: Number(actorData?.characteristics?.Agility?.value) || 0,
+        count: clumsy,
+      }));
+    }
+    // in combat the timing panel says where the first two stand (helpers/weapon-timing.js)
+    for (const key of activeCombat() ? ["limitedammo"] : ["prepare", "slowfiring", "limitedammo"]) {
       if (qualities[key]) note("fa-solid fa-triangle-exclamation", game.i18n.format(`SWFFG.Qualities.RollDialog.${key}`, { rank: qualities[key].rank }));
     }
     if (qualities.linked) note("fa-solid fa-link", game.i18n.format("SWFFG.Qualities.RollDialog.linked", { rank: qualities.linked.rank }));
@@ -431,7 +457,11 @@ export default class WeaponQualities {
     if (key === "autofire" || key === "linked") return context.weapon === "second" ? { summary: summary(), secondHits: 1 } : { summary: summary(), extraHits: 1 };
     // Blast's damage is dealt from the card's Apply Blast button (helpers/blast.js)
     if (key === "blast") return { summary: summary(context.hit ? "Summary" : "SummaryMiss") };
-    if (key === "guided") return { summary: summary() };
+    if (key === "guided") {
+      const { default: WeaponTiming } = await import("./weapon-timing.js");
+      await WeaponTiming.guided(message, target, rank, context.weapon);
+      return { summary: summary() };
+    }
     // Sunder: one of the target's items, picked, one step - or a card asking whether it is resisted (helpers/sunder.js)
     if (key === "sunder") {
       const result = await Sunder.strike(message, target, context);

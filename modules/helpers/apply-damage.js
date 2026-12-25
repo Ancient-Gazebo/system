@@ -577,7 +577,7 @@ export class ApplyDamage {
             let talentHit = null;
             if (talentDamage.total > 0) {
               try {
-                talentLines = await TalentAttacks.payDamageTalents(attacker, talentDamage.chosen, message);
+                talentLines = await TalentAttacks.payDamageTalents(attacker, talentDamage.chosen, message, itemData);
               } catch (err) {
                 ui.notifications.warn(err?.message || game.i18n.localize("SWFFG.TalentAttacks.Errors.Failed"));
                 submitted = false;

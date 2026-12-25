@@ -23,6 +23,7 @@
  *   Celestial Heritage         a Destiny Point, once per session: an aura for the encounter; allies starting their
  *                              turn within short range choose 2 wounds or 3 strain back
  *   Vehicle Uplink             maneuver: Piloting (Planetary) with Intellect while jacked in
+ *   Additional Arms            the second maneuver 1 strain less per arm ("x2" in the name is two), down to nothing
  */
 import DestinySession from "./destiny-session.js";
 import TalentAutomation from "./talent-automation.js";
@@ -51,6 +52,9 @@ export const ABILITY = Object.freeze({
   aura: ["Celestial Heritage"],
   uplink: ["Vehicle Uplink"],
 });
+
+/** "Additional Arm", "Additional Arms x2": how many there are is in the name. */
+const ARMS = /^\s*additional\s+arms?\s*(?:\(?\s*[x\u00d7]\s*(\d+)\s*\)?)?\s*$/i;
 
 /** Markers' tool keys. */
 export const FMARK = Object.freeze({
@@ -184,11 +188,21 @@ export default class PcForms {
     await postLines([t("Done.LargeStrain", { name: actor.name })], { speaker: ChatMessage.getSpeaker({ actor }), icon: "fa-solid fa-tree" });
   }
 
-  /** What the second maneuver costs: 1 less under the blood drug, and under Ebb / Flow's Wax (which leaves at least 1). */
+  /** What the second maneuver costs: 1 less per Additional Arm, under the blood drug, and under Ebb / Flow's Wax (which leaves at least 1). */
   static extraManeuverStrain(actor, base) {
     const waxing = (actor?.effects ?? []).some((effect) => !effect.disabled && !effect.isSuppressed && effect.flags?.starwarsffg?.cheapManeuver);
     const cost = waxing ? Math.max(1, base - 1) : base;
-    return this.drugged(actor) ? Math.max(0, cost - 1) : cost;
+    const less = (this.drugged(actor) ? 1 : 0) + this.additionalArms(actor);
+    return Math.max(0, cost - less);
+  }
+
+  /** How many Additional Arms the character has; each takes a strain off its second maneuver. */
+  static additionalArms(actor) {
+    if (!this.enabled) return 0;
+    return (actor?.items ?? []).reduce((sum, item) => {
+      const arms = item.type === "ability" ? String(item.name).match(ARMS) : null;
+      return arms ? sum + (Number(arms[1]) || 1) : sum;
+    }, 0);
   }
 
   /* -------------------------------------------- */

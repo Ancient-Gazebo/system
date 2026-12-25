@@ -9,7 +9,7 @@
  *   Guarded Stance  +1 melee defence and a setback on your own combat checks, until the end of
  *                   your next turn
  *   Take Cover      +1 ranged defence until you leave it
- *   Stand Up        clears Prone
+ *   Stand Up        clears Prone; free once per round with Jump Up
  *   Assist          a boost on an ally's next check
  *   Draw / Holster  toggles a weapon's equipped state
  *
@@ -41,6 +41,8 @@
  */
 import DiceHelpers from "../helpers/dice-helpers.js";
 import EncounterRecovery from "../helpers/encounter-recovery.js";
+import WeaponTiming from "../helpers/weapon-timing.js";
+import TalentVeterans from "../helpers/talent-veterans.js";
 import Medicine from "../helpers/medicine.js";
 import RangeBands from "../helpers/range-bands.js";
 import StrainRecovery from "../helpers/strain-recovery.js";
@@ -53,6 +55,9 @@ import TalentAttacks from "../helpers/talent-attacks.js";
 import CharacteristicAbilities from "../helpers/characteristic-abilities.js";
 import SignatureRules from "../helpers/signature-rules.js";
 import PcForms from "../helpers/pc-forms.js";
+import PcAbilities from "../helpers/pc-abilities.js";
+import TalentAutomation from "../helpers/talent-automation.js";
+import { stampUse } from "../helpers/talent-combat.js";
 import Flashback from "../helpers/flashback.js";
 import VehiclePilot from "./vehicle-pilot.js";
 import { applyToTargetActor } from "../helpers/gm-bridge.js";
@@ -85,6 +90,7 @@ const FLAG = "pilot";
 const DEFAULT_MAX_MANEUVERS = 2;
 const EXTRA_MANEUVER_STRAIN = 2;
 const FREE_KEY = "free";
+const JUMP_UP = "Jump Up";
 const MANEUVERS = ["aim", "guarded", "cover", "stand-up", "move", "assist", "gear"];
 
 /** Statuses the GM can toggle on a target from the panel. */
@@ -327,6 +333,16 @@ export default class CharacterPilot extends ApplicationV2 {
     return this.grantedManeuvers(actor) > 0 || this.canAct(actor);
   }
 
+  /** Jump Up: whether the character may stand up as an incidental now (once per round, on its own turn). */
+  static mayJumpUp(actor) {
+    if (TalentAutomation.ranks(actor, JUMP_UP) <= 0 || (activeCombat() && !isActorsTurn(actor))) return false;
+    return !(TalentUses.enabled && TalentUses.used(actor, "jump-up", "round"));
+  }
+
+  static standUpLabel(actor) {
+    return game.i18n.localize(`SWFFG.Pilot.Maneuver.${this.mayJumpUp(actor) ? "StandUpFree" : "StandUp"}`);
+  }
+
   static async saveTurn(actor, state) {
     await actor.setFlag("starwarsffg", FLAG, { turn: state });
   }
@@ -460,6 +476,8 @@ export default class CharacterPilot extends ApplicationV2 {
         // Ponderous and Crippling Sickness allow one per round (helpers/pc-forms.js)
         if (!ready() || !(await PcForms.mayMove(actor)) || !(await pay())) return;
         await TalentTactics.recordMove(actor);
+        // Optical Camo costs strain to move under (helpers/pc-abilities.js)
+        await PcAbilities.onMove(actor);
         return PcForms.recordMove(actor);
 
       case "assist": {
@@ -467,14 +485,19 @@ export default class CharacterPilot extends ApplicationV2 {
         const ally = await this._chooseAlly(actor);
         if (!ally) return;
         if (!(await pay())) return;
+        // Encouraging Words (Improved) / (Supreme) build on any assistance (helpers/talent-veterans.js)
+        await TalentVeterans.recordAssist(actor, ally);
         return applyToTargetActor(ally, { type: "next-check", kind: "boost", amount: 1 });
       }
 
       case "gear": {
-        if (!ready()) return;
+        // Quick Draw: an incidental, once or twice a round (helpers/talent-veterans.js)
+        const quick = TalentVeterans.quickDraw(actor);
+        if (!quick && !ready()) return;
         const weapon = await this._chooseWeapon(actor);
         if (!weapon) return;
-        if (!(await pay())) return;
+        if (quick) await TalentVeterans.useQuickDraw(actor, quick);
+        else if (!(await pay())) return;
         const equipped = !weapon.system.equippable.equipped;
         // the same two-key write the sheet's equip toggle makes: equipping implies carrying
         const update = { "system.equippable.equipped": equipped };
@@ -797,10 +820,11 @@ export default class CharacterPilot extends ApplicationV2 {
           ${button("aim", t("Maneuver.Aim"), "fa-solid fa-crosshairs", { disabled: noManeuver })}
           ${button("guarded", t("Maneuver.GuardedStance"), "fa-solid fa-shield-halved", { disabled: noManeuver || guarded, active: guarded })}
           ${button("cover", t(cover ? "Maneuver.LeaveCover" : "Maneuver.TakeCover"), "fa-solid fa-shield", { disabled: noManeuver && !cover, active: cover })}
-          ${button("stand-up", t("Maneuver.StandUp"), "fa-solid fa-person", { disabled: noManeuver || !prone })}
+          ${button("stand-up", CharacterPilot.standUpLabel(actor), "fa-solid fa-person", { disabled: noManeuver || !prone })}
           ${button("assist", t("Maneuver.Assist"), "fa-solid fa-handshake-angle", { disabled: noManeuver })}
           ${button("move", t("Maneuver.Move"), "fa-solid fa-person-walking", { disabled: noManeuver })}
-          ${button("gear", t("Maneuver.Gear"), "fa-solid fa-gun", { disabled: noManeuver })}
+          ${button("gear", TalentVeterans.quickDraw(actor) ? `${t("Maneuver.Gear")} (Quick Draw)` : t("Maneuver.Gear"), "fa-solid fa-gun", { disabled: noManeuver && !TalentVeterans.quickDraw(actor) })}
+          ${WeaponTiming.toPrepare(actor).map(({ item, label }) => button("prepare-weapon", label, "fa-solid fa-screwdriver-wrench", { disabled: noManeuver, data: `data-item-id="${item.id}"` })).join("")}
         </div>
       </section>
 
@@ -967,14 +991,26 @@ export default class CharacterPilot extends ApplicationV2 {
       case "grant-maneuver":
         return Pilot.grantManeuver(actor);
 
+      case "stand-up":
+        if (findStatusEffect(actor, STATUS.prone) && Pilot.mayJumpUp(actor)) {
+          await stampUse(actor, JUMP_UP, "round");
+          return removeStatusLocal(actor, STATUS.prone);
+        }
+        return Pilot.performManeuver(actor, action, { pay: () => Pilot.spendManeuver(actor), ready: () => Pilot.canManeuver(actor) });
+
       case "aim":
       case "guarded":
       case "cover":
-      case "stand-up":
       case "move":
       case "assist":
       case "gear":
         return Pilot.performManeuver(actor, action, { pay: () => Pilot.spendManeuver(actor), ready: () => Pilot.canManeuver(actor) });
+
+      case "prepare-weapon": {
+        const item = actor.items.get(data.itemId);
+        if (!item || !WeaponTiming.preparation(item)?.missing || !(await Pilot.spendManeuver(actor))) return;
+        return WeaponTiming.prepare(item);
+      }
 
       case "attack": {
         const item = actor.items.get(data.itemId);

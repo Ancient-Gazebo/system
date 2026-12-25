@@ -887,6 +887,8 @@ export function turnRestrictions(actor) {
     if (!effect.active) continue;
     const flags = effect.flags?.starwarsffg;
     if (flags?.tool === MARKER.staggered) add({ noAction: true }, effect.name);
+    // "during its next turn": not in what is left of the one running (No Escape, helpers/talent-misc.js)
+    if (flags?.fromNextTurn && !flags.expiry?.armed && flags.expiry?.createdTurnKey === turnKey(activeCombat())) continue;
     if (flags?.critRestrict) add(flags.critRestrict, effect.name);
   }
   if (isEnabled()) {

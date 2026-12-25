@@ -18,8 +18,8 @@
  *   Strain      on a hit, the vehicle suffers system strain equal to the rammed target's silhouette,
  *               unless its Armour is 2 or more. Only for the original target (ruling), charged when the
  *               roll is made.
- * People and creatures only (ruling): a vehicle hitting another vehicle follows separate rules that are
- * not automated, so a vehicle target is refused here, in Apply Damage, Apply Crit and Apply Blast.
+ * People and creatures only (ruling): a vehicle hitting another vehicle is the rulebook's collision
+ * (helpers/collisions.js), which the Ram button opens for one; Apply Damage, Apply Crit and Apply Blast refuse it.
  */
 import { silhouetteOf } from "./attack-modifiers.js";
 import { applyToTargetActor } from "./gm-bridge.js";

@@ -49,6 +49,9 @@ import CharacteristicAbilities from "./characteristic-abilities.js";
 import PcAbilities from "./pc-abilities.js";
 import TalentMystic from "./talent-mystic.js";
 import TalentSpy from "./talent-spy.js";
+import TalentSwashbuckler from "./talent-swashbuckler.js";
+import TalentMisc from "./talent-misc.js";
+import TalentVeterans from "./talent-veterans.js";
 import ForceChecks from "./force-checks.js";
 import ForceEffects from "./force-effects.js";
 import ForceTalents from "./force-talents.js";
@@ -96,7 +99,7 @@ function rollerOf(app) {
 }
 
 /** The key of the skill a roll dialog opened with (before any swap). */
-function baseSkillOf(app, actor) {
+export function baseSkillOf(app, actor) {
   const skills = actor?.system?.skills ?? {};
   const base = app?.profile?.baseSkillKey;
   if (base && skills[base]) return base;
@@ -255,6 +258,12 @@ export default class TalentOptions {
     TalentMystic.options({ app, actor, item, skill, add: (option) => add({ ...option, prefix: true }) });
     // the Spy talents (helpers/talent-spy.js), also False Trail on somebody the roller is checking
     TalentSpy.options({ app, actor, item, skill, add: (option) => add({ ...option, prefix: true }) });
+    // Devil May Care (helpers/talent-swashbuckler.js)
+    TalentSwashbuckler.options({ app, actor, item, skill, add: (option) => add({ ...option, prefix: true }) });
+    // Congenial, Greased Palms, ...They Can't Refuse, Loom (helpers/talent-misc.js)
+    TalentMisc.options({ app, actor, item, skill, add: (option) => add({ ...option, prefix: true }) });
+    // Crippling Blow, Clanker Killer, Exhaust Port (helpers/talent-veterans.js)
+    TalentVeterans.options({ app, actor, item, add: (option) => add({ ...option, prefix: true }) });
     // Force powers combined with the check, and the talents that let Force dice join it (helpers/force-talents.js)
     powers();
     ForceTalents.options({ app, actor, item, skill, add: (option) => add({ ...option, prefix: true }) });
@@ -430,8 +439,9 @@ export default class TalentOptions {
     const refused = option.refuse?.();
     if (refused) {
       ui.notifications.warn(refused);
-      const box = (html?.[0] ?? html)?.querySelector?.(`[data-talent-option="${key}"]`);
-      if (box) box.checked = false;
+      const box = (html?.[0] ?? html)?.querySelector?.(`[data-talent-option="${key}"], [data-talent-count="${key}"]`);
+      if (box?.type === "checkbox") box.checked = false;
+      else if (box) box.value = 0;
       return app._initializeInputs(html);
     }
     const choice = { key, count, mode: mode ?? option.modes?.[0]?.value ?? null, diff: null };
@@ -648,6 +658,12 @@ export default class TalentOptions {
       lines.push(...(await TalentChecks.afterEffects(message, list)));
     } catch (err) {
       CONFIG.logger?.warn?.("Talent Automation: could not change the result", err);
+    }
+    // Greased Palms' money and maneuver, ...They Can't Refuse's despair (helpers/talent-misc.js)
+    try {
+      lines.push(...(await TalentMisc.afterOptions(message, list)));
+    } catch (err) {
+      CONFIG.logger?.warn?.("Talent Automation: could not apply a talent's effect", err);
     }
     if (!lines.length) return;
     const data = {

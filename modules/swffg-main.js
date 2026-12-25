@@ -78,6 +78,7 @@ import PlayingTonight from "./apps/playing-tonight.js";
 import { registerChromiumAudioFix } from "./helpers/chromium-audio-fix.js";
 import { registerProseMirrorTypingFix } from "./helpers/prosemirror-typing-fix.js";
 import { registerSidebarFreezeFix } from "./helpers/sidebar-freeze-fix.js";
+import { registerTokenDeltaFix } from "./helpers/token-delta-fix.js";
 import { relinkCareers, relinkSpecies, repairCareerSkills } from "./helpers/career-relink.js";
 import {register_system_tours} from "./helpers/tours.js";
 import CriticalRollerFFG from "./helpers/critical-roller.js";
@@ -99,6 +100,7 @@ import ImprovisedWeapons from "./helpers/improvised-weapons.js";
 import DestinySession from "./helpers/destiny-session.js";
 import FlynsEcho from "./helpers/flyns-echo.js";
 import CareerPowers from "./helpers/career-powers.js";
+import SpeciesChoices from "./helpers/species-choices.js";
 import { buildReroll, carriedFlags } from "./dice/reroll.js";
 import { registerCombatCarousel, registerCombatCarouselSettings } from "./apps/combat-carousel.js";
 import { registerDefenseSkillSettings } from "./settings/defense-skills-settings.js";
@@ -127,6 +129,10 @@ import TalentActions from "./helpers/talent-actions.js";
 import TalentReactions from "./helpers/talent-reactions.js";
 import TalentMystic from "./helpers/talent-mystic.js";
 import TalentSpy from "./helpers/talent-spy.js";
+import TalentSwashbuckler from "./helpers/talent-swashbuckler.js";
+import TalentMisc from "./helpers/talent-misc.js";
+import TalentVeterans from "./helpers/talent-veterans.js";
+import WeaponTiming from "./helpers/weapon-timing.js";
 import ForceEffects from "./helpers/force-effects.js";
 import ForceTalents from "./helpers/force-talents.js";
 import SignatureAbilities from "./helpers/signature-abilities.js";
@@ -212,6 +218,7 @@ Hooks.once("init", async function () {
   registerProseMirrorTypingFix();
   // Chat images still loading must not lock the sidebar's tabs.
   registerSidebarFreezeFix();
+  registerTokenDeltaFix();
 
   // Place our classes in their own namespace for later reference.
   game.ffg = {
@@ -1709,6 +1716,7 @@ Hooks.on("renderChatMessageHTML", async (app, html, messageData) => {
     GmDestiny.bindChatMessage(app, html);
     SignatureAbilities.bindChatMessage(app, html);
     TalentCards.bindChatMessage(app, html);
+    WeaponTiming.bindChatMessage(app, html?.[0] ?? html);
   } catch (err) {
     CONFIG.logger.warn("Failed to decorate a chat message with the table tools", err);
   }
@@ -2160,6 +2168,14 @@ Hooks.once("ready", async () => {
           });
         }
       }
+      // the free rank or talent a species leaves to its player, and its claws (helpers/species-choices.js)
+      if (["species", "career"].includes(item.type)) {
+        try {
+          await SpeciesChoices.onCreate(item);
+        } catch (e) {
+          CONFIG.logger.warn("Species choices could not be asked for", e);
+        }
+      }
       // FFG rule: acquiring a new specialization may give free access to unranked talents already
       // owned in another tree (e.g. a shared talent sitting in the new tree's top tier). Resolve
       // those now so the character doesn't have to buy them again.
@@ -2238,6 +2254,7 @@ Hooks.once("ready", async () => {
           || (i.flags?.starwarsffg?.fromSpecies === true && abilityNames.has(i.name))))) {
           toDelete.push(ability.id);
         }
+        toDelete.push(...actor.items.filter((i) => SpeciesChoices.isWeaponOf(i, item)).map((i) => i.id));
         if (toDelete.length > 0) {
           actor.deleteEmbeddedDocuments("Item", toDelete);
         }
@@ -2367,6 +2384,11 @@ Hooks.once("ready", async () => {
   TalentReactions.register();
   TalentMystic.register();
   TalentSpy.register();
+  TalentSwashbuckler.register();
+  TalentMisc.register();
+  TalentVeterans.register();
+  WeaponTiming.register();
+  PcAbilities.register();
   ForceEffects.register();
   ForceTalents.register();
   SignatureAbilities.register();

@@ -12,11 +12,11 @@
  * The mark is a stamp of the period on the actor (`flags.starwarsffg.talentUses`), so nothing has to be
  * cleared when a period ends. A GM can use a talent again anyway; a player is asked to check with the GM.
  *
- * Some talents do their thing when used: Second Wind recovers strain equal to its ranks.
+ * Some talents do their thing when used: Second Wind recovers strain equal to its ranks, Jump Up takes Prone off.
  */
 import DestinySession from "./destiny-session.js";
 import { activeCombat, turnKey } from "./combat-turns.js";
-import { strainTrack } from "./status-effects.js";
+import { STATUS, findStatusEffect, removeStatusLocal, strainTrack } from "./status-effects.js";
 import { escapeHTML, loc } from "./html.js";
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
 import { normalizeOggDudeBreaks } from "./oggdude-markup.js";
@@ -129,6 +129,10 @@ export default class TalentUses {
         update[`system.stats.${track}.value`] = after;
         lines.push(game.i18n.format("SWFFG.TalentUses.SecondWind", { amount: before - after, from: before, to: after }));
       }
+    }
+    if (entry.key === "jump-up" && findStatusEffect(actor, STATUS.prone)) {
+      await removeStatusLocal(actor, STATUS.prone);
+      lines.push(game.i18n.format("SWFFG.TalentUses.JumpUp", { name: actor.name }));
     }
     if (!foundry.utils.isEmpty(update)) await actor.update(update);
 

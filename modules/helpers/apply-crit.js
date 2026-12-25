@@ -20,6 +20,7 @@ import Ramming from "./ramming.js";
 import TalentCombat from "./talent-combat.js";
 import SignatureRules from "./signature-rules.js";
 import TalentAttacks from "./talent-attacks.js";
+import TalentMisc from "./talent-misc.js";
 import ItemRules from "./item-rules.js";
 import { talentRanks } from "./talent-automation.js";
 import { CRIT_ACTIVATION_MAX } from "./weapon-qualities.js";
@@ -48,7 +49,10 @@ export class ApplyCrit {
 
     const roll = message.rolls?.[0];
     const itemSystem = roll?.data?.system;
-    const critRating = shownStat(itemSystem?.crit);
+    const targetUuid = message.flags?.starwarsffg?.attack?.targets?.[0];
+    const against = targetUuid ? fromUuidSync(targetUuid, { strict: false })?.actor ?? null : null;
+    // Massive and the like on whoever was attacked
+    const critRating = ItemRules.critRatingAgainst(shownStat(itemSystem?.crit), against, { options: message.flags?.starwarsffg?.talentOptions, item: roll?.data });
     const advantages = Number(roll?.ffg?.advantage) || 0;
     const triumphs = Number(roll?.ffg?.triumph) || 0;
     // a vehicle's ram (helpers/ramming.js) has no Critical rating but can always trade its damage for one
@@ -162,6 +166,7 @@ export class ApplyCrit {
       try {
         const ok = await applyToTargetActor(realActor, { type: "kill-minion" });
         if (!ok) return;
+        await TalentMisc.felled(message, target);
       } catch (err) {
         CONFIG.logger?.warn?.("ApplyCrit: kill minion failed", err);
         ui.notifications.warn(game.i18n.localize("SWFFG.ApplyCrit.TargetGone"));
@@ -173,6 +178,7 @@ export class ApplyCrit {
     const demise = TalentCombat.enabled ? await SignatureRules.demise(SpendResults.rollerActor(message), realActor) : null;
     if (demise) {
       await ChatMessage.create({ speaker: message.speaker, content: `<div class="ffg-spend-card"><div class="ffg-spend-card-auto"><i class="fa-solid fa-skull"></i> ${foundry.utils.escapeHTML(demise)}</div></div>` });
+      await TalentMisc.felled(message, target);
       return;
     }
 

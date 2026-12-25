@@ -1,4 +1,114 @@
 import ImportHelpers from "../../import-helpers.js";
+import { systemSkillKey } from "../../../helpers/skill-keys.js";
+
+const asList = (entry) => (Array.isArray(entry) ? entry : entry ? [entry] : []);
+const number = (value) => parseInt(value, 10) || 0;
+/** The active skill list's key for a data set's skill: a modifier on "Knowledge: Science" reaches no skill. */
+const skillKey = (key) => {
+  const name = CONFIG.temporary.skills?.[key];
+  return systemSkillKey(name) ?? name;
+};
+const SKILL_TYPES = { stGeneral: "General", stCombat: "Combat", stKnowledge: "Knowledge", stSocial: "Social" };
+
+/** The free skill ranks an option leaves open: `{count, kind: "career"|"noncareer"|"type", type}`. */
+function skillTraining(option) {
+  return asList(option.StartingSkillTraining?.SkillTraining)
+    // a further specialization skill (droids) is one more of the career's own picks: the table's to give
+    .filter((train) => train.Requirement?.Career === "true" || train.Requirement?.NonCareer === "true" || train.Requirement?.FromSkillType === "true")
+    .map((train) => ({
+      count: number(train.SkillCount) || 1,
+      kind: train.Requirement.Career === "true" ? "career" : train.Requirement.NonCareer === "true" ? "noncareer" : "type",
+      type: SKILL_TYPES[train.Requirement.SkillType] ?? null,
+    }));
+}
+
+/** What an option, or a subspecies, gives. */
+async function readOption(option, dice = false) {
+  const mods = asList(option.SkillModifiers?.SkillModifier).filter((mod) => skillKey(mod.Key));
+  const talents = [];
+  for (const { Key } of asList(option.TalentModifiers?.TalentModifier)) {
+    const talent = await ImportHelpers.findCompendiumEntityByImportId("Item", Key, "world.oggdudetalents", "talent", true);
+    if (talent) talents.push({ name: talent.name, source: talent.uuid });
+  }
+  return {
+    name: String(option.Name ?? ""),
+    ranks: mods.map((mod) => ({ skill: skillKey(mod.Key), rank: number(mod.RankStart ?? mod.RankAdd) })).filter((mod) => mod.rank > 0),
+    career: mods.filter((mod) => mod.isCareer === "true").map((mod) => skillKey(mod.Key)),
+    talents,
+    train: skillTraining(option),
+    attributes: dice && option.DieModifiers ? (await ImportHelpers.processDieMod(option.DieModifiers)).attributes : {},
+  };
+}
+
+/**
+ * The subspecies (Red Nikto, Ualaq Aqualish, a droid's model) as one more choice: what each has beyond the species'
+ * own. Null when none of them has anything a sheet can hold.
+ */
+async function subspeciesChoice(item) {
+  const options = [];
+  for (const kind of asList(item.SubSpeciesList?.SubSpecies)) {
+    const own = await readOption(kind, true);
+    own.abilities = [];
+    for (const option of asList(kind.OptionChoices?.OptionChoice).flatMap((choice) => asList(choice.Options?.Option))) {
+      const read = await readOption(option, true);
+      for (const field of ["ranks", "career", "talents", "train"]) own[field].push(...read[field]);
+      Object.assign(own.attributes, read.attributes);
+      own.abilities.push({ name: read.name, description: ImportHelpers.cleanDescription(option.Description) });
+    }
+    own.weapons = await speciesWeapons(kind);
+    options.push(own);
+  }
+  const gives = (option) => ["ranks", "career", "talents", "train", "abilities", "weapons"].some((field) => option[field].length) || Object.keys(option.attributes).length > 0;
+  return options.some(gives) ? { key: "subspecies", name: "Subspecies", options } : null;
+}
+
+/**
+ * An option choice with what each option gives. `open`: a character's player has to settle it (helpers/species-choices.js),
+ * as it has two options or more, or one that leaves skills to be picked.
+ */
+async function speciesChoice(choice) {
+  const options = asList(choice.Options?.Option);
+  const read = [];
+  // one option's dice are the species' own; of several, only those of the one taken count
+  for (const option of options) read.push(await readOption(option, options.length > 1));
+  return { open: read.length > 1 || read.some((option) => option.train.length > 0), choice: { key: String(choice.Key ?? foundry.utils.randomID()), name: String(choice.Name ?? ""), options: read } };
+}
+
+/**
+ * A species' natural weapons as weapon data: claws are an unarmed attack (Brawn, Critical 5, Disorient 1, Knockdown)
+ * with the entry's figures laid over it, a named one (Bellow, Tail) is the entry's own.
+ */
+async function speciesWeapons(item) {
+  const text = [item.Description, ...asList(item.OptionChoices?.OptionChoice).flatMap((choice) => asList(choice.Options?.Option)).flatMap((option) => [option.Name, option.Description])].join(" ");
+  const sources = [item, ...asList(item.OptionChoices?.OptionChoice).flatMap((choice) => asList(choice.Options?.Option))];
+  const out = [];
+  for (const weapon of sources.flatMap((source) => asList(source.WeaponModifiers?.WeaponModifier))) {
+    const unarmed = typeof weapon.UnarmedName !== "string";
+    // qualities for every weapon of a skill (Gamorrean: Vicious on Brawl and Melee) are no weapon of their own
+    if (unarmed && weapon.AllSkillKey && [weapon.Damage, weapon.DamageAdd, weapon.Crit].every((value) => value === undefined)) continue;
+    const skill = skillKey(weapon.SkillKey ?? weapon.AllSkillKey) ?? "Brawl";
+    const own = asList(weapon.Qualities?.Quality);
+    const base = unarmed ? [{ Key: "DISORIENT", Count: "1" }, { Key: "KNOCKDOWN", Count: "1" }].filter((quality) => !own.some((other) => other.Key === quality.Key)) : [];
+    const mods = await ImportHelpers.processMods({ Qualities: { Quality: [...base, ...own] } }, "weapon");
+    const brawn = weapon.Damage === undefined;
+    out.push({
+      name: unarmed ? (/\btusks?\b/i.test(text) ? "Tusks" : /\bclaws?\b/i.test(text) ? "Claws" : "Natural Weapon") : weapon.UnarmedName,
+      type: "weapon",
+      img: "systems/starwarsffg/images/defaults/items/weapon.png",
+      system: {
+        damage: { value: number(weapon.Damage ?? weapon.DamageAdd) },
+        crit: { value: weapon.Crit === undefined ? (unarmed ? 5 : 0) : number(weapon.Crit) },
+        range: { value: String(weapon.RangeValue ?? weapon.Range ?? "Engaged").replace(/^wr/, "") },
+        skill: { value: skill, useBrawn: brawn },
+        characteristic: { value: brawn ? "Brawn" : "" },
+        encumbrance: { value: 0 },
+        equippable: { equipped: true },
+        itemmodifier: mods.qualities?.itemmodifier ?? [],
+      },
+    });
+  }
+  return out;
+}
 
 export default class Species {
   static getMetaData() {
@@ -90,12 +200,12 @@ export default class Species {
               }
 
               item.SkillModifiers.SkillModifier.forEach((skillMod) => {
-                let skill = CONFIG.temporary.skills[skillMod.Key];
+                const skill = skillKey(skillMod.Key);
                 if (skill) {
                   data.data.attributes[skill] = {
                     mod: skill,
                     modtype: "Skill Rank",
-                    value: skillMod.RankStart ? parseInt(skillMod.RankStart, 10) : 0,
+                    value: number(skillMod.RankStart ?? skillMod.RankAdd),
                     exclude: false,
                   };
                 }
@@ -125,6 +235,25 @@ export default class Species {
                 item.OptionChoices.OptionChoice = [item.OptionChoices.OptionChoice];
               }
 
+              const choices = [];
+              for (const choice of item.OptionChoices.OptionChoice) {
+                const { open, choice: read } = await speciesChoice(choice);
+                if (open) {
+                  choices.push(read);
+                  continue;
+                }
+                // a single option with ranks or a career skill belongs to every character (Squib: Mechanics)
+                for (const option of read.options) {
+                  for (const { skill, rank } of option.ranks) data.data.attributes[skill] = { mod: skill, modtype: "Skill Rank", value: rank, exclude: false };
+                  for (const skill of option.career) data.data.attributes[`${skill}Career`] = { mod: skill, modtype: "Career Skill", value: true, exclude: false };
+                  for (const talent of option.talents) {
+                    const id = talent.source.split(".").pop();
+                    data.data.talents[id] = { name: talent.name, source: talent.source, id };
+                  }
+                }
+              }
+              data.flags.starwarsffg.speciesChoices = choices;
+
              // data.data.description += "<h4>Abilities</h4>";
 
               // populate abilities
@@ -144,7 +273,8 @@ export default class Species {
                   };
                 }
 
-                if (option[0].DieModifiers) {
+                // one option's dice belong to every character; of several, only the one its player takes counts
+                if (option.length === 1 && option[0].DieModifiers) {
                   const dieModifiers = await ImportHelpers.processDieMod(option[0].DieModifiers);
                   data.data.attributes = foundry.utils.mergeObject(data.data.attributes, dieModifiers.attributes);
                 }
@@ -152,6 +282,10 @@ export default class Species {
                 //data.data.description += `<p>${option[0].Name} : ${option[0].Description}</p>`;
               });
             }
+
+            const kinds = await subspeciesChoice(item);
+            if (kinds) data.flags.starwarsffg.speciesChoices = [...(data.flags.starwarsffg.speciesChoices ?? []), kinds];
+            data.flags.starwarsffg.speciesWeapons = await speciesWeapons(item);
 
             // populate tags
             try {

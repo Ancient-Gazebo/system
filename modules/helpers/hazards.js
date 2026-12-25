@@ -24,6 +24,7 @@ import { strainTrack } from "./status-effects.js";
 import { currentCombatant, turnKey } from "./combat-turns.js";
 import { escapeHTML, loc } from "./html.js";
 import ItemRules from "./item-rules.js";
+import TalentVeterans from "./talent-veterans.js";
 
 const { ApplicationV2 } = foundry.applications.api;
 
@@ -270,6 +271,10 @@ export default class Hazards extends ApplicationV2 {
       index -= 1;
       lines.push(game.i18n.format("SWFFG.Hazards.Shorter", { band: game.i18n.localize(`SWFFG.RangeBands.Band.${BANDS[index]}`) }));
     }
+    // Conditioned (Improved): a Destiny Point to fall fewer bands (helpers/talent-veterans.js)
+    const shorter = await TalentVeterans.shortenFall(actor, index);
+    index = shorter.index;
+    lines.push(...shorter.lines);
     const row = FALL[BANDS[index]];
     const softDamage = ffg ? n(ffg.success) : 0;
     const softStrain = ffg ? n(ffg.advantage) : 0;
@@ -281,6 +286,12 @@ export default class Hazards extends ApplicationV2 {
     // equipped gear that softens a fall (helpers/item-rules.js: armour's Impact Padding)
     const pad = ItemRules.fallReduction(actor);
     if (pad.names.length) lines.push(game.i18n.format("SWFFG.ItemRules.FallPadding", { items: pad.names.join(", "), damage: pad.damage, strain: pad.strain }));
+    const ranks = TalentVeterans.fallRanks(actor);
+    if (ranks) {
+      pad.damage += ranks;
+      pad.strain += ranks;
+      lines.push(game.i18n.format("SWFFG.ItemRules.FallPadding", { items: "Conditioned", damage: ranks, strain: ranks }));
+    }
     const strain = Math.max(0, row.strain - softStrain - pad.strain);
     let damage = 0;
     if (row.crit) {

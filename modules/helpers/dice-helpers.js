@@ -149,9 +149,9 @@ export default class DiceHelpers {
       baseDifficulty,
       // Precise Aim (helpers/talent-combat.js) lowers the defence counted
       extraSetback: extraSetback + Math.max(0, defenseDice - (Number(talentExtras?.defence) || 0)),
-      // Cumbersome is a property of who is holding the weapon, so it belongs with the pool rather
+      // Cumbersome (and Unwieldy) is a property of who is holding the weapon, so it belongs with the pool rather
       // than on the quality item: it has to be re-derived whenever the pool is.
-      extraDifficulty: extraDifficulty + WeaponQualities.cumbersomePenalty(item, actorData),
+      extraDifficulty: extraDifficulty + WeaponQualities.handlingPenalty(item, actorData),
       consumeUpgrades,
       // a weapon, or a skill set to face defence rolled from a sheet: a tool's own check (a roll request) names no attacker
       minDifficulty: !item && !attacker ? 0 : AttackMinimum.forAttack(this.attackKind({ value: profile.baseSkill ?? profile.skill }, itemData), attacker ?? item?.actor),

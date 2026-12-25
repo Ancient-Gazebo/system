@@ -26,7 +26,7 @@ import PcForms, { FMARK, incapacitated } from "./pc-forms.js";
 import { hasAbility } from "./unique-abilities.js";
 import { checkCharacteristic } from "./characteristic-abilities.js";
 import { MARK, askChoices, chargeStrain, marker, mayUse, payDestiny, postLines, slug, stampUse, targetsOf, tokenOf, tokensNear } from "./talent-combat.js";
-import { mark, rankOf, recover, rollTalentCheck, skillKeyOf } from "./talent-tactics.js";
+import { mark, rankOf, recover, rollTalentCheck, skillChanges, skillKeyOf } from "./talent-tactics.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { activeCombat, currentCombatant } from "./combat-turns.js";
 import { STATUS, findStatusEffect } from "./status-effects.js";
@@ -62,6 +62,8 @@ const NAME = Object.freeze({
   agent: "Double Agent",
   hardware: "Inadequate Hardware",
   insight: "Edith's Insight",
+  camo: "Optical Camo",
+  dash: "Blink Dash Propulsion System",
 });
 
 /** Names the table also spells another way. */
@@ -72,7 +74,15 @@ const UMARK = Object.freeze({
   shift: "talent-ua-shift",
   insight: "talent-ua-insight",
   grabbed: "talent-ua-grabbed",
+  camo: "talent-ua-camo",
+  dash: "talent-ua-dash",
 });
+
+/** Optical Camo: concealment, and the strain a Move costs under it. Blink Dash: the strain of one. */
+const CAMO_DICE = 4;
+const MOVE_STRAIN = 3;
+/** The table's own switches for Wookiee Rage ("Wookie Rage (Damaged)", "(Critical)"), never doubled with a bonus. */
+const RAGE = /^\s*wookiee?\s+rage\s*\(\s*(damaged|critical)/i;
 
 /** Checks that are always an interaction with technology; the rest get a tick box. */
 const TECH = ["computershacking", "computerssysops", "computers", "mechanics", "pilotingplanetary", "pilotingspace"];
@@ -141,7 +151,7 @@ function isBody(token) {
 }
 
 /** Whether a hit that did this many wounds took someone down: past the threshold, or a minion of a group lost. */
-function tookDown(actor, applied, pool) {
+export function tookDown(actor, applied, pool) {
   if (incapacitated(actor)) return true;
   if (actor?.type !== "minion" || pool === "strain") return false;
   const unit = Number(actor.system?.unit_wounds?.value) || 0;
@@ -276,10 +286,54 @@ export default class PcAbilities {
       out.qualities.push({ name: "Ensnare", rank: 2 });
       out.lines.push(t("Lines.Rooted"));
     }
+    if (weapon && ["melee", "brawl"].includes(skill)) {
+      if (marker(actor, UMARK.dash)) {
+        out.consumeOwn.push(UMARK.dash);
+        const owned = (weapon.system?.itemmodifier ?? []).some((quality) => normalize(quality?.name) === "knockdown");
+        if (!owned) {
+          out.qualities ??= [];
+          out.qualities.push({ name: "Knockdown", rank: 0 });
+        }
+        out.lines.push(t("Lines.Dash"));
+      }
+      const rage = this.rage(actor);
+      if (rage && hasAbility(actor, "Wookiee Rage", "Wookie Rage") && !this._rageItems(actor).length) {
+        out.damage = (out.damage ?? 0) + rage;
+        out.damageFrom = [...(out.damageFrom ?? []), "Wookiee Rage"];
+        out.lines.push(t("Lines.Rage", { count: rage }));
+      }
+    }
     // attacking ends "undetected"
     if (weapon && marker(actor, UMARK.undetected)) {
       out.consumeOwn.push(UMARK.undetected);
     }
+  }
+
+  /** Wookiee Rage's damage now: 2 critically injured, else 1 wounded. */
+  static rage(actor) {
+    if ((actor?.items ?? []).some((item) => item.type === "criticalinjury" && !item.flags?.starwarsffg?.critSuppressed)) return 2;
+    return Number(actor?.system?.stats?.wounds?.value) > 0 ? 1 : 0;
+  }
+
+  static _rageItems(actor) {
+    return (actor?.items ?? []).filter((item) => item.type === "ability" && RAGE.test(item.name));
+  }
+
+  /** Switch the character's own Wookiee Rage abilities to what its wounds and Critical Injuries say. */
+  static async _syncRage(actor) {
+    const items = this._rageItems(actor);
+    if (!items.length) return;
+    const wanted = { damaged: 1, critical: 2 };
+    const rage = this.rage(actor);
+    const updates = items.map((item) => ({ item, active: rage === wanted[item.name.match(RAGE)[1].toLowerCase()] })).filter(({ item, active }) => (item.system?.active === true) !== active);
+    if (updates.length) await actor.updateEmbeddedDocuments("Item", updates.map(({ item, active }) => ({ _id: item.id, "system.active": active })));
+  }
+
+  /** The Pilot's Move: 3 strain under Optical Camo, "which cannot be reduced". */
+  static async onMove(actor) {
+    if (!this.enabled || !marker(actor, UMARK.camo)) return;
+    const track = await chargeStrain(actor, MOVE_STRAIN);
+    await postLines([t(track === "wounds" ? "Done.CamoMoveWounds" : "Done.CamoMove", { name: actor.name, count: MOVE_STRAIN })], { ...speakerOf(actor), icon: "fa-solid fa-ghost" });
   }
 
   /** Whether melee attacks reach past engaged (a rooted Ancient: short range). */
@@ -327,7 +381,7 @@ export default class PcAbilities {
         ui.notifications.warn(text);
         return false;
       }
-      if (!(await confirm(NAME.hunter, `${text} ${t("Anyway")}`))) return false;
+      if (!(await confirm(marker(unseen[0].actor, UMARK.undetected).name, `${text} ${t("Anyway")}`))) return false;
     }
 
     for (const token of targets.filter((entry) => has(entry.actor, "harmless"))) {
@@ -445,7 +499,16 @@ export default class PcAbilities {
       const unseen = !!marker(actor, UMARK.undetected);
       if (!unseen) entry("hunter", NAME.hunter, null, "fa-solid fa-user-ninja");
       entry("undetected", `${NAME.hunter} (Undetected)`, t(unseen ? "Label.Seen" : "Label.Undetected"), "fa-solid fa-eye-slash", { active: unseen });
+    } else {
+      // hidden by No Witnesses: a way to end it by hand
+      const hidden = marker(actor, UMARK.undetected);
+      if (hidden) entry("undetected", hidden.name, t("Label.Seen"), "fa-solid fa-eye-slash", { active: true, tooltip: t("Label.Seen") });
     }
+    if (has(actor, "camo")) {
+      const on = !!marker(actor, UMARK.camo);
+      entry("camo", NAME.camo, t(on ? "Label.CamoOff" : "Label.Camo"), "fa-solid fa-ghost", on ? { active: true } : { maneuver: true, used: used(actor, NAME.camo, "encounter") });
+    }
+    if (has(actor, "dash")) entry("dash", NAME.dash, t("Label.Dash"), "fa-solid fa-forward-fast", { maneuver: true, active: !!marker(actor, UMARK.dash) });
     if (has(actor, "shift")) entry("shift", NAME.shift, null, "fa-solid fa-user-doctor", { used: used(actor, NAME.shift, "session") && used(actor, `${NAME.shift} Again`, "encounter"), active: !!marker(actor, UMARK.shift) });
     if (has(actor, "mother")) entry("mother", NAME.mother, null, "fa-solid fa-comment-dots", { maneuver: true });
     if (has(actor, "around")) entry("direct", `${NAME.around} (Buggsy)`, t("Label.Direct"), "fa-solid fa-bullhorn", { used: used(actor, NAME.around, "round") });
@@ -488,6 +551,27 @@ export default class PcAbilities {
         else await this._hide(actor);
         return say(t(unseen ? "Done.Seen" : "Done.Undetected", { name: actor.name }), "fa-solid fa-eye-slash");
       }
+      case "camo": {
+        if (marker(actor, UMARK.camo)) {
+          await applyToTargetActor(actor, { type: "remove-marker", key: UMARK.camo });
+          return say(t("Done.CamoOff", { name: actor.name }), "fa-solid fa-ghost");
+        }
+        if (!(await mayUse(actor, NAME.camo, "encounter")) || !(await (pilot.spendManeuver ?? (async () => true))())) return;
+        // concealment as Alter's Smog puts it on (helpers/force-effects.js reads both)
+        const setback = { setback: CAMO_DICE };
+        await mark(actor, {
+          key: UMARK.camo,
+          name: NAME.camo,
+          img: "icons/svg/invisible.svg",
+          changes: skillChanges(actor, "boost", CAMO_DICE, ["stealth"]),
+          flags: { forceConceal: CAMO_DICE, forceSituation: [{ side: "against", attack: true, ranged: true, add: setback }, { side: "against", skills: ["perception", "vigilance"], add: setback }] },
+          life: { encounter: true },
+        });
+        await stampUse(actor, NAME.camo, "encounter");
+        return say(t("Done.Camo", { name: actor.name, count: CAMO_DICE }), "fa-solid fa-ghost");
+      }
+      case "dash":
+        return this._dash(actor, pilot, say);
       case "shift":
         return this._shift(actor, say);
       case "mother": {
@@ -581,6 +665,47 @@ export default class PcAbilities {
     return [...out.values()];
   }
 
+  /* ---------- Blink Dash ---------- */
+
+  /** A Move that reaches medium range for 3 strain; into an enemy, the next Brawl or Melee attack knocks down. */
+  static async _dash(actor, pilot, say) {
+    const how = await DialogV2.wait({
+      window: { title: NAME.dash, icon: "fa-solid fa-forward-fast" },
+      classes: ["dialog", "starwarsffg"],
+      content: `<p>${escapeHTML(t("Ask.Dash", { count: MOVE_STRAIN }))}</p>`,
+      buttons: [
+        { action: "engage", icon: "fa-solid fa-hand-fist", label: t("Label.DashEngage"), default: true },
+        { action: "move", icon: "fa-solid fa-forward-fast", label: t("Label.DashMove") },
+      ],
+      rejectClose: false,
+    });
+    if (!["engage", "move"].includes(how)) return;
+    // the Pilot's own Move, so what counts or limits one does the same here
+    let moved = false;
+    const pay = async () => (moved = (await (pilot.spendManeuver ?? (async () => true))()) !== false);
+    await game.ffg.CharacterPilot.performManeuver(actor, "move", { pay });
+    if (!moved) return;
+    const track = await chargeStrain(actor, MOVE_STRAIN);
+    if (how === "engage") await mark(actor, { key: UMARK.dash, name: t("Marker.Dash"), img: "icons/svg/falling.svg", life: { untilEndOfNextTurn: true } });
+    return say([t(track === "wounds" ? "Done.DashWounds" : "Done.Dash", { name: actor.name, count: MOVE_STRAIN }), ...(how === "engage" ? [t("Done.DashEngage", { name: actor.name })] : [])], "fa-solid fa-forward-fast");
+  }
+
+  /** Call once, at ready: Wookiee Rage follows wounds and Critical Injuries, on the client that changed them. */
+  static register() {
+    if (!this.enabled) return;
+    const sync = (actor, userId) => {
+      if (userId !== game.user.id || !(actor instanceof Actor)) return;
+      this._syncRage(actor).catch((err) => CONFIG.logger?.warn?.("Wookiee Rage failed", err));
+    };
+    Hooks.on("updateActor", (actor, changes, _options, userId) => foundry.utils.hasProperty(changes, "system.stats.wounds") && sync(actor, userId));
+    const crit = (item, userId) => item.type === "criticalinjury" && sync(item.parent, userId);
+    Hooks.on("createItem", (item, _options, userId) => crit(item, userId));
+    Hooks.on("deleteItem", (item, _options, userId) => crit(item, userId));
+    Hooks.on("updateItem", (item, _changes, _options, userId) => crit(item, userId));
+    // wounds from before this was switched on
+    if (game.users.activeGM?.isSelf) for (const actor of game.actors) sync(actor, game.user.id);
+  }
+
   /* ---------- Dual Purpose ---------- */
 
   static async _dual(actor, say) {
@@ -641,8 +766,9 @@ export default class PcAbilities {
 
   /* ---------- Hunter-Killer Training ---------- */
 
-  static async _hide(actor) {
-    return mark(actor, { key: UMARK.undetected, name: t("Marker.Undetected"), img: "icons/svg/invisible.svg", life: { encounter: true } });
+  /** @param {?string} [talent]  what hid the character, when it is not Hunter-Killer Training (No Witnesses) */
+  static async _hide(actor, talent = null) {
+    return mark(actor, { key: UMARK.undetected, name: talent ? t("Marker.UndetectedBy", { talent }) : t("Marker.Undetected"), img: "icons/svg/invisible.svg", life: { encounter: true } });
   }
 
   static async _hunter(actor) {

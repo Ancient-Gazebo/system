@@ -27,6 +27,7 @@ import TalentUses from "./talent-uses.js";
 import RangeBands from "./range-bands.js";
 import { chargeStrain, mayUse, payDestiny, slug, stampUse } from "./talent-combat.js";
 import TalentReactions from "./talent-reactions.js";
+import TalentVeterans from "./talent-veterans.js";
 import DestinySession from "./destiny-session.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { strainTrack } from "./status-effects.js";
@@ -149,6 +150,10 @@ export default class TalentRerolls {
     // Lateral Thinking: a defender forces a successful check at it to be rerolled (helpers/talent-reactions.js)
     for (const entry of TalentReactions.rerollEntries(message, roller, user)) push(entry);
 
+    // Encouraging Words (Supreme): the assisted check again, with the character's Charm or Leadership (helpers/talent-veterans.js)
+    const encouraging = failed ? TalentVeterans.rerollEntry(message, user) : null;
+    if (encouraging) push(encouraging);
+
     // Inspiring Figure: an ally's character with the talent, near enough, lets the roller try again
     if (failed) {
       for (const figure of this._figures(message, roller, user)) {
@@ -261,6 +266,15 @@ export default class TalentRerolls {
       };
     }
 
+    if (entry.kind === "encouraging") {
+      const positive = this._positive(entry.actor, entry.skill);
+      skillLabel = game.i18n.localize(entry.actor.system.skills[entry.skill]?.label ?? entry.skill);
+      adjust = (pool) => {
+        pool.proficiency = positive.proficiency;
+        pool.ability = positive.ability;
+      };
+    }
+
     // Lateral Thinking: a Destiny Point, unless the roller is a droid
     let paid = null;
     if (entry.destiny) paid = await payDestiny(entry.actor);
@@ -277,7 +291,7 @@ export default class TalentRerolls {
       author: game.user.id,
       speaker: message.speaker,
       flavor,
-      flags: { starwarsffg: { ...carriedFlags(message), [FLAG]: { of: message.id, talent: entry.talent, by: entry.actor.uuid, userId: game.user.id }, ...(message.flags?.starwarsffg?.check ? { check: skillLabel ? { ...message.flags.starwarsffg.check, skill: entry.kind === "quickWitted" ? this._skillKey(roller, "Cool") : skill } : message.flags.starwarsffg.check } : {}) } },
+      flags: { starwarsffg: { ...carriedFlags(message), [FLAG]: { of: message.id, talent: entry.talent, by: entry.actor.uuid, userId: game.user.id }, ...(message.flags?.starwarsffg?.check ? { check: skillLabel ? { ...message.flags.starwarsffg.check, skill: entry.kind === "quickWitted" ? this._skillKey(roller, "Cool") : entry.kind === "encouraging" ? this._skillKey(roller, entry.skill) ?? entry.skill : skill } : message.flags.starwarsffg.check } : {}) } },
     };
     const draft = await reroll.toMessage(data, { create: false });
     draft.updateSource({ whisper: (message.whisper ?? []).map((user) => user?.id ?? user).filter(Boolean), blind: Boolean(message.blind) });

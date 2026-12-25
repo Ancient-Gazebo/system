@@ -40,9 +40,13 @@ import { FFGFormApplication } from "../apps/ffg-form-application.js";
 import TalentReactions from "./talent-reactions.js";
 import TalentMystic from "./talent-mystic.js";
 import TalentSpy from "./talent-spy.js";
+import TalentSwashbuckler from "./talent-swashbuckler.js";
+import TalentMisc from "./talent-misc.js";
+import TalentVeterans from "./talent-veterans.js";
 import ForceTalents from "./force-talents.js";
 import PcAbilities from "./pc-abilities.js";
 import ItemRules from "./item-rules.js";
+import Collisions from "./collisions.js";
 import ItemDamage from "./item-damage.js";
 import SpecialAmmo from "../integrations/special-ammo.js";
 import Sunder from "./sunder.js";
@@ -445,8 +449,8 @@ export default class SpendResults {
             vicious: attack.qualities.vicious ? game.i18n.format("SWFFG.Spend.Options.criticalInjury.Vicious", { bonus: attack.qualities.vicious.rank * 10 }) : "",
           }).trim(),
           // Tenacious: a Critical costs the target's ranks more advantage (helpers/talent-attacks.js)
-          // Cybernetic Frailty on the target lowers the Critical rating, never below 1 (helpers/item-rules.js)
-          costs: ram ? { triumph: 1 } : { advantage: Math.max(1, attack.crit + ItemRules.incomingCritRating(targetActor)) + (TalentCombat.enabled ? TalentAttacks.critCost(targetActor) : 0), triumph: 1 },
+          // Cybernetic Frailty on the target lowers the Critical rating, Massive raises it (helpers/item-rules.js)
+          costs: ram ? { triumph: 1 } : { advantage: ItemRules.critRatingAgainst(attack.crit, targetActor, { options: message.flags?.starwarsffg?.talentOptions, item: attack.item }) + (TalentCombat.enabled ? TalentAttacks.critCost(targetActor) : 0), triumph: 1 },
           max: CRIT_ACTIVATION_MAX,
         });
       }
@@ -465,6 +469,8 @@ export default class SpendResults {
       const definition = OPTIONS[id];
       // Running out of ammunition only means something for an attack.
       if (id === "outOfAmmo" && !attack) continue;
+      // Spare Clip (helpers/talent-veterans.js)
+      if (id === "outOfAmmo" && TalentVeterans.keepsAmmo(this.rollerActor(message))) continue;
       // A vehicle cannot fall prone.
       if (id === "fallProne" && rollerIsVehicle) continue;
       options.push({
@@ -480,6 +486,8 @@ export default class SpendResults {
       });
     }
 
+    // a despair on a Piloting check: a collision (helpers/collisions.js)
+    options.push(...Collisions.spendOptions(message, { roller: this.rollerActor(message) }));
     // Willbreaker on melee attacks and Coercion checks, Master of Arms' spends (helpers/talent-actions.js)
     options.push(
       ...TalentActions.spendOptions(message, {
@@ -523,6 +531,12 @@ export default class SpendResults {
         }),
         // Under The Gun (Improved), Compromised, False Trail (helpers/talent-spy.js)
         ...TalentSpy.spendOptions(message, { roller: this.rollerActor(message), targetActor: this.targetChoices(message, "target")[0]?.actor ?? null }),
+        // Bladeslinger (helpers/talent-swashbuckler.js)
+        ...TalentSwashbuckler.spendOptions(message, { attack, roller: this.rollerActor(message) }),
+        // No Escape, Nexus Search, No Witnesses (helpers/talent-misc.js)
+        ...TalentMisc.spendOptions(message, { roller: this.rollerActor(message), rollerToken: this.rollerToken(message) }),
+        // Debilitating Shot, Overwhelm Defenses, the Improved repairs (helpers/talent-veterans.js)
+        ...TalentVeterans.spendOptions(message, { attack, roller: this.rollerActor(message), targetActor: this.targetChoices(message, "target")[0]?.actor ?? null, history: this.state(message).history.map((entry) => entry.option) }),
         // Force Assault, Unity Assault (helpers/force-talents.js)
         ...ForceTalents.spendOptions(message, { attack, roller: this.rollerActor(message) })
       );
@@ -729,6 +743,7 @@ export default class SpendResults {
 
     if (automation.type === "quality") return WeaponQualities.applyQuality(message, automation, target);
     if (automation.type === "twoWeaponHit" || automation.type === "gunsBlazingImproved") return TwoWeapon.automate(message, automation, this.rollerActor(message));
+    if (automation.type === "collision") return Collisions.automate(automation, this.rollerActor(message));
     if (automation.type === "improvisedBreak") return ImprovisedWeapons.breakFromSpend(message);
     if (automation.type === "exceedSpecs") return TalentOptions.automate(message, automation);
     if (automation.type === "sharedMemories") return SharedMemories.automate(automation);
@@ -737,6 +752,9 @@ export default class SpendResults {
     if (String(automation.type).startsWith("ua-")) return PcAbilities.automate(message, automation, target, this.rollerActor(message));
     if (String(automation.type).startsWith("tm-")) return TalentMystic.automate(message, automation, target, this.rollerActor(message));
     if (String(automation.type).startsWith("ts-")) return TalentSpy.automate(message, automation, target, this.rollerActor(message));
+    if (String(automation.type).startsWith("sb-")) return TalentSwashbuckler.automate(message, automation, this.rollerActor(message), this.rollerToken(message));
+    if (String(automation.type).startsWith("tx-")) return TalentMisc.automate(message, automation, target, this.rollerActor(message));
+    if (String(automation.type).startsWith("tv-")) return TalentVeterans.automate(message, automation, target);
     if (String(automation.type).startsWith("tr-")) return TalentReactions.automate(message, automation, target, this.rollerActor(message));
     if (String(automation.type).startsWith("tb-")) return TalentAttacks.automate(message, automation, target, this.rollerActor(message), this.rollerToken(message));
     if (["willbreaker", "willbreakerImproved", "masterOfArmsAction", "masterOfArmsMalfunction"].includes(automation.type)) return TalentActions.automate(message, automation, target, this.rollerActor(message));

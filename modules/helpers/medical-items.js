@@ -4,11 +4,18 @@
  *
  * The two are counted apart (`system.stats.medical.uses` and `.patchUses`): a stimpack heals 5, then 4, 3, 2 and 1,
  * a patch a flat 3, and both stop at five uses until the character rests.
+ *
+ * Stimpack Specialization and Repair Patch Specialization (Talent Automation) add a wound per rank of whoever applies
+ * it. The character's own ranks count by themselves; when somebody else at hand has more, the one applying it is asked for.
  */
 import PcForms from "./pc-forms.js";
+import TalentAutomation from "./talent-automation.js";
+import { activeCombat } from "./combat-turns.js";
+import { askChoices, tokenOf, tokensNear } from "./talent-combat.js";
 
 const MAX_USES = 5;
 const PATCH_HEAL = 3;
+const SPECIALIZATION = { stim: "Stimpack Specialization", patch: "Repair Patch Specialization" };
 
 export default class MedicalItems {
   /** "1" is a stimpack, "2" a repair patch, anything else is no medical item. */
@@ -25,11 +32,41 @@ export default class MedicalItems {
     return Number(foundry.utils.getProperty(actor, this.usesPath(kind))) || 0;
   }
 
-  /** Wounds the next use heals, 0 once five were used. */
-  static heals(actor, kind) {
+  /** Wounds the next use heals when `healer` applies it, 0 once five were used. */
+  static heals(actor, kind, healer = actor) {
     const used = this.used(actor, kind);
     if (used >= MAX_USES) return 0;
-    return kind === "patch" ? PATCH_HEAL : Math.max(MAX_USES - used, 0);
+    return (kind === "patch" ? PATCH_HEAL : MAX_USES - used) + TalentAutomation.ranks(healer, SPECIALIZATION[kind]);
+  }
+
+  /**
+   * Others who would heal more than the character does alone: in a fight the allies engaged with it, otherwise the
+   * player characters.
+   */
+  static specialists(actor, kind) {
+    if (!TalentAutomation.enabled) return [];
+    const own = this.heals(actor, kind);
+    let others = [];
+    if (activeCombat()) {
+      const token = tokenOf(actor);
+      others = token ? tokensNear(token).map((other) => other.actor) : [];
+    } else if (actor.hasPlayerOwner) others = game.actors.filter((other) => other.type === "character" && other.hasPlayerOwner);
+    return [...new Set(others)].filter((other) => other && other.uuid !== actor.uuid && this.heals(actor, kind, other) > own);
+  }
+
+  /** @returns {Promise<?Actor>} who applies it, asked only when it matters; null when the use is called off */
+  static async chooseHealer(actor, kind) {
+    const others = this.specialists(actor, kind);
+    if (!others.length) return actor;
+    const line = (key, healer) => game.i18n.format(`SWFFG.MedicalSpecialist.${key}`, { name: healer.name, count: this.heals(actor, kind, healer) });
+    const answer = await askChoices({
+      title: this.label(actor, kind),
+      hint: game.i18n.format("SWFFG.MedicalSpecialist.Hint", { name: actor.name, talent: SPECIALIZATION[kind] }),
+      choices: [{ value: actor.uuid, label: line("Other", actor), checked: true }, ...others.map((other) => ({ value: other.uuid, label: line("Choice", other) }))],
+      one: true,
+    });
+    if (!answer) return null;
+    return others.find((other) => other.uuid === answer.values[0]) ?? actor;
   }
 
   static label(actor, kind) {
@@ -43,15 +80,25 @@ export default class MedicalItems {
     return kind === "patch" ? config?.enableRepairPatches === true : config?.enableStimpacks !== false;
   }
 
-  /** One use: count it, heal and say so. @returns {Promise<boolean>} whether there was one left */
-  static async apply(actor, kind) {
+  /**
+   * One use: count it, heal and say so.
+   * @param {Actor} actor
+   * @param {"stim"|"patch"} kind
+   * @param {?Actor} [healer]  who applies it, when that was asked already
+   * @returns {Promise<boolean>} whether one was used
+   */
+  static async apply(actor, kind, healer = null) {
+    if (this.used(actor, kind) >= MAX_USES) return false;
+    healer ??= await this.chooseHealer(actor, kind);
+    // read again: the question may have stood open for a while
     const used = this.used(actor, kind);
-    if (used >= MAX_USES) return false;
-    const heal = this.heals(actor, kind);
+    if (!healer || used >= MAX_USES) return false;
+    const heal = this.heals(actor, kind, healer);
+    const by = TalentAutomation.ranks(healer, SPECIALIZATION[kind]) > 0 ? ` - ${foundry.utils.escapeHTML(healer.uuid === actor.uuid ? SPECIALIZATION[kind] : `${healer.name}, ${SPECIALIZATION[kind]}`)}` : "";
     const wounds = Number(actor.system?.stats?.wounds?.value) || 0;
     ChatMessage.create({
       speaker: { alias: actor.name },
-      content: `<i>${game.i18n.localize("SWFFG.MedicalItemUse")} ${foundry.utils.escapeHTML(this.label(actor, kind))} #${used + 1} (${heal})</i>`,
+      content: `<i>${game.i18n.localize("SWFFG.MedicalItemUse")} ${foundry.utils.escapeHTML(this.label(actor, kind))} #${used + 1} (${heal})${by}</i>`,
     });
     await actor.update({ [this.usesPath(kind)]: used + 1, "system.stats.wounds.value": Math.max(wounds - heal, 0) });
     // Just To Take The Edge Off... (helpers/pc-forms.js)
@@ -71,8 +118,12 @@ export default class MedicalItems {
     if (this.used(actor, kind) >= MAX_USES) {
       return ui.notifications.info(game.i18n.format("SWFFG.MedicalItemMaxed", { name: this.label(actor, kind) }));
     }
-    if (count === 1) await item.delete();
-    else await item.update({ "system.quantity.value": count - 1 });
-    await this.apply(actor, kind);
+    const healer = await this.chooseHealer(actor, kind);
+    // read again: the question may have stood open while others were used
+    const left = Number(actor.items.get(item.id)?.system?.quantity?.value) || 0;
+    if (!healer || left <= 0 || this.used(actor, kind) >= MAX_USES) return;
+    if (left === 1) await item.delete();
+    else await item.update({ "system.quantity.value": left - 1 });
+    await this.apply(actor, kind, healer);
   }
 }

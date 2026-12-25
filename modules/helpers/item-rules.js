@@ -25,6 +25,7 @@ import { currentCombatant } from "./combat-turns.js";
 import { escapeHTML } from "./html.js";
 import ItemDamage from "./item-damage.js";
 import { characteristicDiceFields } from "../config/ffg-modifiers.js";
+import { talentRanks } from "./talent-automation.js";
 
 const int = (v) => Math.trunc(Number(v)) || 0;
 const flagsOf = (item) => item?.flags?.starwarsffg ?? {};
@@ -137,10 +138,42 @@ export default class ItemRules {
   }
 
   /** The change to the Critical rating of attacks against the actor (Cybernetic Frailty: -1, never below 1 in use). */
-  static incomingCritRating(actor) {
+  static incomingCritRating(actor, { melee = true } = {}) {
     let total = int(flagsOf(actor).incomingCritRating);
     for (const it of actor?.items ?? []) if (working(it)) total += int(flagsOf(it).incomingCritRating);
-    return total + fromEffects(actor, "incomingCritRating");
+    total += fromEffects(actor, "incomingCritRating");
+    // Center of Being without its Supreme talent is for melee attacks (helpers/talent-veterans.js)
+    if (!melee) for (const effect of actor?.effects ?? []) if (!effect.disabled && !effect.isSuppressed && flagsOf(effect).critMeleeOnly) total -= int(flagsOf(effect).incomingCritRating);
+    return total;
+  }
+
+  /**
+   * Massive: a ship's own rating (Sheet Options, written by the importer) and Reinforced Frame, a talent of whoever has it
+   * as Signature Vehicle. Read as the attack is priced, so a refunded talent is gone at once.
+   */
+  static massive(vehicle) {
+    if (vehicle?.type !== "vehicle") return 0;
+    let total = Math.max(0, int(flagsOf(vehicle).config?.massive));
+    for (const effect of vehicle.effects ?? []) {
+      const uuid = flagsOf(effect).signatureVehicle?.actorUuid;
+      const owner = uuid ? fromUuidSync(uuid, { strict: false }) : null;
+      if (owner && talentRanks(owner, "Reinforced Frame") > 0) total += 1;
+    }
+    return total;
+  }
+
+  /**
+   * The Critical rating an attack has against this target, 1 at least.
+   * @param {number} crit          the weapon's own
+   * @param {?Actor} target
+   * @param {object} [attack]
+   * @param {?string[]} [attack.options]  the talent options ticked for the roll: Exhaust Port ignores Massive
+   */
+  static critRatingAgainst(crit, target, { options = null, item = null } = {}) {
+    if (!(crit > 0)) return 0;
+    const massive = (options ?? []).includes("exhaustPort") ? 0 : this.massive(target);
+    const melee = !item || /melee|brawl|lightsaber/i.test(String(item.system?.skill?.value ?? item.system?.skill ?? ""));
+    return Math.max(1, crit + massive + this.incomingCritRating(target, { melee }));
   }
 
   /** More difficulty on Medicine checks to heal the actor (a cybernetic's Neural Static, +1 each). */

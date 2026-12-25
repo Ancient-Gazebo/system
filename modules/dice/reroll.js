@@ -10,7 +10,7 @@ import { DicePoolFFG } from "./pool.js";
  * the talents out of Apply Crit and Spend Results. What belongs to the old card alone (its Spend Results
  * record, Blast applied, the reroll markers, Caretaker's one-off reroll, a check's own Apply button) stays.
  */
-export const CARRIED_FLAGS = ["attack", "check", "finishTheFight", "talentOptions", "talentCritBonus", "exceedSpecs", "sharedMemories", "gmDestiny", "craftingCheck", "spiritualQualities", "falseTrail", "forceCheck", "forceCalm", "forceConstrain", "forceCorrupt", "signature"];
+export const CARRIED_FLAGS = ["attack", "check", "finishTheFight", "talentOptions", "talentCritBonus", "exceedSpecs", "sharedMemories", "gmDestiny", "craftingCheck", "spiritualQualities", "falseTrail", "nexusSearch", "forceCheck", "forceCalm", "forceConstrain", "forceCorrupt", "signature", "encouraged"];
 
 /**
  * The attack and talent details of a roll card, to put on its reroll's card (`flags.starwarsffg`).

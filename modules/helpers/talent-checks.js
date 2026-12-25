@@ -26,7 +26,7 @@
  *                          (Improved), allies within short range of the character get it too
  *   Multiple Opponents     Brawl / Melee while engaged with two or more enemies: a boost
  *
- * Raise the Stakes, Showboat and Transmogrify (Improved) change the result once it is rolled ({@link TalentChecks.afterEffects}):
+ * Raise the Stakes, Showboat, Devil May Care and Transmogrify (Improved) change the result once it is rolled ({@link TalentChecks.afterEffects}):
  * the stored roll is rewritten, as Eye for Detail does, and the added symbols are marked so a reroll
  * does not carry them.
  */
@@ -387,6 +387,16 @@ export default class TalentChecks {
       } else if (choice.after === "showboat") {
         add(success ? "Triumph" : "Despair", 1);
         lines.push(t(success ? "Done.ShowboatTriumph" : "Done.ShowboatDespair"));
+      } else if (choice.after === "devilMayCare") {
+        // helpers/talent-swashbuckler.js
+        const count = Math.max(0, Math.trunc(Number(choice.data?.count)) || 0);
+        if (success) add("Advantage", count);
+        lines.push(game.i18n.format(success ? "SWFFG.TalentSwashbuckler.Done.DevilMayCare" : "SWFFG.TalentSwashbuckler.Done.DevilMayCareFailed", { count }));
+      } else if (choice.after === "loom") {
+        // helpers/talent-misc.js
+        const count = Math.max(0, Math.trunc(Number(choice.data?.count)) || 0);
+        if (success) add("Advantage", count);
+        if (success && count) lines.push(game.i18n.format("SWFFG.TalentMisc.Done.Loom", { name: choice.data?.name ?? "", count }));
       } else if (choice.after === "transmogrify") {
         // "only adds the special effects of the triumph, but not the additional success"
         const triumph = this.oneSided(message);

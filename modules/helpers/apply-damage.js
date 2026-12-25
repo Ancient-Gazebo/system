@@ -788,8 +788,8 @@ export class ApplyDamage {
               const last = plainHits > 0 ? plainHit : blockedHit;
               await TalentAttacks.offerOverkill(message, { attacker, target, itemData, damage: last.unsoaked, pierce }).catch((err) => CONFIG.logger?.warn?.("ApplyDamage: Overkill failed", err));
             }
-            // Mind Bleed, Martyrdom, Return Fire! on an incapacitation (helpers/talent-reactions.js)
-            if (attacker && applied > 0) await TalentReactions.afterDamage(message, { attacker, target, applied, pool }).catch((err) => CONFIG.logger?.warn?.("ApplyDamage: talent reactions failed", err));
+            // Mind Bleed, Martyrdom, Return Fire! on an incapacitation; Don't Shoot The Messenger on any hit (helpers/talent-reactions.js)
+            if (attacker) await TalentReactions.afterDamage(message, { attacker, target, applied, pool }).catch((err) => CONFIG.logger?.warn?.("ApplyDamage: talent reactions failed", err));
             // The Harder They Fall: the Critical a hit on a vehicle or droid brings by itself
             if (attacker && applied > 0 && pool !== "strain" && SignatureRules.autoCrit(attacker, a)) {
               const { ApplyCrit } = await import("./apply-crit.js");

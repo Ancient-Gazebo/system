@@ -16,6 +16,8 @@
  *   Stronger Than Flesh, Savage Response, Return Fire!   crit card buttons (helpers/talent-attacks.js draws them).
  *   Mind Bleed, Martyrdom, Return Fire! on an incapacitation   a reactions card posted after Apply Damage. Martyrdom is a
  *                         Pilot entry too: the GM may allow it for a soaked hit, or an injury from something else.
+ *   Don't Shoot The Messenger   on the same card, for a hit that was soaked as well: 3 strain adds a despair (without its
+ *                         failure) to the attack's roll, once per encounter.
  *   Lateral Thinking      a Talent Reroll entry for the defender (helpers/talent-rerolls.js).
  * Spend Results, from an enemy's roll: Block (Improved) / Deflect (Improved) (an attack that hit the character: 3 threat, 2
  *   with Supreme, or a despair; Block hits back with a melee weapon or unarmed, Deflect sends the shot at a foe within medium
@@ -51,6 +53,7 @@ import HitTalents, { DECK, UNYIELDING } from "./hit-talents.js";
 const { DialogV2 } = foundry.applications.api;
 const REWRITE_QUERY = "starwarsffg.talentRollRewrite";
 const CARD_FLAG = "talentReactions";
+const MESSENGER = "Don't Shoot The Messenger";
 const BARREL = "Barrel Roll";
 const BARREL_STRAIN = 3;
 const SOCIAL = ["charm", "coercion", "deception", "leadership", "negotiation"];
@@ -162,7 +165,8 @@ async function pickWeapon(title, weapons) {
 /**
  * Change a stored roll's result: here when the user owns the card, else through the active GM.
  * @param {ChatMessage} message
- * @param {"testOfMettle"|"agilityMiss"} op
+ * @param {"testOfMettle"|"agilityMiss"|"messenger"} op
+ * @returns {Promise<boolean>} false when the card holds no roll to change
  */
 export async function rewriteRoll(message, op, actorUuid) {
   if (message.isOwner) return TalentReactions._rewriteLocal(message, op);
@@ -429,7 +433,11 @@ export default class TalentReactions {
     const data = JSON.parse(rolls[index]);
     const ffg = data.ffg ?? {};
     const added = [];
-    if (op === "testOfMettle") {
+    if (op === "messenger") {
+      // the despair's own failure is left out
+      ffg.despair = (Math.trunc(Number(ffg.despair)) || 0) + 1;
+      added.push({ type: "Despair", symbol: "[DE]", value: 1, negative: false, source: "talent", postRoll: true });
+    } else if (op === "testOfMettle") {
       const net = (Math.trunc(Number(ffg.success)) || 0) - (Math.trunc(Number(ffg.failure)) || 0);
       if (net >= 1) return true;
       added.push({ type: "Success", symbol: "[SU]", value: 1 - net, negative: false, source: "talent", postRoll: true });
@@ -740,12 +748,16 @@ export default class TalentReactions {
 
   /**
    * After Apply Damage: a reactions card when the target (or an ally of it) has something to answer the hit with:
-   * Mind Bleed, Martyrdom, Return Fire! on an incapacitation.
+   * Mind Bleed, Martyrdom, Return Fire! on an incapacitation. A hit the target soaked whole leaves only Don't Shoot The
+   * Messenger, which asks for a hit and not for damage.
    */
   static async afterDamage(message, { attacker, target, applied, pool }) {
-    if (!this.enabled || !attacker || !target?.actor || !(applied > 0)) return;
+    if (!this.enabled || !attacker || !target?.actor) return;
     const actor = target.actor;
     const rows = [];
+    const context = { speaker: ChatMessage.getSpeaker({ token: target.document ?? target }), sourceMessageId: message.id, attackerUuid: attacker.uuid, wounds: applied, pool };
+    if (talentRanks(actor, MESSENGER) > 0 && !(TalentUses.enabled && TalentUses.used(actor, slug(MESSENGER), "encounter"))) rows.push({ reaction: "messenger", actorUuid: actor.uuid, label: t("Card.Messenger", { name: target.name }) });
+    if (!(applied > 0)) return postReactions(rows, context);
     if (pool !== "strain" && talentRanks(actor, "Mind Bleed") > 0 && strainTrack(actor, true) === "strain") rows.push({ reaction: "mindBleed", actorUuid: actor.uuid, label: t("Card.MindBleed", { name: target.name, count: applied }) });
     if (talentRanks(actor, "Martyrdom") > 0) rows.push({ reaction: "martyrdom", actorUuid: actor.uuid, label: t("Card.Martyrdom", { name: target.name }) });
     const placeable = target.object ?? target;
@@ -756,7 +768,7 @@ export default class TalentReactions {
     }
     // the characteristics' special abilities and the characters' unique ones
     rows.push(...CharacteristicAbilities.damageRows(message, { target }), ...PcAbilities.damageRows(message, { attacker, target, applied, pool }), ...TalentMystic.damageRows(message, { target }));
-    await postReactions(rows, { speaker: ChatMessage.getSpeaker({ token: target.document ?? target }), sourceMessageId: message.id, attackerUuid: attacker.uuid, wounds: applied, pool });
+    await postReactions(rows, context);
   }
 
   /** Hide the reactions a user cannot make. Called from the system's chat render hook. */
@@ -787,6 +799,13 @@ export default class TalentReactions {
       await chargeStrain(actor, count);
       await applyToTargetActor(attacker, { type: "damage", path: "system.stats.wounds.value", delta: count });
       lines.push(t("Done.MindBleed", { name: actor.name, foe: attacker.name, count }));
+    } else if (row.reaction === "messenger") {
+      if (!(await mayUse(actor, MESSENGER, "encounter"))) return;
+      const source = game.messages.get(data.sourceMessageId);
+      if (!source || !(await rewriteRoll(source, "messenger", actor.uuid))) return ui.notifications.warn(t("Errors.NoAttack"));
+      const track = await chargeStrain(actor, 3);
+      await stampUse(actor, MESSENGER, "encounter");
+      lines.push(t(track === "wounds" ? "Done.MessengerWounds" : "Done.Messenger", { name: actor.name }));
     } else if (row.reaction === "martyrdom") {
       const line = await this._martyrdom(actor);
       if (!line) return;
@@ -1024,6 +1043,13 @@ export default class TalentReactions {
         // "until the beginning of the character's next turn": the crew member who used it, not the vessel.
         // A crew member with no combatant of their own never gets a turn, so the vessel's then stands in.
         const ownTurn = !!activeCombat()?.combatants?.some((combatant) => combatant.actor?.uuid === actor.uuid);
+        // it does not stack
+        if (marker(vehicle, RMARK.fireControl)) return;
+        // the pilot's maneuvers are the vessel's; anybody else aboard who has a turn pays with their own
+        if (ownTurn && !vehiclePilots(vehicle).includes(actor)) {
+          const { default: CharacterPilot } = await import("../apps/character-pilot.js");
+          if (!(await CharacterPilot.spendManeuver(actor))) return;
+        } else if (!(await maneuver(vehicle))) return;
         await mark(vehicle, { key: RMARK.fireControl, name: t("Marker.FireControl"), img: "icons/svg/target.svg", flags: { silhouette: 1 }, life: { untilNextTurnStart: true, turnOf: ownTurn ? actor.uuid : vehicle.uuid } });
         return panel.announce?.(vehicle, t("Done.FireControl", { vehicle: vehicle.name, name: actor.name }));
       }
@@ -1086,8 +1112,11 @@ export default class TalentReactions {
       if (!message || !actor || !user || !actor.testUserPermission?.(user, "OWNER")) throw new Error("Not allowed");
       // only a check aimed at the asking player's character
       const targets = message.flags?.starwarsffg?.attack?.targets ?? [];
-      if (!targets.some((uuid) => fromUuidSync(uuid, { strict: false })?.actor?.uuid === actor.uuid)) throw new Error("Not allowed");
-      if (!["testOfMettle", "agilityMiss"].includes(op)) throw new Error("Not allowed");
+      const aimedAt = targets.some((uuid) => fromUuidSync(uuid, { strict: false })?.actor?.uuid === actor.uuid);
+      // damage goes to whoever was selected, targeted or not: the card posted for that hit names the character
+      const asked = () => game.messages.some((card) => card.flags?.starwarsffg?.[CARD_FLAG]?.sourceMessageId === messageId && card.flags.starwarsffg[CARD_FLAG].rows?.some((row) => row.reaction === op && row.actorUuid === actor.uuid));
+      if (!aimedAt && !(op === "messenger" && asked())) throw new Error("Not allowed");
+      if (!["testOfMettle", "agilityMiss", "messenger"].includes(op)) throw new Error("Not allowed");
       return this._rewriteLocal(message, op);
     };
     if (!this.enabled) return;

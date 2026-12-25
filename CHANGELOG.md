@@ -32,6 +32,12 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.16`
+* New talent automated: **Don't Shoot The Messenger** (Propagandist, reSpecialized .64). When damage is applied to a character with it, the reaction card offers to add a despair to the attack for 3 strain, once per encounter. The failure a despair normally brings is left out. It is offered on a hit that was fully soaked as well.
+* **Fog of War** gives cover to allies within medium range for the first Force point, then long and extreme range. Before, it started at engaged.
+* **Fire Control** now costs a maneuver. The pilot pays with one of the vessel's maneuvers; anybody else aboard who has a turn of their own pays with theirs. Before, it cost nothing. It cannot be used twice while it lasts.
+* **There Is Only The Force**: its message now says that the triumph is only for a combined Force check.
+
 `6.0.15`
 * **Martial Prowess** no longer gets the boost dice of Stalker or Physical Training. Ticking it in the roll dialog still uses Athletics or Coordination, and boost dice from anything else stay. The option says how many dice are left out.
 * **Martial Prowess** works with Two-Weapon Combat: it is used on both weapons, and its 2 strain is paid for each of them (4 in all). A weapon in a Custom Arsenal costs nothing, and a weapon the talent does nothing for (Brawl) is not charged. Before, picking a second weapon after ticking it dropped the skill swap but still charged the strain. Ticking "keep for this weapon" along with it no longer saves the swapped skill on the weapon, which made it free from then on.

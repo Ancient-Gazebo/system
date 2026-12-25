@@ -904,9 +904,10 @@ export default class ForceTalents {
         return line("condemnation", { target: target.name, threat, failure, strain });
       }
       case "fogOfWar": {
-        const count = await points(t("Ask.fogOfWar"), Math.min(pips, 5), 1);
+        // medium range for the first point, then long and extreme
+        const count = await points(t("Ask.fogOfWar"), Math.min(pips, 3), 1);
         if (!count) return pips ? null : ui.notifications.warn(t("Errors.NoPoints")) && null;
-        const targets = await pick(ctx, { max: Infinity, band: BANDS[count - 1], side: "ally", self: true, area: "self", title: talent });
+        const targets = await pick(ctx, { max: Infinity, band: BANDS[count + 1], side: "ally", self: true, area: "self", title: talent });
         if (!targets) return null;
         const concealment = Math.floor(nat(ffg.advantage) / 2);
         for (const entry of targets) {

@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `6.0.15`, compatibility minimum 14 /
+(`system.json`: id `starwarsffg`, version `6.0.16`, compatibility minimum 14 /
 verified `"14.371"` — **V14 only**; V13 support was dropped in 5.0.27). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -285,7 +285,8 @@ on purpose — they are not build output to be regenerated.
     Spend Results options on a foe's roll (`talent-tr-...` ids, `tr-` automations), Apply Damage soak talents and a
     reaction card after the damage (`.ffg-talent-reaction`, capture listener), crit-card offers merged into
     talent-attacks' `_critOffers`, initiative / recovery / Medicine hooks, Lateral Thinking in Talent Reroll.
-    Martyrdom upgrades nearby allies' next check (from the card or the Pilot); Test of Mettle rewrites the attack's stored roll, a player's through the
+    Martyrdom upgrades nearby allies' next check (from the card or the Pilot); Don't Shoot The Messenger adds a despair to the
+    attack's stored roll, offered on a soaked hit too; Test of Mettle rewrites the attack's stored roll, a player's through the
     `starwarsffg.talentRollRewrite` query. Rebuke uses TalentUses' code-only "turn" period),
     `helpers/talent-mystic.js` (same toggle: the Mystic beta folios' talents, written to the Rene set's wording but found by
     name, so any set's. "tm-..." entries, markers `MMARK` ("talent-tm-..."). "Force rating" there is the UNCOMMITTED dice; a

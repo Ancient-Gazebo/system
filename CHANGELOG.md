@@ -32,6 +32,9 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.18`
+* **Burly** now lowers the encumbrance of every weapon the character carries, equipped or not. Before, only equipped weapons counted for less. Each weapon still counts for at least 1, and a weapon left behind (not carried) weighs nothing, as before.
+
 `6.0.17`
 * New talent automated: **Burly**. Each rank lowers the Cumbersome and encumbrance of a wielded weapon by 1, to a minimum of 1. Cumbersome adds that much less difficulty, for the second weapon of a Two-Weapon attack as well, and the roll dialog says so. An equipped weapon counts for less in the character's carried encumbrance; one that is only carried keeps its full weight. The weapon's own numbers do not change.
 * **Mixed Load** for Special Ammo (needs FFG Star Wars Enhancements 3.1.6). With the new box ticked on a weapon's sheet, it holds different kinds of ammo at once, such as three frag and two stun grenades, together no more than its Limited Ammo. A weapon without Limited Ammo holds everything carried of the kinds ticked.

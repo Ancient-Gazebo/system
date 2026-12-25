@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `6.0.17`, compatibility minimum 14 /
+(`system.json`: id `starwarsffg`, version `6.0.18`, compatibility minimum 14 /
 verified `"14.371"` — **V14 only**; V13 support was dropped in 5.0.27). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -243,7 +243,7 @@ on purpose — they are not build output to be regenerated.
     `helpers/talent-automation.js` (Talent Automation, its own toggle: Exploit Weakness / Design Flaw through
     `AttackModifiers.personal` (so Situational Attack Modifiers must be on; Design Flaw's advantage reaches the
     pool as `assemblePool`'s `extraAdvantage`), Iron Body's Brawl crit in `ActorFFG#prepareDerivedData`, Burly
-    (Cumbersome in `WeaponQualities.cumbersomePenalty`, the equipped weapons' weight off the carried total; never on the weapon), Master
+    (Cumbersome in `WeaponQualities.cumbersomePenalty`, the weight of weapons equipped or carried off the carried total; never on the weapon), Master
     Grenadier's Blast cost and Powerful Blast's damage in weapon-qualities / blast.js, Confidence in the fear
     check, Rapid Reaction / Eyes and Ears Everywhere in `CombatFFG#rollInitiative`. Signature Vehicle: the
     character's `flags.starwarsffg.signatureVehicle` (a vehicle uuid), chosen from the talent row's ship button,

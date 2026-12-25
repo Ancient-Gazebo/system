@@ -8,9 +8,9 @@
  *   Design Flaw        +1 advantage per rank on personal weapon attacks against droids (every target a
  *                      droid). Also through AttackModifiers.personal.
  *   Iron Body          Brawl weapons' Critical rating -1 per rank (to 1), in ActorFFG#prepareDerivedData.
- *   Burly              a wielded weapon's Cumbersome and encumbrance -1 per rank (to 1): Cumbersome where its
+ *   Burly              a weapon's Cumbersome and encumbrance -1 per rank (to 1), equipped or carried: Cumbersome where its
  *                      difficulty is worked out (WeaponQualities.cumbersomePenalty), the weight off the carried
- *                      total of whoever has the weapon equipped, in ActorFFG#prepareDerivedData. The weapon's own
+ *                      total of whoever carries the weapon, in ActorFFG#prepareDerivedData. The weapon's own
  *                      numbers never change.
  *   Master Grenadier   Blast costs 1 advantage less on Spend Results (to 1).
  *   Powerful Blast     Apply Blast deals +1 damage per rank (not on an Improvised Detonation device,
@@ -191,23 +191,24 @@ export default class TalentAutomation {
     }
   }
 
-  /** Burly: a figure of a wielded weapon (Cumbersome, encumbrance) lowered by the talent's ranks, never below 1. */
+  /** Burly: a figure of a weapon (Cumbersome, encumbrance) lowered by the talent's ranks, never below 1. */
   static burly(actor, value) {
     const ranks = value > 1 ? this.ranks(actor, TALENT.burly) : 0;
     return ranks > 0 ? Math.max(1, value - ranks) : value;
   }
 
   /**
-   * Burly: what the equipped weapons weigh less, taken off the carried total. ActorFFG#_calculateDerivedValues adds
-   * the total up before the talents are listed, so this follows it; it does nothing where no total was worked out.
+   * Burly: what the weapons weigh less, equipped or only carried, taken off the carried total.
+   * ActorFFG#_calculateDerivedValues adds the total up before the talents are listed, so this follows it; it does
+   * nothing where no total was worked out.
    */
   static _burlyWeight(actor) {
     const stats = actor.system?.stats;
     if (!Number.isFinite(stats?.encumbranceCarried) || talentRanks(actor, TALENT.burly) <= 0) return;
     let relief = 0;
     for (const item of actor.items ?? []) {
-      const equippable = item.system?.equippable;
-      if (item.type !== "weapon" || !equippable?.equipped || !equippable.carried) continue;
+      // One left behind is not in the total either
+      if (item.type !== "weapon" || !item.system?.equippable?.carried) continue;
       const weight = Number(item.system.encumbrance?.adjusted ?? item.system.encumbrance?.value) || 0;
       relief += (weight - this.burly(actor, weight)) * (Number(item.system.quantity?.value) || 0);
     }

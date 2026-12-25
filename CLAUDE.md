@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `6.0.14`, compatibility minimum 14 /
+(`system.json`: id `starwarsffg`, version `6.0.15`, compatibility minimum 14 /
 verified `"14.371"` — **V14 only**; V13 support was dropped in 5.0.27). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -223,7 +223,9 @@ on purpose — they are not build output to be regenerated.
     rebuilds the pool through the dialog's own skill / characteristic swap and adds the extra
     difficulty in `reapply`; the second weapon rides on the roll as `RollFFG#twoWeapon`, its hits are
     `secondHits` in the Spend Results record, and Apply Damage / Apply Crit ask which weapon. Paired
-    Weapons counts only on BOTH weapons; the one-handed rule is ignored at this table),
+    Weapons counts only on BOTH weapons; the one-handed rule is ignored at this table. Martial Prowess,
+    `helpers/martial-prowess.js`, is part of `TwoWeapon.plan`: it swaps the skill of each weapon and is paid for each;
+    `app._twoWeapon.before` is the primary weapon's pair WITHOUT it),
     `helpers/first-strike.js` (targets that have not acted yet: `hasActed` - a slot claimed in any
     round, nobody outside combat or outside the tracker; Quick Strike's boost and Shoot First's tick box
     ride on AttackModifiers.personal, Sorry About the Mess is `RollFFG#critReduction`, laid over every
@@ -340,7 +342,7 @@ on purpose — they are not build output to be regenerated.
     code that edits or counts the list reads the list itself. `game.ffg.hasUniqueAbility` / `game.ffg.Ingenuity` serve the
     Crafting Wizard (Knick Knacks lives there),
     `helpers/characteristic-abilities.js` (house rule: "Agility Special Ability" ... ; ONE pool of uses per characteristic per
-    session, rating - 2, in `flags.starwarsffg.characteristicUses`; options marked `once` keep a cap of their own),
+    session, rating - 2, in `flags.starwarsffg.characteristicUses`; Brawn's also once per encounter; options marked `once` keep a cap of their own),
     `helpers/pc-forms.js` (unique abilities that stay on, plus turn- and session-start ones) and `helpers/pc-abilities.js` (the
     rest: dialog options, `situation`, `mayAttack`, `spendOptions` "ua-..." automations, Apply Damage rows). Keys are "ua-..." /
     "ca-..." in the Pilot, markers "talent-ua-..." / "talent-ca-...". The table's own modifier abilities (`COMPANION`, the

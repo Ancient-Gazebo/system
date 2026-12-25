@@ -32,6 +32,11 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.15`
+* **Martial Prowess** no longer gets the boost dice of Stalker or Physical Training. Ticking it in the roll dialog still uses Athletics or Coordination, and boost dice from anything else stay. The option says how many dice are left out.
+* **Martial Prowess** works with Two-Weapon Combat: it is used on both weapons, and its 2 strain is paid for each of them (4 in all). A weapon in a Custom Arsenal costs nothing, and a weapon the talent does nothing for (Brawl) is not charged. Before, picking a second weapon after ticking it dropped the skill swap but still charged the strain. Ticking "keep for this weapon" along with it no longer saves the swapped skill on the weapon, which made it free from then on.
+* **Brawn Special Ability** can be used once per encounter. The number of uses per session has not changed. Once used, its option in the roll dialog is marked as used until the encounter ends; the GM can still tick it. The limit needs Talent Use Tracking, which is on unless it was switched off.
+
 `6.0.14`
 * Stylish Action HUD: the action menu follows how a character's sheet is organized. Attacks, equipment, gear and talents are listed in the order they were dragged into on the sheet, and tabs made there show up as headings in the menu, in the same order. The Use list of talents is grouped the same way, with unique abilities after the talents.
 

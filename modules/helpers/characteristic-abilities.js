@@ -7,7 +7,8 @@
  * Willpower's one below) keep that cap of their own on top, and a stakeout is once per place or character.
  *
  *   Brawn      a Destiny Point: boost dice equal to Brawn on a Brawn-based check (the roll dialog's Talents
- *              panel).
+ *              panel). Once per encounter (the option's `period`, stamped by Talent Use Tracking), on top of
+ *              the session's uses.
  *   Agility    three maneuvers this round (the Pilot's limit goes up, the strain is paid as usual); a
  *              Destiny Point: the attack that hit misses (once per session; on the card after Apply Damage,
  *              which gives the damage back, or from the Pilot); a Destiny Point: supersede the narration.
@@ -334,6 +335,7 @@ export default class CharacteristicAbilities {
       talent: "Brawn Special Ability",
       label: t("Roll.Brawn", { count: boost, left, max }),
       destiny: true,
+      period: "encounter",
       characteristicUse: "Brawn",
       visible: (dialog) => checkCharacteristic(dialog, actor, skill) === "Brawn",
       apply: (pool) => (pool.boost += boost),

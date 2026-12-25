@@ -18,6 +18,8 @@
  *   - Paired Weapons (attachment): on BOTH weapons, the second hit costs 1 advantage instead of 2.
  *   - Guns Blazing: with two Ranged (Light) weapons, a tick box in the roll dialog: 2 strain, charged
  *     when the roll is made, to skip the +1 difficulty.
+ *   - Martial Prowess (helpers/martial-prowess.js): used on both weapons, each paid for. The lower skill
+ *     and whether both weapons use the same one are read with it in place.
  *   - Spitfire: with two Ranged (Light) weapons, additional hits may go to other targets within range
  *     of the weapon making the hit. Apply Damage says so, and checks that range.
  *   - Guns Blazing (Improved): once per encounter, 4 advantage or a triumph for an extra hit with the
@@ -53,6 +55,7 @@ import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
 import SpecialAmmo from "../integrations/special-ammo.js";
 import WeaponAmmo from "./weapon-ammo.js";
 import { workingAttachments } from "./working-attachments.js";
+import MartialProwess, { MARTIAL_PROWESS } from "./martial-prowess.js";
 
 const SETTING = "enableTwoWeaponCombat";
 /** The Spend Results options this adds. */
@@ -171,15 +174,21 @@ export default class TwoWeapon {
    * Everything the combined check needs, for a primary and a second weapon.
    * @param {RollBuilderFFG} app
    * @param {Item} second
+   * @param {object} [options]
+   * @param {boolean} [options.prowess]  whether Martial Prowess is used; as ticked in the dialog when left out
    */
-  static plan(app, second) {
+  static plan(app, second, { prowess = MartialProwess.ticked(app) } = {}) {
     const actor = this._actor(app);
     const actorData = actor?.system ?? app?.roll?.data?.data ?? {};
     const primary = this._primary(app);
     const state = app?._twoWeapon ?? {};
     // the primary weapon as it would be rolled on its own: as the dialog had it before the second weapon
-    const p = RollProfiles.resolve(actorData, primary, state.before ?? null);
-    const s = RollProfiles.resolve(actorData, second);
+    const resolve = (weapon, before) => {
+      const target = prowess ? MartialProwess.target(actor, weapon) : null;
+      return RollProfiles.resolve(actorData, weapon, target ? { skill: target, characteristic: null } : before);
+    };
+    const p = resolve(primary, state.before ?? null);
+    const s = resolve(second, null);
     const rank = (key) => Number(actorData?.skills?.[key]?.rank) || 0;
     const value = (key) => Number(actorData?.characteristics?.[key]?.value) || 0;
     const sameSkill = Boolean(p.skill) && p.skill === s.skill;
@@ -225,6 +234,21 @@ export default class TwoWeapon {
     app.dicePool.difficulty = Math.max(0, before + plan.harder + (state.gunsBlazingApplied ? 0 : plan.increase));
     state.added = app.dicePool.difficulty - before;
     this._paint(app);
+  }
+
+  /** The skill and characteristic of the combined check, as the dialog's choices are now; null without a second weapon. */
+  static pair(app) {
+    const state = app?._twoWeapon;
+    const second = state && !state.locked ? this._actor(app)?.items?.get(state.id) : null;
+    if (!second) return null;
+    const { skill, characteristic } = this.plan(app, second);
+    return { skill, characteristic };
+  }
+
+  /** Work the combined check out again (Martial Prowess ticked or unticked). @returns {boolean} false without a second weapon */
+  static replan(app) {
+    const pair = this.pair(app);
+    return pair ? this._setProfile(app, pair) : false;
   }
 
   /** Point the dialog's skill / characteristic dropdowns at a pair and let the dialog rebuild its pool. */
@@ -331,7 +355,9 @@ export default class TwoWeapon {
     const state = app._twoWeapon;
     if (!id) {
       if (!state) return;
-      const before = state.before;
+      // Martial Prowess stays on the primary weapon
+      const prowess = MartialProwess.ticked(app) ? MartialProwess.target(this._actor(app), this._primary(app)) : null;
+      const before = prowess ? { skill: prowess, characteristic: null } : state.before;
       this._reset(app);
       app._twoWeapon = null;
       if (!this._setProfile(app, before)) app._initializeInputs($(app.element));
@@ -344,7 +370,7 @@ export default class TwoWeapon {
     app._twoWeapon = {
       id,
       // what the dialog was set to before, to go back to when the second weapon is dropped again
-      before: state?.before ?? { skill: app._profileSelection?.skill ?? null, characteristic: app._profileSelection?.characteristic ?? null },
+      before: state?.before ?? app._talentChoices?.[MARTIAL_PROWESS]?.before ?? { skill: app._profileSelection?.skill ?? null, characteristic: app._profileSelection?.characteristic ?? null },
       gunsBlazing: state?.gunsBlazing ?? false,
       added: 0,
     };

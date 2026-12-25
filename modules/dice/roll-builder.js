@@ -32,6 +32,7 @@ import DefensePrompt from "../helpers/defense-prompt.js";
 import AttackMinimum from "../helpers/attack-minimum.js";
 import AimManeuver from "../helpers/aim-maneuver.js";
 import DiceHelpers from "../helpers/dice-helpers.js";
+import MartialProwess from "../helpers/martial-prowess.js";
 
 /**
  * The per-skill dice fields Active Effects write (ActorFFG.SKILL_DICE_FIELDS, without damage), which
@@ -1072,6 +1073,8 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
     if (!this.profile?.canStore) return;
     // a two-weapon check's pair is the lower of two weapons, not something to keep on this one
     if (this._twoWeapon) return;
+    // nor is Martial Prowess's skill, which is paid for each round and goes without some of its dice
+    if (MartialProwess.ticked(this)) return;
     if (!html.find(".roll-profile-remember").is(":checked")) return;
     await RollProfiles.setOverride(this.profile.item, this._profileSelection);
   }

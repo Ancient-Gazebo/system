@@ -177,11 +177,18 @@ export default class WeaponQualities {
   static qualities(item) {
     const system = item?.system ?? {};
     const found = {};
+    const less = {};
     const visit = (mod) => {
-      if (!mod || mod.system?.showInQualities === false) return;
+      if (!mod) return;
+      const rank = Number(mod.system?.rank);
+      // one that takes some away (a Weapon Harness's Cumbersome -2) counts even where it is not listed
+      if (mod.system?.showInQualities === false && !(rank < 0)) return;
       const key = canonicalQuality(mod.name);
       if (!key) return;
-      const rank = Number(mod.system?.rank);
+      if (rank < 0) {
+        less[key] = (less[key] ?? 0) + rank;
+        return;
+      }
       const entry = (found[key] ??= { key, name: String(mod.name ?? key).replace(/<[^>]*>/g, "").trim(), rank: 0, configured: false });
       entry.rank += Number.isFinite(rank) && rank > 0 ? rank : 0;
       // A quality the GM has given modifiers of its own already does whatever it is meant to do;
@@ -196,7 +203,10 @@ export default class WeaponQualities {
       }
     }
     // An unranked quality (Auto-fire, Knockdown) stores no rank; treat its presence as rank 1.
-    for (const entry of Object.values(found)) entry.rank = Math.max(1, entry.rank);
+    for (const entry of Object.values(found)) {
+      entry.rank = Math.max(1, entry.rank) + (less[entry.key] ?? 0);
+      if (entry.rank < 1) delete found[entry.key];
+    }
     // Easily Overheated: "may not gain the Auto-Fire quality by any means" (helpers/item-rules.js)
     if (item?.flags?.starwarsffg?.noAutoFire) delete found.autofire;
     return found;

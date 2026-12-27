@@ -259,6 +259,13 @@ function missingFrom(mine, theirs) {
   });
 }
 
+/** OggDude's qualities, as letters only. */
+const NAMED_QUALITIES = new Set([
+  "accurate", "autofire", "blast", "breach", "burn", "concussive", "cortosis", "cumbersome", "defensive", "deflection", "disorient",
+  "ensnare", "guided", "inaccurate", "inferior", "ion", "knockdown", "limitedammo", "linked", "pierce", "prepare", "slowfiring",
+  "stagger", "stun", "stundamage", "stunsetting", "sunder", "superior", "tractor", "unwieldy", "vicious",
+]);
+
 /** A stored modifier in words: "Strain +4", "Athletics +1 (Skill Rank)". */
 function modifierLabel(entry) {
   const [modtype, mod, value] = entry.split("|");
@@ -279,7 +286,35 @@ function lostModifiers(desc, type, copyData, sourceData) {
     if (desc.kind === "qualities") return (Array.isArray(raw) ? raw : Object.values(raw ?? {})).flatMap((quality) => modifierList(quality?.system?.attributes));
     return [];
   };
-  return missingFrom(read(copyData), read(sourceData)).map(modifierLabel);
+  const lost = missingFrom(read(copyData), read(sourceData)).map(modifierLabel);
+  if (desc.kind !== "qualities") return lost;
+  // a quality somebody added by hand (an attachment's own "Stun 2", which OggDude's data has as text) and names written
+  // over the importer's "Unique Mod" are lost with the field too, though neither holds a modifier (6.0.21)
+  const list = (data) => {
+    const raw = rawValue(desc, type, data);
+    return (Array.isArray(raw) ? raw : Object.values(raw ?? {})).filter(Boolean);
+  };
+  const totals = (mods) => {
+    const out = new Map();
+    for (const mod of mods) {
+      const name = String(mod.name ?? "").replace(/\s*\(.*$/, "").replace(/ quality$/i, "").trim();
+      const key = name.toLowerCase().replace(/[^a-z]/g, "");
+      if (!NAMED_QUALITIES.has(key)) continue;
+      const entry = out.get(key) ?? { name, count: 0, rank: 0 };
+      out.set(key, { name: entry.name, count: entry.count + 1, rank: entry.rank + (Number(mod.system?.rank) || 0) });
+    }
+    return out;
+  };
+  const [mine, theirs] = [list(copyData), list(sourceData)];
+  const theirTotals = totals(theirs);
+  for (const [key, entry] of totals(mine)) {
+    const other = theirTotals.get(key);
+    if (other && other.count >= entry.count && Math.abs(other.rank) >= Math.abs(entry.rank)) continue;
+    lost.push(`${entry.name}${entry.rank ? ` ${entry.rank}` : ""}`);
+  }
+  const nameless = (mods) => mods.filter((mod) => /^unique mod\b/i.test(mod.name ?? "")).length;
+  if (nameless(theirs) > nameless(mine)) lost.push(game.i18n.localize("SWFFG.ImportReview.OptionNames"));
+  return lost;
 }
 
 /**

@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `6.0.20`, compatibility minimum 14 /
+(`system.json`: id `starwarsffg`, version `6.0.21`, compatibility minimum 14 /
 verified `"14.371"` — **V14 only**; V13 support was dropped in 5.0.27). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -346,7 +346,7 @@ on purpose — they are not build output to be regenerated.
     place. A three-way compare: the importer records a hash of each changed field's old value in the entry's
     `flags.starwarsffg.importPrevious`, so a copy equal to an earlier version is out of date and one equal
     to neither is customized and kept. Modifiers compare by value, never by key. The importer also keeps
-    non-default compendium images (`lost` on a compared field: working modifiers the compendium's version would take away; such a
+    non-default compendium images (`lost` on a compared field: working modifiers, named qualities and hand-written option names the compendium's version would take away; such a
     field, and every field of a copy with a name of its own, is off by default), flags the entries a run adds (`importAdded`), and skips entries the GM
     deleted from an import compendium (world setting `importDeletedEntries`, recorded by delete hooks).
     Named qualities are looked up in an Item Modifier compendium (`oggdude*mods`), which OggDude data sets

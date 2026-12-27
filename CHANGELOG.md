@@ -32,6 +32,12 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.21`
+* Review Updates also protects qualities you added to an attachment (Cortosis, Stun 2) and option names you wrote over
+  "Unique Mod 1": those parts are left as they are unless you click them, and the row says why.
+* Attachment options that take something away work that way: "Prepare -1", "Cumbersome -1" and "Inaccurate -1" were imported
+  as +1, and a Cumbersome -2 (Weapon Harness, Tripod Mount) did not lower the penalty.
+
 `6.0.20`
 * New house rule: **at most four boost dice on a check** (Configure Settings → Table Tools). Extra ones are left out as the check
   is rolled, and the roll dialog says how many. Talents and abilities that work once per encounter or once per session go over

@@ -218,6 +218,22 @@ export default class ItemAttachments {
       // a named weapon/armour quality (Accurate, Pierce, Vicious, ...). Most qualities have no
       // attribute-based effect (they are tracked by name); a few add dice/stat, applied per-rank.
       const attrs = {};
+      // "Inaccurate -1": a quality's modifiers count once per rank and never backwards, so what it takes away is its own modifier
+      if (dice && count < 0 && dice.mod === "Add Setback") {
+        out.itemmodifiers.push({
+          name: `${desc.n} ${count}`,
+          type: "itemmodifier",
+          _id: foundry.utils.randomID(),
+          system: {
+            description: `Reduces ${desc.n} by ${-count}`,
+            attributes: { [ImportHelpers.attrKey()]: { mod: "Remove Setback", modtype: dice.modtype, value: -count } },
+            type: "all",
+            rank: 1,
+            showInQualities: false,
+          },
+        });
+        return out;
+      }
       if (dice) attrs[ImportHelpers.attrKey()] = { ...dice };
       else if (stat) attrs[ImportHelpers.attrKey()] = { mod: stat.mod, modtype: stat.modtype, value: stat.sign };
       out.itemmodifiers.push({
@@ -225,7 +241,7 @@ export default class ItemAttachments {
         type: "itemmodifier",
         _id: foundry.utils.randomID(),
         system: {
-          description: ItemAttachments.renderDescriptorText(desc, count),
+          description: count < 0 ? `Reduces ${desc.n} by ${-count}` : ItemAttachments.renderDescriptorText(desc, count),
           attributes: attrs,
           type: "all",
           rank: count,
@@ -376,9 +392,11 @@ export default class ItemAttachments {
     for (const oneMod of mods) {
       counter += 1;
       try {
-        const count = Math.max(1, oneMod?.Count ? parseInt(oneMod.Count, 10) : 1);
+        // a negative Count is an option that takes some away ("Prepare -1"): one option per point, each worth -1
+        const asked = (oneMod?.Count ? parseInt(oneMod.Count, 10) : 1) || 1;
+        const count = Math.abs(asked);
         // process a single unit so each emitted option carries a value of 1
-        const unit = { ...oneMod, Count: "1" };
+        const unit = { ...oneMod, Count: asked < 0 ? "-1" : "1" };
         const built = await ItemAttachments.buildOneMod(unit, attachmentType);
         const hasAttributes = Object.keys(built.attributes).length > 0;
         // a modification of the weapon the attachment carries, not of the item it is fitted to. What defends the

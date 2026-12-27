@@ -19,12 +19,18 @@ import { OPTIONS_ID, builtInProfile, isBuiltInOption } from "../config/ffg-built
 import { skillKeyIn } from "./skill-keys.js";
 import ItemHelpers from "./item-helpers.js";
 import ImprovisedWeapons from "./improvised-weapons.js";
+import { canonicalQuality } from "./weapon-qualities.js";
 import { escapeHTML } from "./html.js";
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
 
 const FLAG = "builtIn";
 const PROFILE_FLAG = "builtInWeapon";
 const HOSTS = ["weapon", "armour"];
+/** What the options say by name, for copies imported before 6.0.20: those hold no modifier. */
+const OPTION_MODIFIERS = {
+  "remove setback +1": { modtype: "Roll Modifiers", mod: "Remove Setback", value: 1 },
+  "damage +1": { modtype: "Weapon Stat", mod: "damage", value: 1 },
+};
 const MODULE_ID = "ffg-star-wars-enhancements";
 
 const t = (key, data) => (data ? game.i18n.format(`SWFFG.BuiltInWeapon.${key}`, data) : game.i18n.localize(`SWFFG.BuiltInWeapon.${key}`));
@@ -129,10 +135,14 @@ export default class BuiltInWeapons {
         hardpoints: { value: 0 },
         price: { value: 0 },
         rarity: { value: 0 },
-        itemmodifier: installed.map((mod) => {
+        itemmodifier: installed.map((mod, index) => {
           const copy = foundry.utils.deepClone(mod);
           const own = copy.flags?.starwarsffg?.forBuiltIn?.attributes;
           if (own) copy.system.attributes = own;
+          const plain = OPTION_MODIFIERS[String(copy.name ?? "").trim().toLowerCase()];
+          if (plain && !Object.keys(copy.system.attributes ?? {}).length) copy.system.attributes = { [`attrBuiltIn${index}`]: { ...plain } };
+          // older imports marked an attachment's options as not listed, and an unlisted Limited Ammo does not count
+          if (canonicalQuality(copy.name)) copy.system.showInQualities = true;
           return copy;
         }),
       },
@@ -143,7 +153,7 @@ export default class BuiltInWeapons {
     const list = foundry.utils.deepClone(weapon._source.system.itemattachment ?? []);
     const entry = this._optionsEntry(attachment);
     const old = list.find((other) => other?._id === OPTIONS_ID);
-    const signature = (value) => JSON.stringify((value?.system?.itemmodifier ?? []).map((mod) => [mod._id, mod.name, mod.system?.rank]));
+    const signature = (value) => JSON.stringify((value?.system?.itemmodifier ?? []).map((mod) => [mod._id, mod.name, mod.system?.rank, mod.system?.showInQualities !== false, Object.keys(mod.system?.attributes ?? {}).length]));
     if (signature(old) === signature(entry)) return;
     await weapon.update({ "system.itemattachment": [...list.filter((other) => other?._id !== OPTIONS_ID), ...(entry ? [entry] : [])] });
     await ItemHelpers.createMissingModifierEffects(weapon);

@@ -131,7 +131,7 @@ export function hasFixedDamage(item) {
   return Boolean(item?.flags?.starwarsffg?.fixedDamage);
 }
 
-function canonicalQuality(name) {
+export function canonicalQuality(name) {
   const bare = bareQualityName(name);
   if (!bare) return null;
   for (const [key, aliases] of QUALITY_ALIASES) {

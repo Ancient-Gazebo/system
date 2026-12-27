@@ -32,6 +32,10 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.22`
+* Installed options of an underbarrel weapon (Limited Ammo, Remove Setback, Damage) also count when the attachment was
+  imported a while ago.
+
 `6.0.21`
 * Review Updates also protects qualities you added to an attachment (Cortosis, Stun 2) and option names you wrote over
   "Unique Mod 1": those parts are left as they are unless you click them, and the row says why.

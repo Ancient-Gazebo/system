@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `6.0.19`, compatibility minimum 14 /
+(`system.json`: id `starwarsffg`, version `6.0.20`, compatibility minimum 14 /
 verified `"14.371"` — **V14 only**; V13 support was dropped in 5.0.27). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -86,6 +86,9 @@ on purpose — they are not build output to be regenerated.
     drawing and click, each with a `run` that goes through `CharacterPilot.act` / `DiceHelpers`, so never add a second way to do something
     there. Row ids sit inside inline handlers: only letters, digits and "-%._" (`rowId`). Item and talent lists follow the sheet's order and tabs (`sheetGroups`, `underHeaders`). The module takes the slot's roller for whoever acts;
     `fixTurn`, `drawStrip` and `onEndTurn` go by the claimant, redrawn from MutationObservers since the module announces no redraw.
+    `drawPlaceButtons` (6.0.20) hangs Move / Reset over the cards, or over the action menu when nobody has a card. The cards are a row
+    everywhere (`ffg-ah-row`; `ffg-ah-centered` while nobody chose a place): dragging, resizing and saving are the module's own and measure the row as
+    drawn, so `placeRow` leaves it alone meanwhile (`HELD`) and never lets a chosen size change its shape.
     `styles/ffg-action-hud.css` is appended as a `<link>`, NOT listed in system.json: the module's styles are in a stronger CSS layer. Its
     layered `!important` rules still win over ours. What a card shows is stored once, when the module first runs in a world, and an empty list is never filled again: `fillEmptyCards` does. The module replaces its whole card layer on a refresh, so the place of the row above
     the hotbar (`placeRow`) is written as classes and variables on `#interface`, never on the layer. `apps/playing-tonight.js` (who has a card; world setting `playingTonight` `{order}`, since
@@ -144,6 +147,15 @@ on purpose — they are not build output to be regenerated.
   - **Characteristic dice modifiers** ("Characteristic Boost" ... : `characteristicDiceFields` in config/ffg-modifiers.js) write Active
     Effects on `system.characteristics.<C>.dice.<field>`, which no model declares; `ActorFFG#_applyCharacteristicDice` lays them over the
     skills after `_prepareSources`. Vehicles have no skills: a ship weapon's come in through `DiceHelpers.applySkillModifiers`.
+  - `helpers/boost-cap.js` (6.0.20, house rule `enableBoostCap`): four boosts on a check, laid over the finished pool LAST in
+    `RollBuilderFFG#_effectivePool` (after everything that adds dice) and in initiative. What goes over it (`over`): Talents panel options
+    with an encounter / session `period`, `talentCombat.boostOver`, markers whose talent says once per encounter / session, the dialog's tick
+    box. A new once-per-encounter boost that is not a panel option has to add itself to `boostOver`.
+  - `helpers/built-in-weapons.js` + `config/ffg-built-in-weapons.js` (6.0.20): the weapon an attachment carries, an ordinary weapon item flagged
+    `flags.starwarsffg.builtIn` `{host, attachment}`. The profile is `builtInWeapon` on the attachment (importer, or a weapon dropped on its
+    sheet), else the table by name. Options for that weapon (`isBuiltInOption`, flag `forBuiltIn`) are left out of the host by `workingAttachments`
+    and sit on the weapon in the entry `OPTIONS_ID`. A built-in weapon never carries another: that entry has the attachment's
+    name, and reading it as one made weapons without end.
   - **Loose attachments**: an `itemattachment` may be owned by an actor. Its effects are suppressed (`ActiveEffectFFG#isSuppressed`)
     until it is dropped on a weapon / armour sheet, which takes one off the carried stack (`ItemSheetFFG#_onDropItem`).
   - **Table tools** (each behind its own toggle in Configure Settings → Table
@@ -228,7 +240,8 @@ on purpose — they are not build output to be regenerated.
     `secondHits` in the Spend Results record, and Apply Damage / Apply Crit ask which weapon. Paired
     Weapons counts only on BOTH weapons; the one-handed rule is ignored at this table. Martial Prowess,
     `helpers/martial-prowess.js`, is part of `TwoWeapon.plan`: it swaps the skill of each weapon and is paid for each;
-    `app._twoWeapon.before` is the primary weapon's pair WITHOUT it),
+    `app._twoWeapon.before` is the primary weapon's pair WITHOUT it.
+    Since 6.0.20 the check counts as the original one: `overrides.countsAs` gives `assemblePool` the original skill's dice with the swapped skill's rank),
     `helpers/first-strike.js` (targets that have not acted yet: `hasActed` - a slot claimed in any
     round, nobody outside combat or outside the tracker; Quick Strike's boost and Shoot First's tick box
     ride on AttackModifiers.personal, Sorry About the Mess is `RollFFG#critReduction`, laid over every
@@ -284,7 +297,8 @@ on purpose — they are not build output to be regenerated.
     whose `life` is the talent's own wording: `once`, `thisRound`, `untilNextTurnStart`, `untilEndOfNextTurn` (+
     `extraTurns`, kept armed past a turn end), `untilEndOfTurn`, `rounds`, `encounter`, `session`; out of combat a
     turn / round lifetime becomes the encounter. `TalentTactics.situation` turns markers into dice extras laid on by
-    `applyExtras`; incoming upgrades may be `incomingUpgradesRanged` / `incomingUpgradesMelee`),
+    `applyExtras`; incoming upgrades may be `incomingUpgradesRanged` / `incomingUpgradesMelee`.
+    Heavy Stance: marker `TMARK.heavyStance` with `stanceRound`; `stanceCost` is read by the quality and Critical costs, `mayMove` by the Pilot),
     `helpers/talent-reactions.js` (same toggle, tier D: defender talents - "tr-..." Pilot / Vehicle Pilot entries,
     Spend Results options on a foe's roll (`talent-tr-...` ids, `tr-` automations), Apply Damage soak talents and a
     reaction card after the damage (`.ffg-talent-reaction`, capture listener), crit-card offers merged into
@@ -332,7 +346,8 @@ on purpose — they are not build output to be regenerated.
     place. A three-way compare: the importer records a hash of each changed field's old value in the entry's
     `flags.starwarsffg.importPrevious`, so a copy equal to an earlier version is out of date and one equal
     to neither is customized and kept. Modifiers compare by value, never by key. The importer also keeps
-    non-default compendium images, flags the entries a run adds (`importAdded`), and skips entries the GM
+    non-default compendium images (`lost` on a compared field: working modifiers the compendium's version would take away; such a
+    field, and every field of a copy with a name of its own, is off by default), flags the entries a run adds (`importAdded`), and skips entries the GM
     deleted from an import compendium (world setting `importDeletedEntries`, recorded by delete hooks).
     Named qualities are looked up in an Item Modifier compendium (`oggdude*mods`), which OggDude data sets
     almost never allow (ItemDescriptors.xml is not exported). A key none holds falls back on the world's own

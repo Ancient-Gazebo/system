@@ -170,6 +170,12 @@ export default class AimManeuver {
     return Math.max(0, 3 - state.held - state.count);
   }
 
+  /** The aims whose boost dice are in a check: none behind a Called Shot, and only for what an aim can be made with. */
+  static boostAims(app) {
+    const state = app?._aim;
+    return state && !app._calledShot?.value ? state.held + state.count : 0;
+  }
+
   /** Lay the choice over the pool, remembering exactly what was changed. */
   static _lay(app) {
     const state = app._aim;

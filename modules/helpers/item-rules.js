@@ -19,7 +19,7 @@
 import TalentUses from "./talent-uses.js";
 import RangeBands from "./range-bands.js";
 import AttackModifiers, { CONCEALED } from "./attack-modifiers.js";
-import { STATUS, findStatusEffect, strainTrack } from "./status-effects.js";
+import { NEXT_CHECK, STATUS, findStatusEffect, statusLabel, strainTrack } from "./status-effects.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { currentCombatant } from "./combat-turns.js";
 import { escapeHTML } from "./html.js";
@@ -411,6 +411,11 @@ export default class ItemRules {
     return (pool && layered.get(pool)) ?? null;
   }
 
+  /** What a check leaves on the next one, and which item does it: without it the status seems to come from nowhere. */
+  static _nextLine(hit, actor) {
+    return game.i18n.format("SWFFG.ItemRules.Next", { name: actor.name, item: hit.owner.name, rule: hit.entry.label ?? hit.entry.id, count: int(hit.entry.nextAmount) || 1, effect: statusLabel(NEXT_CHECK[hit.entry.next]) });
+  }
+
   /** The dialog's notice: one line per rule that added dice. */
   static decorateRollBuilder(app, html) {
     const root = html?.[0] ?? html;
@@ -423,7 +428,9 @@ export default class ItemRules {
     const ex = this.appliedTo(app._effectivePool?.());
     // a weapon's modes (Secondary Mode, Beam Mode, Shaped Charge, Rapid Heating): `flags.starwarsffg.weaponModes`
     const modes = this.modesOf(app);
-    if (!ex?.lines?.length && !offers.length && !modes.length) return;
+    // what the check leaves on the next one (Lost in Thought), said before it is rolled
+    const nexts = (actor instanceof Actor ? this.firstChecks(actor, skillKey, app.roll?.item ?? null) : []).filter((hit) => hit.entry.next).map((hit) => this._nextLine(hit, actor));
+    if (!ex?.lines?.length && !offers.length && !modes.length && !nexts.length) return;
     app._itemRulesOptional ??= new Set();
     const panel = document.createElement("div");
     panel.className = "ffg-quality-panel ffg-item-rules";
@@ -432,7 +439,7 @@ export default class ItemRules {
       const cost = int(h.entry.strain) ? ` (${game.i18n.format("SWFFG.ItemRules.StrainCost", { n: int(h.entry.strain) })})` : "";
       return `<label class="ffg-item-rules-option"><input type="checkbox" data-key="${escapeHTML(key)}" ${app._itemRulesOptional.has(key) ? "checked" : ""}/> ${escapeHTML(`${h.entry.label ?? h.entry.id} (${h.owner.name})${cost}`)}</label>`;
     }).join("");
-    const shown = (ex?.lines ?? []).filter((l) => !offers.some((h) => app._itemRulesOptional.has(`${h.owner.id}.${h.entry.id}`) && l === (h.entry.label ?? h.entry.id)));
+    const shown = [...(ex?.lines ?? []).filter((l) => !offers.some((h) => app._itemRulesOptional.has(`${h.owner.id}.${h.entry.id}`) && l === (h.entry.label ?? h.entry.id))), ...nexts];
     const modeRow = modes.length
       ? `<div class="ffg-item-rules-mode"><label>${escapeHTML(game.i18n.localize("SWFFG.ItemRules.Mode"))}</label> <select data-mode><option value="">${escapeHTML(game.i18n.localize("SWFFG.ItemRules.ModeStandard"))}</option>${modes.map((m) => `<option value="${escapeHTML(m.id)}" ${app._itemRulesMode === m.id ? "selected" : ""}>${escapeHTML(m.label)}</option>`).join("")}</select>${this._modeNote(this._mode(app))}</div>`
       : "";
@@ -474,11 +481,14 @@ export default class ItemRules {
     const rolled = builder.roll?.item ?? null;
     // the entries the check used, stamped with their period on whoever holds them
     const used = [...this.firstChecks(actor, skillKey, rolled), ...this.firstChecks(actor, skillKey, rolled, builder._itemRulesOptional ?? null).filter((h) => h.entry.optional)];
+    const lines = [];
     for (const hit of used) {
       // Finicky / Overclock: strain for using it; Lost in Thought: the next check is harder
       if (int(hit.entry.strain)) await this.strain(actor, int(hit.entry.strain));
       if (hit.entry.next) await applyToTargetActor(actor, { type: "next-check", kind: hit.entry.next, amount: int(hit.entry.nextAmount) || 1 });
+      if (hit.entry.next) lines.push(this._nextLine(hit, actor));
     }
+    const say = () => lines.length && ChatMessage.create({ speaker: message?.speaker ?? ChatMessage.getSpeaker({ actor }), whisper: message?.whisper?.map((user) => user?.id ?? user) ?? [], content: `<div class="ffg-item-rules-card">${lines.map((l) => `<p>${escapeHTML(l)}</p>`).join("")}</div>` });
     for (const hit of used) {
       if (!hit.owner?.isOwner) continue;
       if (!hit.period && hit.entry.scope !== "next") continue;
@@ -490,7 +500,7 @@ export default class ItemRules {
         await hit.owner.update({ "flags.starwarsffg.firstCheck": left });
       } else await hit.owner.update({ [`flags.starwarsffg.firstCheckUsed.${hit.entry.id}`]: hit.period });
     }
-    if (rolled?.type !== "weapon") return;
+    if (rolled?.type !== "weapon") return void (await say());
     const weapon = rolled.uuid ? await fromUuid(rolled.uuid) : null;
     const mode = this._mode(builder);
     if (mode?.selfDamage && weapon) await ItemDamage.damage(weapon, int(mode.selfDamage));
@@ -498,7 +508,6 @@ export default class ItemRules {
     const ffg = roll?.ffg ?? {};
     // net already: a Triumph's success and a Despair's failure are counted in it
     const hit = int(ffg.success) > 0;
-    const lines = [];
     if (rules.jarring && !hit) {
       await this.strain(actor, 1);
       lines.push(game.i18n.format("SWFFG.ItemRules.Jarring", { name: actor.name, item: weapon?.name ?? rolled.name }));
@@ -518,9 +527,7 @@ export default class ItemRules {
       for (const t of near) await this.strain(t.actor, 1);
       if (near.length) lines.push(game.i18n.format("SWFFG.ItemRules.BackBlast", { item: weapon?.name ?? rolled.name, names: near.map((t) => t.name).join(", ") }));
     }
-    if (lines.length) {
-      await ChatMessage.create({ speaker: message?.speaker ?? ChatMessage.getSpeaker({ actor }), content: `<div class="ffg-item-rules-card">${lines.map((l) => `<p>${escapeHTML(l)}</p>`).join("")}</div>` });
-    }
+    await say();
   }
 
   /* -------------------------------------------- */

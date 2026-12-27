@@ -474,7 +474,7 @@ export default class CharacterPilot extends ApplicationV2 {
       case "move":
         // Tactical Evasion counts the moves made this round (helpers/talent-tactics.js)
         // Ponderous and Crippling Sickness allow one per round (helpers/pc-forms.js)
-        if (!ready() || !(await PcForms.mayMove(actor)) || !(await pay())) return;
+        if (!ready() || !(await PcForms.mayMove(actor)) || !(await TalentTactics.mayMove(actor)) || !(await pay())) return;
         await TalentTactics.recordMove(actor);
         // Optical Camo costs strain to move under (helpers/pc-abilities.js)
         await PcAbilities.onMove(actor);

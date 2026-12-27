@@ -333,6 +333,8 @@ export default class TalentCombat {
       downgrade: 0,
       failure: 0,
       boost: 0,
+      // of those, the ones that may go over the limit of boost dice (helpers/boost-cap.js)
+      boostOver: 0,
       defence: 0,
       lowBlow: 0,
       hotSwap: null,

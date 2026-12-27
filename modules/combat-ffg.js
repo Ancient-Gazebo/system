@@ -10,6 +10,7 @@ import TalentReactions from "./helpers/talent-reactions.js";
 import { strainTrack } from "./helpers/status-effects.js";
 import { promptDispositionChange } from "./helpers/token-disposition.js";
 import { applyToTargetActor } from "./helpers/gm-bridge.js";
+import BoostCap from "./helpers/boost-cap.js";
 
 /**
  * Extend the base Combat entity.
@@ -548,6 +549,8 @@ export class CombatFFG extends Combat {
                     CONFIG.logger?.warn?.("Initiative talents failed", err);
                     return [];
                   });
+
+                  BoostCap.capPool(pool, c.actor, baseFormulaType);
 
                   // A RollFFG's `data` doubles as the "what was rolled" payload every downstream
                   // consumer reads: RollFFG#render puts it on the chat card, and the ffgDiceMessage

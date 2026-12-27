@@ -7,8 +7,8 @@
  *
  *   Martial Grace            Brawl attack: 2 strain, +Coordination ranks damage (once per round)
  *   Martial Prowess          Melee attack with Athletics, Ranged with Coordination: 2 strain (once per round);
- *                            the boost dice Physical Training and Stalker give those skills stay out of it, and a
- *                            two-weapon attack pays for each weapon it is used on (helpers/martial-prowess.js)
+ *                            it still counts as the original attack, and a two-weapon attack pays for each weapon it
+ *                            is used on (helpers/martial-prowess.js)
  *   Hidden Fangs             weapon attack with Skulduggery, the weapon's characteristic kept: 2 strain
  *   Cunning Persona          Charm with Cunning: 2 strain
  *   Merciful Shot            Ranged (Light / Heavy) attack: 2 strain, the damage is strain (Stun Damage),
@@ -278,8 +278,6 @@ export default class TalentOptions {
     const second = () => (app._twoWeapon && !app._twoWeapon.locked ? actor.items.get(app._twoWeapon.id) ?? null : null);
     const uses = () => [weapon, second()].map((item) => ({ item, skill: MartialProwess.target(actor, item) })).filter((use) => use.skill);
     const strain = () => uses().filter(({ item }) => !PcAbilities.inArsenal(actor, item)).length * MARTIAL_PROWESS_STRAIN;
-    /** The dice left out of a check with a skill: none when the lower skill is the other weapon's own. */
-    const lost = (skill) => (uses().some((use) => use.skill === skill) ? MartialProwess.barredBoost(actor, skill) : 0);
     const label = () => {
       const used = uses();
       const other = second();
@@ -287,14 +285,11 @@ export default class TalentOptions {
       const skill = [...new Set(used.map((use) => this._skillLabel(actor, use.skill)))].join(" / ");
       const parts = [t(cost ? "MartialProwess" : "MartialProwessFree", { strain: cost, skill })];
       if (other) parts.push(t(used.length > 1 ? "MartialProwessOnBoth" : used[0]?.item === other ? "MartialProwessOnSecond" : "MartialProwessOnPrimary"));
-      const count = lost(other ? TwoWeapon.plan(app, other, { prowess: true }).skill : used[0]?.skill);
-      if (count) parts.push(t("MartialProwessBoost", { count }));
+      parts.push(t("MartialProwessCounts", { skill: [...new Set(used.map((use) => this._skillLabel(actor, skillKeyIn(actor.system?.skills ?? {}, use.item.system?.skill?.value ?? use.item.system?.skill))))].join(" / ") }));
       return parts.join(" ");
     };
     return { key: MARTIAL_PROWESS, talent: "Martial Prowess", label, strain, period: "round", visible: () => uses().length > 0,
-      swap: () => ({ skill: MartialProwess.target(actor, weapon), characteristic: null }),
-      // laid on the pool the swap rebuilt; the dropdowns may have been moved to another skill since
-      apply: (pool) => (pool.boost = Math.max(0, pool.boost - lost(app._profileSelection?.skill))) };
+      swap: () => ({ skill: MartialProwess.target(actor, weapon), characteristic: null }) };
   }
 
   static _skillLabel(actor, key) {
@@ -611,7 +606,9 @@ export default class TalentOptions {
     if (crit.length) out.talentCritBonus = { amount: crit.reduce((sum, choice) => sum + choice.critBonus, 0), from: crit.map((choice) => choice.talent).join(", ") };
     try {
       const actor = rollerOf(app);
-      const skill = app?._profileSelection?.skill || baseSkillOf(app, actor);
+      const picked = app?._profileSelection?.skill;
+      // a check swapped by Martial Prowess is still the original attack for the talents that reroll it
+      const skill = MartialProwess.countsAs(app, picked) || picked || baseSkillOf(app, actor);
       if (skill) out.check = { skill, characteristic: app?._profileSelection?.characteristic || null };
     } catch (err) {
       // a roll with no actor or skill behind it records nothing

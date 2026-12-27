@@ -741,6 +741,7 @@ export default class SignatureRules {
       const late = vigilance ? targets.find((target) => !isPC(target.actor) && actedThisRound(target)) : null;
       if (late) {
         out.boost += 1;
+        out.boostOver = (out.boostOver ?? 0) + 1;
         out.lines.push(t("Lines.Vigilance", { effect: vigilance.name, name: late.name }));
       }
     } else {

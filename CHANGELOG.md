@@ -32,6 +32,32 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.20`
+* New house rule: **at most four boost dice on a check** (Configure Settings → Table Tools). Extra ones are left out as the check
+  is rolled, and the roll dialog says how many. Talents and abilities that work once per encounter or once per session go over
+  the cap, Dead-Eye's third aim makes it five, and a tick box in the dialog lifts it when the table says so.
+* **Underbarrel weapons**: an attachment can carry a weapon of its own. Fit an Under-Barrel Grenade Launcher, a Bayonet, a
+  Wrist Blade or any other of the books' to a weapon or armor and the character gets that weapon too, with its own ammo, attack and
+  qualities. It is worn, put away and removed with the item it is part of.
+  * To make your own, drop any weapon on the **Built-In Weapon** box in an attachment's Configuration tab.
+  * For attachments fitted earlier, the crosshairs button beside the attachment adds the weapon, or takes over one made by hand.
+* **Heavy Stance** (new wording) is a maneuver in the Character Pilot: 2 strain, an advantage on combat checks (two from the
+  next round on), and qualities and Critical Injuries against the character cost 1 more advantage. Moving asks to end it first.
+* **Martial Prowess** (new wording): the check counts as the original one, so it keeps the dice of Melee or Ranged and gets
+  nothing from what helps Athletics or Coordination.
+* Action HUD: **Move / Resize** and **Reset** buttons over the cards or the action menu, for players too, and a Reset Action HUD button in Configure
+  Settings for a HUD that has gone off the screen.
+* Action HUD, Datapad theme: the party cards **stay in a row wherever they are moved** (they used to fall into a column), and the cards and the action menu
+  can be **resized** by dragging a corner in the layout editor. The editor starts from where the row stands, a row saved on a larger screen is pushed
+  back into view, and Reset puts the size back as well.
+* An item that puts a status on the next check, such as a crafted tool's Lost in Thought flaw, now says so by name in the
+  roll dialog and in the chat.
+* Long talent names in trees are no longer cut off.
+* Attachments from an OggDude import work better: modifiers that did nothing now apply (Defensive and Deflection, encumbrance,
+  strain and vehicle armor among them), and two options alike both count.
+* Review Updates no longer takes your own changes away so easily: when a ticked copy would lose working modifiers, or has
+  a name of its own, those parts are left as they are unless you click them, and the row says why.
+
 `6.0.19`
 * New talents automated: the **Swashbuckler** beta's.
   * **Versatile Fighter**: with a second weapon of another skill chosen in the roll dialog, a tick box pays 2 strain to skip

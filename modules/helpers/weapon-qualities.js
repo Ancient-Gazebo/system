@@ -411,6 +411,12 @@ export default class WeaponQualities {
         advantage = Math.max(1, advantage + itemDelta);
         description += ` ${game.i18n.format("SWFFG.ItemRules.Cost", { delta: itemDelta > 0 ? `+${itemDelta}` : String(itemDelta) })}`;
       }
+      // the target stands in Heavy Stance (helpers/talent-tactics.js)
+      const stance = TalentTactics.stanceCost(targetActor);
+      if (stance) {
+        advantage += stance;
+        description += ` ${game.i18n.localize("SWFFG.TalentTactics.StanceCost")}`;
+      }
 
       const ranked = quality.rank > 1 || ["blast", "burn", "concussive", "disorient", "ensnare", "linked", "stun", "guided"].includes(key);
       options.push({

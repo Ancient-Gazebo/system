@@ -766,6 +766,7 @@ export default class ForceEffects {
       if (seen.has(once)) return;
       seen.add(once);
       for (const [field, value] of Object.entries(entry.add ?? {})) out[field] = (Number(out[field]) || 0) + (Number(value) || 0);
+      if (entry.add?.boost > 0 && flagsOf(effect).signatureFx) out.boostOver = (Number(out.boostOver) || 0) + Number(entry.add.boost);
       if (entry.floor !== undefined) out.difficultyFloor = Math.max(out.difficultyFloor ?? 0, nat(entry.floor));
       if (entry.cap !== undefined) out.difficultyCap = Math.min(out.difficultyCap ?? Infinity, nat(entry.cap));
       if (entry.surplus) out.forceSurplus = true;

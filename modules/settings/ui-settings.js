@@ -230,6 +230,7 @@ export class toolsSettings extends ffgSettings {
       "starwarsffg.rangeBandExtreme",
       "starwarsffg.enableAttackModifiers",
       "starwarsffg.enableAttackMinimum",
+      "starwarsffg.enableBoostCap",
       "starwarsffg.enableTwoWeaponCombat",
       "starwarsffg.enableShipSilhouetteDifficulty",
       "starwarsffg.enableForcePoints",

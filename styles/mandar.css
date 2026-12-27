@@ -1296,6 +1296,8 @@ img {
 }
 
 .starwarsffg .talent-grid .talent-background .talent-header div.talent-name {
+  /* the name is a "talent-modifiers" too, which pins the icon at the foot of the box: pinned, a second line stuck out of the header's top */
+  position: static;
   flex: 1 1 0;
   min-width: 0;
   height: auto;

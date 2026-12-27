@@ -9,8 +9,12 @@
  * needs no bookkeeping, and the stored list is never changed (item sheets write it back on save).
  *
  * Anything that reads what attachments DO goes through `workingAttachments`; code that edits the list,
- * or counts its hard points, reads `system.itemattachment` itself. No imports: item preparation uses it.
+ * or counts its hard points, reads `system.itemattachment` itself. Imports only plain data: item preparation uses it.
+ *
+ * A modification for the weapon an attachment carries (helpers/built-in-weapons.js) is not the host's: left out too.
  */
+import { isBuiltInOption } from "../config/ffg-built-in-weapons.js";
+
 export const INGENUITY_FLAG = "ingenuity";
 
 const int = (value) => Math.trunc(Number(value)) || 0;
@@ -65,6 +69,9 @@ export function idleAttachments(item, attachments = item?.system?.itemattachment
   return idle;
 }
 
+const hasBuiltInOption = (attachment) =>
+  Array.isArray(attachment?.system?.itemmodifier) && attachment.system.itemmodifier.some((mod) => isBuiltInOption(attachment, mod));
+
 /**
  * The attachments that work for the item's holder: all of them, unless the item carries someone else's
  * extra hard points.
@@ -75,7 +82,11 @@ export function idleAttachments(item, attachments = item?.system?.itemattachment
 export function workingAttachments(item, attachments = item?.system?.itemattachment) {
   if (!Array.isArray(attachments)) return [];
   const idle = idleAttachments(item, attachments);
-  return idle.length ? attachments.filter((attachment) => !idle.includes(attachment)) : attachments;
+  const working = idle.length ? attachments.filter((attachment) => !idle.includes(attachment)) : attachments;
+  if (!working.some(hasBuiltInOption)) return working;
+  return working.map((attachment) => (hasBuiltInOption(attachment)
+    ? { ...attachment, system: { ...attachment.system, itemmodifier: attachment.system.itemmodifier.filter((mod) => !isBuiltInOption(attachment, mod)) } }
+    : attachment));
 }
 
 /** @returns {boolean} whether an item's Active Effect belongs to one of its idle attachments */

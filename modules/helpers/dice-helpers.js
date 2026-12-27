@@ -133,7 +133,13 @@ export default class DiceHelpers {
     attacker = null,
   }) {
     const profile = RollProfiles.resolve(actorData, item, overrides, baseSkillKey);
-    const skill = actorData?.skills?.[profile.skill] ?? (await this.buildFallbackSkill(actorData, profile.skill));
+    let skill = actorData?.skills?.[profile.skill] ?? (await this.buildFallbackSkill(actorData, profile.skill));
+    // Martial Prowess: the swapped skill's rank and characteristic with the original skill's dice (helpers/martial-prowess.js)
+    const original = overrides?.countsAs ? actorData?.skills?.[overrides.countsAs] : null;
+    if (original) {
+      skill = { ...original, rank: skill.rank, characteristic: skill.characteristic, label: skill.label };
+      profile.countsAs = overrides.countsAs;
+    }
     const characteristic = actorData?.characteristics?.[profile.characteristic] ?? { value: 0 };
     // getWeaponStatus/getDefenseDice/getModifiers all key off `type`; a plain skill row has no item.
     const itemData = item ?? { type: "skill" };
@@ -168,7 +174,7 @@ export default class DiceHelpers {
 
     dicePool = new DicePoolFFG(await this.getModifiers(dicePool, itemData));
     // the loaded special ammo's skill-scoped modifiers (its pool modifiers came with getModifiers)
-    dicePool = SpecialAmmo.applySkills(dicePool, profile.skill, item, (pool, skillName, carrier) => this.applySkillModifiers(pool, skillName, carrier, skill?.characteristic ?? null));
+    dicePool = SpecialAmmo.applySkills(dicePool, profile.countsAs ?? profile.skill, item, (pool, skillName, carrier) => this.applySkillModifiers(pool, skillName, carrier, skill?.characteristic ?? null));
     // an improvised weapon's automatic threat (helpers/improvised-weapons.js), re-derived with the pool
     if (ImprovisedWeapons.addsThreat(item)) dicePool.threat += 1;
     // automatic advantage from the situation (Design Flaw against droids, helpers/talent-automation.js)

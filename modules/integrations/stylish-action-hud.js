@@ -12,6 +12,7 @@
  *   turn     the module takes the initiative slot's roller for whoever acts. The lit card, the End Turn button and
  *            the strip under the menu go by who claimed the slot (helpers/combat-turns.js)
  *   place    with the Datapad theme, the cards stand in a row above the hotbar until somebody moves them (`placeRow`)
+ *            and the Move / Reset buttons over them (`drawPlaceButtons`; also a button in Configure Settings)
  *   theme    "Datapad" (styles/ffg-action-hud.css), chosen in the module's settings or in Playing Tonight
  *
  * A soft dependency: without the module none of the hooks fire and nothing below runs.
@@ -823,7 +824,6 @@ const LEFT_COLUMN = 230;
 const SMALLEST_FIT = 0.6;
 /** Cards give up width before the row is made smaller; under NARROW they drop the bars' names and part of the picture. */
 const CARD = { widest: 300, narrow: 250, least: 200 };
-let centered = false;
 
 /** What this user moved: kept by the module per world, in older versions for all worlds together. */
 function ownPositions() {
@@ -848,20 +848,102 @@ function isModuleMenuPlace(pos) {
   return pos.anchorX === "right" && pos.anchorY === "bottom" && Math.round(pos.offsetX) === MENU_PLACE.offsetX && Number(pos.offsetY) <= MENU_PLACE.highest;
 }
 
-/** Forget where the cards and the action menu were moved to: this user's own places and, for a GM, the world's. */
+const sized = (value) => value != null && Number(value) !== 1;
+
+/** Forget where the cards and the action menu were moved to and their size: this user's own and, for a GM, the world's. */
 async function resetPlace() {
   const store = game.settings.get(HUD_ID, "worldPersonal") ?? {};
   const { sound, ...positions } = foundry.utils.deepClone(ownPositions());
-  if (positions.global) delete positions.global.pos;
-  delete positions.actionMenuPos;
+  if (positions.global) for (const key of ["pos", "scale"]) delete positions.global[key];
+  for (const key of ["actionMenuPos", "actionMenuScale"]) delete positions[key];
   await game.settings.set(HUD_ID, "worldPersonal", { ...store, [game.world.id]: { ...store[game.world.id], clientPositions: positions } });
   if (game.user.isGM) {
     const config = foundry.utils.deepClone(game.settings.get(HUD_ID, "configuration"));
-    if (!isModulePlace(config.globalPos) || !isModuleMenuPlace(config.actionMenuPos)) {
+    if (!isModulePlace(config.globalPos) || !isModuleMenuPlace(config.actionMenuPos) || sized(config.globalScale) || sized(config.actionMenuScale)) {
       config.globalPos = { ...MODULE_PLACE, unit: "px" };
+      config.globalScale = config.actionMenuScale = 1;
       delete config.actionMenuPos;
       await game.settings.set(HUD_ID, "configuration", config);
     }
+  }
+}
+
+/** Whether a place of the cards is ours to put back: the row of the Datapad theme. */
+function placeIsOurs() {
+  const config = game.settings.get(HUD_ID, "configuration") ?? {};
+  return config.theme === THEME && (config.layoutMode ?? "stack") === "stack" && !document.querySelector("#ib-hud-layer.sah-mirrored");
+}
+
+/** Put the HUD back and have the module draw it there. */
+async function resetHud() {
+  await resetPlace();
+  const hud = window.stylishActionHUD;
+  hud?.layoutManager?.toggleEditMode?.(false);
+  hud?.refresh?.();
+  window.StylishAction?.refresh?.();
+  ui.notifications.info(game.i18n.localize(`${L}.PlaceReset`));
+}
+
+/** Configure Settings: the way back for a HUD that was dragged somewhere it cannot be reached. */
+class ResetHudPlace extends foundry.applications.api.ApplicationV2 {
+  async render() {
+    await guarded(resetHud);
+    return this;
+  }
+}
+
+/**
+ * Two small buttons over the cards, for every player: Move opens the module's own layout editor, Reset puts everything
+ * back. They stand on #interface, beside the module's layer, and show up when the pointer is on the cards - or on the
+ * action menu, when nobody has a card.
+ */
+function drawPlaceButtons() {
+  const frame = document.getElementById("interface");
+  const cards = document.getElementById("ib-hud-layer");
+  const layer = cards?.offsetWidth && cards.offsetHeight ? cards : document.getElementById("ib-action-root");
+  let box = document.getElementById("ffg-ah-place");
+  const config = game.settings.get(HUD_ID, "configuration") ?? {};
+  const rect = layer?.getBoundingClientRect();
+  if (!frame || !rect?.width || !rect.height || document.getElementById("ib-layout-control") || cards?.matches(".edit-mode, .overlay-mode") || config.theme !== THEME) return box?.remove();
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "ffg-ah-place";
+    for (const [action, icon, key] of [["move", "fa-solid fa-up-down-left-right", "Move"], ["reset", "fa-solid fa-rotate-left", "ResetPlace"]]) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.place = action;
+      button.dataset.tooltip = game.i18n.localize(`${L}.${key}Hint`);
+      button.innerHTML = `<i class="${icon}"></i> ${escapeHTML(game.i18n.localize(`${L}.${key}`))}`;
+      button.addEventListener("click", () => guarded(async () => {
+        if (action === "reset") await resetHud();
+        else window.stylishActionHUD.toggleEditMode(true);
+        touchUp();
+      }));
+      box.append(button);
+    }
+    frame.append(box);
+  }
+  const own = ownPositions();
+  const world = game.user.isGM ? config : {};
+  const moved =
+    !isModulePlace(own.global?.pos ?? world.globalPos) || !isModuleMenuPlace(own.actionMenuPos ?? world.actionMenuPos) ||
+    sized(own.global?.scale ?? world.globalScale) || sized(own.actionMenuScale ?? world.actionMenuScale);
+  box.querySelector("[data-place=move]").hidden = !game.user.isGM && !!config.layoutLocked;
+  box.querySelector("[data-place=reset]").hidden = !moved || !placeIsOurs();
+  // over the cards, or under them where they stand at the top of the screen
+  // (the action menu's name plate stands out over its own box)
+  const top = Math.min(rect.top, layer.querySelector(".ib-identity-header")?.getBoundingClientRect().top ?? rect.top);
+  const above = top > 40;
+  box.style.left = `${Math.round(Math.max(4, Math.min(rect.left, window.innerWidth - 220)))}px`;
+  box.style.top = above ? "auto" : `${Math.round(rect.bottom + 2)}px`;
+  box.style.bottom = above ? `${Math.round(window.innerHeight - top + 2)}px` : "auto";
+  if (!layer._ffgPlace) {
+    layer._ffgPlace = true;
+    layer.addEventListener("pointerenter", () => {
+      drawPlaceButtons(); // where it stands now
+      document.getElementById("ffg-ah-place")?.classList.add("shown");
+    });
+    layer.addEventListener("pointerleave", () => setTimeout(() => document.getElementById("ffg-ah-place")?.classList.remove("shown"), 1200));
   }
 }
 
@@ -869,8 +951,7 @@ async function resetPlace() {
 function addResetButton() {
   const cancel = document.getElementById("ib-cancel-layout");
   if (!cancel || document.getElementById("ffg-ah-reset-layout")) return;
-  const config = game.settings.get(HUD_ID, "configuration") ?? {};
-  if (config.theme !== THEME || (config.layoutMode ?? "stack") !== "stack" || document.querySelector("#ib-hud-layer.sah-mirrored")) return;
+  if (!placeIsOurs()) return;
   const button = document.createElement("button");
   button.type = "button";
   button.id = "ffg-ah-reset-layout";
@@ -880,35 +961,35 @@ function addResetButton() {
   button.addEventListener("click", (event) => {
     event.preventDefault();
     button.disabled = true;
-    guarded(async () => {
-      await resetPlace();
-      window.stylishActionHUD.layoutManager.toggleEditMode(false);
-      window.stylishActionHUD.refresh();
-      window.StylishAction?.refresh();
-      ui.notifications.info(game.i18n.localize(`${L}.PlaceReset`));
-    }).finally(() => (button.disabled = false));
+    guarded(resetHud).finally(() => (button.disabled = false));
   });
   cancel.after(button);
 }
 
+/** What the module holds while the row is dragged or resized: it measures the row, which must not change under it. */
+const HELD = ".is-party-dragging, .is-party-resizing, .ui-draggable-dragging";
+
 /**
- * The module puts its cards in a column at the bottom left, over the players list and the destiny points, and can only
- * hold them to a corner. With the Datapad theme they stand in a row above the hotbar instead, and the action menu above
- * the row where the two would meet. Only while nobody chose a place: a GM's or the user's own is kept.
+ * The module puts its cards in a column at the bottom left, over the players list and the destiny points. With the
+ * Datapad theme they stand in a row wherever they are: above the hotbar while nobody chose a place, else where the GM
+ * or the user put them (the module's own dragging, resizing and saving, which go by the row as it is drawn). The action
+ * menu stands above the row where the two would meet.
  *
  * The place is written on #interface, not on the module's elements, which it draws anew: a new layer is born in place.
  */
 function placeRow() {
   const frame = document.getElementById("interface");
   const layer = document.getElementById("ib-hud-layer");
-  if (!frame) return;
+  if (!frame || layer?.matches(HELD)) return;
   const config = game.settings.get(HUD_ID, "configuration") ?? {};
   const own = ownPositions();
-  const unmoved = isModulePlace(own.global?.pos ?? config.globalPos);
-  centered =
-    config.theme === THEME && (config.layoutMode ?? "stack") === "stack" && unmoved && !layer?.matches(".sah-mirrored, .overlay-mode");
+  const inRow = config.theme === THEME && (config.layoutMode ?? "stack") === "stack" && !layer?.matches(".sah-mirrored, .overlay-mode");
+  const centered = inRow && isModulePlace(own.global?.pos ?? config.globalPos);
+  frame.classList.toggle("ffg-ah-row", inRow);
   frame.classList.toggle("ffg-ah-centered", centered);
-  if (!centered || !layer) return void frame.classList.remove("ffg-ah-raised", "ffg-ah-narrow");
+  if (!inRow || !layer) return void frame.classList.remove("ffg-ah-raised", "ffg-ah-narrow");
+  // moved or resized in the layout editor and not saved yet: as the user left it
+  if (layer.matches(".was-dragged, .was-resized")) return;
 
   const bar = document.getElementById("hotbar")?.getBoundingClientRect();
   const barShown = !!bar?.height && bar.top > window.innerHeight / 2;
@@ -919,32 +1000,52 @@ function placeRow() {
   const right = Math.min(window.innerWidth, ...edges.map((rect) => rect.left)) - 10;
   const room = Math.max(260, right - LEFT_COLUMN);
 
-  const scale = Number.parseFloat(layer.style.getPropertyValue("--global-scale")) || 1;
-  const gap = Number.parseFloat(layer.style.getPropertyValue("--hud-gap")) || 0;
+  const number = (name) => Number.parseFloat(layer.style.getPropertyValue(name));
+  const scale = number("--global-scale") || 1;
+  // A size somebody chose must not change the shape of the row, or it would jump once it is saved: cards are fitted as
+  // if it were 1, and a row made too large for the screen wraps. The row above the hotbar is fitted to its room.
+  const fitted = centered ? scale : number("--hud-auto-scale") || scale;
+  const gap = number("--hud-gap") || 0;
   const set = (name, value) => frame.style.setProperty(`--ffg-ah-${name}`, value);
   const cards = [...layer.querySelectorAll(":scope > .ib-card")].filter((card) => card.offsetWidth);
-  const each = Math.floor((room / scale - gap * (cards.length - 1)) / Math.max(1, cards.length));
+  const each = Math.floor((room / fitted - gap * (cards.length - 1)) / Math.max(1, cards.length));
   const width = Math.max(CARD.least, Math.min(CARD.widest, each));
   set("card", `${width}px`);
   frame.classList.toggle("ffg-ah-narrow", width < CARD.narrow);
   // measured, since a card may have a width or a scale of its own
-  const wide = scale * (cards.reduce((sum, card) => sum + card.offsetWidth, 0) + gap * Math.max(0, cards.length - 1));
+  const wide = fitted * (cards.reduce((sum, card) => sum + card.offsetWidth, 0) + gap * Math.max(0, cards.length - 1));
   // a crowd too large for one readable row makes two
   const fit = wide <= room ? 1 : room / wide >= SMALLEST_FIT ? (room - 2) / wide : 0.8;
+  set("fit", fit.toFixed(3));
+  // the crowd's two rows keep their shape wherever they are put
+  const most = centered ? room : Math.min(right + 10, fit === 0.8 ? (room * scale) / fitted : right + 10);
+  set("room", `${Math.ceil(most / (scale * fit))}px`);
   // in the middle, or as near to it as the row has room
   const half = Math.min(wide, room) / 2;
   const x = Math.max(LEFT_COLUMN + half, Math.min(middle, right - half));
   set("x", `${Math.round(x)}px`);
   set("bottom", `${Math.round(bottom)}px`);
-  set("fit", fit.toFixed(3));
-  set("room", `${Math.floor(room / (scale * fit))}px`);
+
+  // a place saved for fewer cards or on a larger screen: pushed back onto this one
+  set("dx", "0px");
+  set("dy", "0px");
+  let row = layer.getBoundingClientRect();
+  if (centered && layer.classList.contains("edit-mode")) {
+    // the editor starts from the module's corner: start from where the row stood instead
+    layer.style.left = `${Math.round(x - row.width / 2)}px`;
+    layer.style.bottom = `${Math.round(bottom)}px`;
+  } else if (!centered && row.width) {
+    set("dx", `${Math.round(Math.max(-row.left, Math.min(0, right + 10 - row.right)))}px`);
+    set("dy", `${Math.round(Math.max(-row.top, Math.min(0, window.innerHeight - row.bottom)))}px`);
+  }
+  row = layer.getBoundingClientRect();
 
   // the action menu: above the row, unless it stands clear of it or was given a place
-  const row = layer.getBoundingClientRect();
   const menu = document.getElementById("ib-action-root")?.getBoundingClientRect();
   const meets = !!cards.length && (!menu?.width || (menu.left < row.right + 8 && menu.right > row.left - 8));
-  set("menu", `${Math.round(bottom + row.height + 24)}px`);
-  frame.classList.toggle("ffg-ah-raised", meets && isModuleMenuPlace(own.actionMenuPos ?? config.actionMenuPos));
+  const below = centered || row.top > window.innerHeight / 2;
+  set("menu", `${Math.round((centered ? bottom + row.height : window.innerHeight - row.top) + 24)}px`);
+  frame.classList.toggle("ffg-ah-raised", meets && below && isModuleMenuPlace(own.actionMenuPos ?? config.actionMenuPos));
 }
 
 let queued = false;
@@ -959,6 +1060,7 @@ function touchUp() {
       drawThresholds();
       drawStrip();
       placeRow();
+      drawPlaceButtons();
     } catch (err) {
       CONFIG.logger?.warn?.("Action HUD: could not bring the turn up to date", err);
     }
@@ -979,6 +1081,8 @@ function watch() {
       const added = records.flatMap((record) => [...record.addedNodes].map((node) => node.id));
       if (added.some((id) => ROOTS.includes(id))) touchUp();
       if (added.includes("ib-layout-control")) addResetButton();
+      // the editor opened or closed
+      if (records.some((record) => [...record.addedNodes, ...record.removedNodes].some((node) => node.id === "ib-layout-control"))) touchUp();
     }).observe(parent, { childList: true });
   }
   for (const id of ROOTS) {
@@ -1022,6 +1126,15 @@ export function registerStylishActionHud() {
   link.href = foundry.utils.getRoute("systems/starwarsffg/styles/ffg-action-hud.css");
   document.head.append(link);
 
+  game.settings.registerMenu("starwarsffg", "resetActionHud", {
+    name: `${L}.Menu.Name`,
+    label: `${L}.Menu.Label`,
+    hint: `${L}.Menu.Hint`,
+    icon: "fa-solid fa-rotate-left",
+    type: ResetHudPlace,
+    restricted: false,
+  });
+
   Hooks.on(`${HUD_ID}.registerThemes`, (themes) => {
     if (themes) themes[THEME] = themeData();
   });
@@ -1038,6 +1151,10 @@ export function registerStylishActionHud() {
   Hooks.once("ready", () => {
     document.addEventListener("click", onEndTurn, { capture: true });
     for (const hook of ["updateCombat", "deleteCombat", "combatStart", "createCombatant", "deleteCombatant", "updateActor", "controlToken", "canvasReady", `${HUD_ID}.modifyActionMenuCategories`]) Hooks.on(hook, touchUp);
+    // a player's own place is a setting of their browser
+    Hooks.on("clientSettingChanged", (key) => {
+      if (String(key).startsWith(`${HUD_ID}.`)) setTimeout(touchUp, 300);
+    });
     Hooks.on("updateSetting", (setting) => {
       if (String(setting.key).startsWith(`${HUD_ID}.`)) setTimeout(touchUp, 300);
     });

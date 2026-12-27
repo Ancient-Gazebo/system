@@ -30,6 +30,7 @@ import { rollSpeaker } from "../helpers/roll-speaker.js";
 import WeaponAmmo from "../helpers/weapon-ammo.js";
 import DefensePrompt from "../helpers/defense-prompt.js";
 import AttackMinimum from "../helpers/attack-minimum.js";
+import BoostCap from "../helpers/boost-cap.js";
 import WeaponTiming from "../helpers/weapon-timing.js";
 import AimManeuver from "../helpers/aim-maneuver.js";
 import DiceHelpers from "../helpers/dice-helpers.js";
@@ -130,6 +131,8 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
     this._talentSent = TalentOptions.fromSent(rollOptions?.talentOptions);
     /** Aims taken by whoever sent this pool, likewise (helpers/aim-maneuver.js). */
     AimManeuver.receive(this, rollOptions?.aim);
+    /** How many of a sent pool's boost dice may go over the limit (helpers/boost-cap.js); undefined for a pool made here. */
+    this._boostOverSent = rollOptions?.boostOver;
     // the talents around the check, read when the dialog opened (helpers/talent-combat.js)
     this.talentCombat = rollOptions?.talentCombat ?? null;
     this.adversaryRanks = RollBuilderFFG._computeAdversaryRanks();
@@ -563,6 +566,7 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       // updates) -- keeps the executed roll consistent with the on-screen preview.
       // Dice passed on to the next character are laid over it once they are claimed, further down.
       let rollPool = this._effectivePool({ passed: false });
+      const mostBoosts = BoostCap.most(this);
       // what goes to a player the pool is sent to: their own dialog lays the roller's Flyn's Echo (and
       // passed-on dice) over it
       const sendablePool = this._effectivePool({ echo: false, passed: false });
@@ -658,6 +662,7 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
               talentOptions: TalentOptions.sendable(this),
               // and so are the aims
               aim: AimManeuver.sendable(this),
+              boostOver: BoostCap.sendable(this),
             },
           },
         };
@@ -704,7 +709,7 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
 
       try {
         // dice passed on to the next character to roll: claimed now, so nobody else uses them too
-        rollPool = await PassedDice.useOn(this, rollPool);
+        rollPool = BoostCap.layer(this, await PassedDice.useOn(this, rollPool), mostBoosts);
       } catch (error) {
         CONFIG.logger.warn("Could not claim the passed-on dice", error);
       }
@@ -980,6 +985,7 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       improvisedAck: flags.improvisedAck,
       talentOptions: flags.talentOptions,
       aim: flags.aim,
+      boostOver: Math.max(0, Math.trunc(Number(flags.boostOver)) || 0),
     }).render(true);
   }
 
@@ -1026,14 +1032,15 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       };
       let rolled;
       try {
-        rolled = await this.profile.rebuild(this._profileSelection);
+        const countsAs = MartialProwess.countsAs(this, this._profileSelection.skill);
+        rolled = await this.profile.rebuild(countsAs ? { ...this._profileSelection, countsAs } : this._profileSelection);
       } catch (err) {
         CONFIG.logger?.warn?.("Failed to rebuild the dice pool for the selected skill/characteristic", err);
         return;
       }
       this.dicePool = adjustRollPool(rolled.dicePool, { actor: this.roll.data?.document, item: this.roll.item });
       // the rebuilt pool holds the new skill's dice as they are now
-      this._statusSkill = rolled.profile?.skill ?? this._statusSkill;
+      this._statusSkill = rolled.profile?.countsAs ?? rolled.profile?.skill ?? this._statusSkill;
       this._skillDice = this._readSkillDice();
       // Declared Auto-fire is a choice made in this dialog, not part of the assembled pool, so the
       // rebuild has just dropped its difficulty die.
@@ -1099,6 +1106,7 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
     // the die an attack always has is not in the edited pool, but its box counts it, so clicks go on from there
     const short = AttackMinimum.short(this.dicePool);
     AttackMinimum.paint(poolDiv, short);
+    BoostCap.paint(this, poolDiv, this._boostsWanted, Math.max(0, Number(pool.boost) || 0));
     const box = html.find('.pool-value input[name="difficulty"]')[0];
     if (box) box.value = short ? this.dicePool.minDifficulty : this.dicePool.difficulty;
     this._updateSimulationPreview(pool);
@@ -1195,7 +1203,9 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       pool.source = source;
       pool.difficulty = pool.minDifficulty - pool.challenge;
     }
-    return pool;
+    this._boostsWanted = Math.max(0, Number(pool.boost) || 0);
+    // no more boost dice than a check may have (helpers/boost-cap.js)
+    return BoostCap.layer(this, pool);
   }
 
   /** Note on the pool whether this is an attack that needs a difficulty die: the targets may have changed. */

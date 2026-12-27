@@ -249,6 +249,39 @@ function modifierList(attrs) {
     .sort();
 }
 
+/** The modifiers in `mine` that `theirs` does not have, one of each at a time. */
+function missingFrom(mine, theirs) {
+  const left = [...theirs];
+  return mine.filter((entry) => {
+    const at = left.indexOf(entry);
+    if (at >= 0) left.splice(at, 1);
+    return at < 0;
+  });
+}
+
+/** A stored modifier in words: "Strain +4", "Athletics +1 (Skill Rank)". */
+function modifierLabel(entry) {
+  const [modtype, mod, value] = entry.split("|");
+  const number = Number(value);
+  const plain = ["Stat", "Weapon Stat", "Armor Stat", "Vehicle Stat", "Roll Modifiers", "Result Modifiers", "Dice Modifiers"].includes(modtype);
+  return `${mod}${Number.isFinite(number) ? ` ${number > 0 ? "+" : ""}${number}` : ""}${plain ? "" : ` (${modtype})`}`;
+}
+
+/**
+ * The working modifiers a copy has and the compendium's version of the same field does not, in words. OggDude's data
+ * leaves some as text only and an importer cannot always translate one, so "the compendium's version" of a field the
+ * GM filled in by hand took them away without a word (attachments, 6.0.19).
+ */
+function lostModifiers(desc, type, copyData, sourceData) {
+  const read = (data) => {
+    const raw = rawValue(desc, type, data);
+    if (desc.kind === "mods") return modifierList(raw);
+    if (desc.kind === "qualities") return (Array.isArray(raw) ? raw : Object.values(raw ?? {})).flatMap((quality) => modifierList(quality?.system?.attributes));
+    return [];
+  };
+  return missingFrom(read(copyData), read(sourceData)).map(modifierLabel);
+}
+
 /**
  * The connections, size, visibility and (Force powers only) cost of a tree box. Missing connections
  * count as off, a missing size as single and a missing visibility as shown, as the item reads them.
@@ -646,7 +679,8 @@ function sourceInfo(doc, cache) {
 
 /**
  * Compare a copy with its compendium entry.
- * @returns {{fields: Array<{id, group, status: "outdated"|"custom", forced?: boolean, replacedText?: boolean}>,
+ * `lost` names the working modifiers a customized field would lose to the compendium's version.
+ * @returns {{fields: Array<{id, group, status: "outdated"|"custom", forced?: boolean, replacedText?: boolean, lost?: string[]}>,
  *            boxChanges: Array<{box, from, to, learned}>}}
  */
 function compare(copyData, info) {
@@ -658,6 +692,10 @@ function compare(copyData, info) {
     if (!mine || mine.norm === current.norm) continue;
     const outdated = (info.history[id] ?? []).includes(hashString(mine.norm));
     const entry = { id, group: current.desc.group, status: outdated ? "outdated" : "custom", internal: current.desc.internal };
+    if (!outdated) {
+      const lost = lostModifiers(current.desc, type, copyData, info.data);
+      if (lost.length) entry.lost = lost;
+    }
     if (current.desc.box) {
       entry.box = current.desc.box;
       entry.part = current.desc.part;

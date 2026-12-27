@@ -1,4 +1,5 @@
 import ImportHelpers from "../../import-helpers.js";
+import { builtInProfile } from "../../../config/ffg-built-in-weapons.js";
 
 export default class ItemAttachments {
   static getMetaData() {
@@ -88,6 +89,28 @@ export default class ItemAttachments {
   static statKeyToAttribute(key, type) {
     const W = "Weapon Stat", A = "Armor Stat", V = "Vehicle Stat";
     const byType = type === "armour" ? A : (type === "vehicle" ? V : W);
+    if (type === "vehicle") {
+      const VEHICLE = {
+        ARMORADD:    ["Armour", 1],
+        HANDLINGADD: ["Handling", 1],
+        HANDLINGSUB: ["Handling", -1],
+        SPEEDADD:    ["Speed", 1],
+        SPEEDADD2:   ["Speed", 2],
+        SPEEDSUB:    ["Speed", -1],
+        HULLADD:     ["Hulltrauma", 1],
+        HULLADD3:    ["Hulltrauma", 3],
+        HULLSUB:     ["Hulltrauma", -1],
+        SSTRAINADD:  ["Systemstrain", 1],
+        SSTRAINSUB:  ["Systemstrain", -1],
+        SSTRAINSUB2: ["Systemstrain", -2],
+        ADDDEFFORE:  ["Shields.Fore", 1],
+        ADDDEFAFT:   ["Shields.Aft", 1],
+        ADDDEFPORT:  ["Shields.Port", 1],
+        ADDDEFSTAR:  ["Shields.Starboard", 1],
+        ENCCADD:     ["EncumbranceMax", 1, "Stat"],
+      }[key];
+      if (VEHICLE) return { mod: VEHICLE[0], modtype: VEHICLE[2] ?? V, sign: VEHICLE[1] };
+    }
     const MAP = {
       // weapon
       DAMADD:   { mod: "damage",      modtype: W, sign: 1 },
@@ -101,14 +124,32 @@ export default class ItemAttachments {
       SOAKSUB:  { mod: "soak",        modtype: A, sign: -1 },
       ARMORADD: { mod: "soak",        modtype: A, sign: 1 },
       DEFADD:   { mod: "defence",     modtype: A, sign: 1 },
-      DEFENSIVE:{ mod: "defence",     modtype: A, sign: 1 },
+      // what changes the wearer rather than the item (Defensive and Deflection as the world's quality items have them)
+      MELEEDEFADD:  { mod: "Defence-Melee",  modtype: "Stat", sign: 1 },
+      RANGEDEFADD:  { mod: "Defence-Ranged", modtype: "Stat", sign: 1 },
+      DEFENSIVE:    { mod: "Defence-Melee",  modtype: "Stat", sign: 1 },
+      DEFLECTION:   { mod: "Defence-Ranged", modtype: "Stat", sign: 1 },
+      STRAINADD:    { mod: "Strain",         modtype: "Stat", sign: 1 },
+      ENCTADD:      { mod: "EncumbranceMax", modtype: "Stat", sign: 1 },
+      ENCTADD3:     { mod: "EncumbranceMax", modtype: "Stat", sign: 3 },
+      ENCTSUB:      { mod: "EncumbranceMax", modtype: "Stat", sign: -1 },
+      ENCTBRADD:    { mod: "EncumbranceMax", modtype: "Stat", sign: 1 },
       // shared stats (modtype follows the attachment type)
       HPADD:    { mod: "hardpoints",  modtype: byType, sign: 1 },
       HPSUB:    { mod: "hardpoints",  modtype: byType, sign: -1 },
       ENCADD:   { mod: "encumbrance", modtype: byType, sign: 1 },
       ENCSUB:   { mod: "encumbrance", modtype: byType, sign: -1 },
+      ENCSUB2:  { mod: "encumbrance", modtype: byType, sign: -2 },
     };
     return MAP[key] ?? null;
+  }
+
+  /** What Superior does: +1 damage and an automatic advantage on a weapon, +1 soak and -1 encumbrance on armour. */
+  static superiorAttributes(type) {
+    const rows = type === "armour"
+      ? [{ mod: "soak", modtype: "Armor Stat", value: 1 }, { mod: "encumbrance", modtype: "Armor Stat", value: -1 }]
+      : [{ mod: "damage", modtype: "Weapon Stat", value: 1 }, { mod: "Add Advantage", modtype: "Result Modifiers", value: 1 }];
+    return Object.fromEntries(rows.map((row) => [ImportHelpers.attrKey(), row]));
   }
 
   /**
@@ -162,12 +203,23 @@ export default class ItemAttachments {
     const stat = ItemAttachments.statKeyToAttribute(key, attachmentType);
     const dice = ItemAttachments.diceKeyEffect(key);
 
+    // Superior changes the item's own numbers, so its rules come from the world's quality item ("Superior (Weapons)")
+    if (key === "SUPERIOR") {
+      const quality = ImportHelpers.builtInQuality(key, count, attachmentType);
+      if (quality) {
+        const plain = ItemAttachments.normalizeModifier(quality, false);
+        if (!Object.keys(plain.system.attributes ?? {}).length) plain.system.attributes = ItemAttachments.superiorAttributes(attachmentType);
+        out.itemmodifiers.push(plain);
+        return out;
+      }
+    }
+
     if (desc && desc.q) {
       // a named weapon/armour quality (Accurate, Pierce, Vicious, ...). Most qualities have no
       // attribute-based effect (they are tracked by name); a few add dice/stat, applied per-rank.
       const attrs = {};
-      if (dice) attrs[foundry.utils.randomID()] = { ...dice };
-      else if (stat) attrs[foundry.utils.randomID()] = { mod: stat.mod, modtype: stat.modtype, value: stat.sign };
+      if (dice) attrs[ImportHelpers.attrKey()] = { ...dice };
+      else if (stat) attrs[ImportHelpers.attrKey()] = { mod: stat.mod, modtype: stat.modtype, value: stat.sign };
       out.itemmodifiers.push({
         name: desc.n,
         type: "itemmodifier",
@@ -184,11 +236,11 @@ export default class ItemAttachments {
     }
 
     if (stat) {
-      out.attributes[foundry.utils.randomID()] = { mod: stat.mod, modtype: stat.modtype, value: stat.sign * count };
+      out.attributes[ImportHelpers.attrKey()] = { mod: stat.mod, modtype: stat.modtype, value: stat.sign * count };
       return out;
     }
     if (dice) {
-      out.attributes[foundry.utils.randomID()] = { mod: dice.mod, modtype: dice.modtype, value: dice.value * count };
+      out.attributes[ImportHelpers.attrKey()] = { mod: dice.mod, modtype: dice.modtype, value: dice.value * count };
       return out;
     }
 
@@ -268,7 +320,7 @@ export default class ItemAttachments {
    * @returns {Promise<{attributes: object, description: string}>}
    */
   static async processBaseModBlock(block, attachmentType) {
-    const result = { attributes: {}, description: "" };
+    const result = { attributes: {}, description: "", itemmodifiers: [] };
     const raw = block?.Mod ?? block?.Quality;
     if (!raw) return result;
     const mods = Array.isArray(raw) ? raw : [raw];
@@ -277,18 +329,23 @@ export default class ItemAttachments {
         const built = await ItemAttachments.buildOneMod(oneMod, attachmentType);
         // direct stat/skill/characteristic/die effects -> always-on attributes
         for (const value of Object.values(built.attributes)) {
-          result.attributes[foundry.utils.randomID()] = foundry.utils.duplicate(value);
+          result.attributes[ImportHelpers.attrKey()] = foundry.utils.duplicate(value);
         }
         // quality references -> decompose their effect attributes so the quality still applies
-        for (const entry of built.itemmodifiers) {
+        for (const entry of oneMod?.Key === "SUPERIOR" ? [] : built.itemmodifiers) {
           const plain = (entry && typeof entry.toObject === "function") ? entry.toObject() : foundry.utils.duplicate(entry);
           const rank = parseInt(plain?.system?.rank, 10) || 1;
           for (const value of Object.values(plain?.system?.attributes ?? {})) {
             const copy = foundry.utils.duplicate(value);
             const numeric = parseInt(copy.value, 10);
             if (!Number.isNaN(numeric)) copy.value = numeric * rank;
-            result.attributes[foundry.utils.randomID()] = copy;
+            result.attributes[ImportHelpers.attrKey()] = copy;
           }
+        }
+        // Superior stays a named quality (it shows on the item), installed from the start
+        if (oneMod?.Key === "SUPERIOR") {
+          for (const entry of built.itemmodifiers) result.itemmodifiers.push(ItemAttachments.normalizeModifier(entry, true));
+          continue;
         }
         // buildOneMod's description already documents named qualities and free-text mods, which keeps
         // rules-text qualities (no mechanical attributes) from being silently lost.
@@ -324,6 +381,10 @@ export default class ItemAttachments {
         const unit = { ...oneMod, Count: "1" };
         const built = await ItemAttachments.buildOneMod(unit, attachmentType);
         const hasAttributes = Object.keys(built.attributes).length > 0;
+        // a modification of the weapon the attachment carries, not of the item it is fitted to. What defends the
+        // wearer (Defensive on a wrist blade) works the same from either, so it stays where it is.
+        const forBuiltIn = oneMod?.WeaponModifierIndex !== undefined && !["DEFENSIVE", "DEFLECTION"].includes(oneMod?.Key);
+        const from = result.itemmodifiers.length;
 
         for (let i = 0; i < count; i += 1) {
           for (const entry of built.itemmodifiers) {
@@ -333,11 +394,51 @@ export default class ItemAttachments {
             result.itemmodifiers.push(ItemAttachments.wrapAttributes(built.attributes, built.description, oneMod, counter));
           }
         }
+        // each option keeps modifiers of its own: one key means one Active Effect, so two "+1 Athletics" gave one
+        for (const entry of result.itemmodifiers.slice(from)) {
+          entry.system.attributes = Object.fromEntries(Object.values(entry.system.attributes ?? {}).map((attr) => [ImportHelpers.attrKey(), attr]));
+        }
+        if (forBuiltIn) {
+          for (const entry of result.itemmodifiers.slice(from)) {
+            entry.flags = foundry.utils.mergeObject(entry.flags ?? {}, { starwarsffg: { forBuiltIn: { attributes: entry.system.attributes ?? {} } } });
+            entry.system.attributes = {};
+          }
+        }
       } catch (err) {
         CONFIG.logger.warn(`Skipping an unparseable optional modification while importing attachment`, err);
       }
     }
     return result;
+  }
+
+  /**
+   * The weapon an attachment carries, as a profile for helpers/built-in-weapons.js. Only a personal one: a vehicle's
+   * attachment that adds a cannon is left to the GM. An entry the system has its own profile for keeps the ammo that has.
+   * @param {object} item the raw attachment
+   * @returns {?object}
+   */
+  static builtInWeapon(item) {
+    if (["vehicle", "mount"].includes(String(item?.Type ?? "").toLowerCase())) return null;
+    const known = builtInProfile(item?.Name);
+    const list = item?.WeaponModifiers?.WeaponModifier;
+    const profile = Array.isArray(list) ? list[0] : list;
+    const skill = { RANGHVY: "Ranged: Heavy", RANGLT: "Ranged: Light", MELEE: "Melee", BRAWL: "Brawl", GUNN: "Gunnery", LTSABER: "Lightsaber" }[profile?.SkillKey];
+    if (!skill) return known?.ammo ? { ...known } : null;
+    const int = (value) => parseInt(value, 10) || 0;
+    const qualities = [profile.Qualities?.Quality ?? []].flat()
+      .map((quality) => [ImportHelpers.descriptor(quality.Key)?.n, Math.max(1, int(quality.Count))])
+      .filter(([name]) => name);
+    const brawn = profile.Damage === undefined && ["Melee", "Brawl", "Lightsaber"].includes(skill);
+    return {
+      name: typeof profile.UnarmedName === "string" ? profile.UnarmedName : item.Name,
+      skill,
+      brawn,
+      damage: int(profile.Damage ?? profile.DamageAdd),
+      crit: int(profile.Crit),
+      range: profile.RangeValue ? String(profile.RangeValue).replace("wr", "") : (profile.Range ?? "Engaged"),
+      qualities,
+      ...(known?.ammo ? { ammo: known.ammo } : {}),
+    };
   }
 
   static async Import(xml) {
@@ -417,6 +518,7 @@ export default class ItemAttachments {
           // applies; their names/text are preserved in the base-mods description blurb.
           const baseMods = await ItemAttachments.processBaseModBlock(item?.BaseMods, data.data.type);
           data.data.attributes = { ...data.data.attributes, ...baseMods.attributes };
+          data.data.itemmodifier.push(...baseMods.itemmodifiers);
           if (baseMods.description) data.data.description += `<h3>Base Mods</h3>${baseMods.description}`;
 
           // A <Qualities> block (rare on attachments) is treated as always-on too.
@@ -431,6 +533,10 @@ export default class ItemAttachments {
           // before - while base mods are kept out so the optional list is no longer polluted by them.
           const optionalMods = await ItemAttachments.processOptionalModBlock(item?.AddedMods, data.data.type);
           for (const entry of optionalMods.itemmodifiers) data.data.itemmodifier.push(entry);
+
+          // the weapon it carries (a bayonet, an under-barrel launcher): helpers/built-in-weapons.js
+          const weapon = ItemAttachments.builtInWeapon(item);
+          if (weapon) data.flags = foundry.utils.mergeObject(data.flags ?? {}, { starwarsffg: { builtInWeapon: weapon } });
 
           // populate tags
           try {

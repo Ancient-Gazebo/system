@@ -151,6 +151,7 @@ import NpcRefit from "./apps/npc-refit.js";
 import { registerCopySync } from "./helpers/copy-sync.js";
 import StrainRecovery from "./helpers/strain-recovery.js";
 import SpecialAmmo from "./integrations/special-ammo.js";
+import BuiltInWeapons from "./helpers/built-in-weapons.js";
 
 import { GuardedDialogV2 as DialogV2 } from "./helpers/dialog-helpers.js";
 import { shownStat } from "./helpers/shown-stat.js";
@@ -270,6 +271,8 @@ Hooks.once("init", async function () {
     // which ammo a weapon takes, how many rounds are left and whether it may fire: read by FFG Star Wars Enhancements
     // (its item sheet panels and its spending), and `game.ffg.SpecialAmmo.reload(weapon)` for a macro.
     SpecialAmmo,
+    // the weapons attachments carry: `game.ffg.BuiltInWeapons.weaponsOf(item)`, `.create(item, attachment)`.
+    BuiltInWeapons,
     // `game.ffg.ImprovisedDetonation.open(actor)` opens the explosive builder for a character with the talent.
     ImprovisedDetonation,
     // `game.ffg.ImprovisedWeapons.openAddDialog(actor)` adds an improvised weapon (Table 6-5) to a sheet.
@@ -2401,6 +2404,7 @@ Hooks.once("ready", async () => {
   ForceDuel.register();
   GmDestiny.register();
   SpecialAmmo.register();
+  BuiltInWeapons.register();
 
   if (game.settings.get("starwarsffg", "useGenericSlots")) {
 

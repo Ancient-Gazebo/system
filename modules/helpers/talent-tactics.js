@@ -53,6 +53,9 @@
  *   True Aim, Intense Focus, Empty The Self, Eye of the Storm (Blast on the next Brawl attack this turn), Saber
  *   Swarm (Linked on the next Melee / Lightsaber attack this turn), Rain of Death (Auto-fire adds no difficulty this
  *   turn), Sniper Shot (difficulty upgraded per extra band), Heroic Charge (+ Improved).
+ *   Heavy Stance        2 strain, until ended (an incidental) or the encounter is over: 1 advantage on the character's
+ *                       attacks the round it is taken and 2 from the next, weapon qualities and Criticals against it cost
+ *                       an advantage more (`stanceCost`), and moving asks to end it first (`mayMove`).
  *   No Time To Bleed / No Time to Die, Mind Over Matter, Intense Presence, Flows Through All Things, Toughened
  *   (Improved), Ichor Transfusion; Heroic Fortitude / Mental Fortress / Steely Nerves (a Destiny Point: Critical
  *   Injuries' dice and characteristic losses left out of those characteristics' checks this encounter).
@@ -106,6 +109,7 @@ export const TMARK = Object.freeze({
   sniperShot: "talent-sniper-shot",
   heroicCharge: "talent-heroic-charge",
   critIgnore: "talent-crit-ignore",
+  heavyStance: "talent-heavy-stance",
 });
 
 const IMG = {
@@ -439,6 +443,8 @@ export default class TalentTactics {
     maneuver("rainOfDeath", "Rain of Death", "fa-solid fa-cloud-showers-heavy", null, { active: !!marker(actor, TMARK.rainOfDeath) });
     maneuver("sniperShot", "Sniper Shot", "fa-solid fa-ruler-horizontal", null, { active: !!marker(actor, TMARK.sniperShot) });
     maneuver("heroicCharge", "Heroic Charge", "fa-solid fa-person-running", "round");
+    if (marker(actor, TMARK.heavyStance)) entry("heavyStance", "Heavy Stance", "fa-solid fa-anchor", { label: t("EndHeavyStance"), active: true });
+    else maneuver("heavyStance", "Heavy Stance", "fa-solid fa-anchor");
     maneuver("noTimeToBleed", "No Time To Bleed", "fa-solid fa-droplet-slash", "session");
     maneuver("noTimeToDie", "No Time to Die", "fa-solid fa-heart-pulse", "session");
     maneuver("flowsThroughAllThings", "Flows Through All Things", "fa-solid fa-water", "round");
@@ -612,6 +618,13 @@ export default class TalentTactics {
         if (!count || !(await spendManeuver())) return;
         await mark(actor, { key: TMARK.sniperShot, name: t("Marker.SniperShot", { count }), img: IMG.target, flags: { bands: count }, life: { untilEndOfTurn: true } });
         return say([t("Done.SniperShot", { name: actor.name, count })], "fa-solid fa-ruler-horizontal");
+      }
+      case "heavyStance": {
+        if (marker(actor, TMARK.heavyStance)) return this.endStance(actor);
+        if (!(await spendManeuver())) return;
+        const track = await chargeStrain(actor, 2);
+        await mark(actor, { key: TMARK.heavyStance, name: "Heavy Stance", img: IMG.shield, flags: { stanceRound: roundKey() }, life: { encounter: true } });
+        return say([strainLine(track, "Done.HeavyStance", { name: actor.name })], "fa-solid fa-anchor");
       }
       case "heroicCharge": {
         if (!(await mayUse(actor, "Heroic Charge", "round"))) return;
@@ -999,6 +1012,13 @@ export default class TalentTactics {
     out.qualities ??= [];
     out.decrementOwn ??= [];
 
+    const stance = attack ? marker(actor, TMARK.heavyStance) : null;
+    if (stance) {
+      const count = (stance.flags.starwarsffg.stanceRound ?? null) === roundKey() ? 1 : 2;
+      out.advantage += count;
+      out.lines.push(t("Lines.HeavyStance", { count }));
+    }
+
     // checks targeting someone: Saw it Coming (attacks), Know Your Prey, Ultimatum (attacks), Penance,
     // Hunter's Quarry (attacks), Fearless Diversion (attacks), Moving Target / Tactical Evasion / Got You Covered (ranged)
     let threat = 0;
@@ -1204,6 +1224,25 @@ export default class TalentTactics {
     }
     if (extras.recordAttack && roundKey() && attacker.isOwner) await attacker.update({ "flags.starwarsffg.attackedRound": roundKey() });
     return lines;
+  }
+
+  /** Heavy Stance: what each weapon quality and Critical against the character costs on top. */
+  static stanceCost(targetActor) {
+    return this.enabled && targetActor && marker(targetActor, TMARK.heavyStance) ? 1 : 0;
+  }
+
+  static async endStance(actor) {
+    await applyToTargetActor(actor, { type: "remove-marker", key: TMARK.heavyStance });
+    await postLines([t("Done.HeavyStanceEnds", { name: actor.name })], { speaker: ChatMessage.getSpeaker({ actor }), icon: "fa-solid fa-anchor" });
+  }
+
+  /** Whether a character may take the Move maneuver: one in Heavy Stance ends it first, or stays. */
+  static async mayMove(actor) {
+    if (!this.enabled || !marker(actor, TMARK.heavyStance)) return true;
+    const end = await DialogV2.confirm({ window: { title: "Heavy Stance" }, content: `<p>${escapeHTML(t("Ask.HeavyStanceMove", { name: actor.name }))}</p>`, rejectClose: false });
+    if (end !== true) return false;
+    await this.endStance(actor);
+    return true;
   }
 
   /** The Pilot's Move button: Tactical Evasion counts the moves made this round. */

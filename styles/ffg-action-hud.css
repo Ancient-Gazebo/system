@@ -527,26 +527,36 @@
   animation: ffg-dp-alarm 1.2s ease-in-out infinite;
 }
 
-/* ---- a row above the hotbar (placeRow in the integration; not while it is being moved) ---- */
+/* ---- the cards in a row (placeRow in the integration), also while they are moved or resized ---- */
 
+#interface.ffg-ah-row #ib-hud-layer.theme-ffg-datapad.layout-stack {
+  --card-width: var(--ffg-ah-card, 300px);
+  flex-flow: row wrap-reverse;
+  align-items: flex-end;
+  justify-content: center;
+  width: max-content !important;
+  max-width: var(--ffg-ah-room, 100vw);
+  transform: translateX(var(--hud-tx, 0%)) scale(calc(var(--global-scale, 1) * var(--ffg-ah-fit, 1)));
+  translate: var(--ffg-ah-dx, 0) var(--ffg-ah-dy, 0);
+}
+/* nobody chose a place: above the hotbar */
 #interface.ffg-ah-centered #ib-hud-layer.theme-ffg-datapad.layout-stack:not(.edit-mode) {
   top: auto;
   right: auto;
   bottom: var(--ffg-ah-bottom, 90px);
   left: var(--ffg-ah-x, 50%);
-  flex-flow: row wrap-reverse;
-  align-items: flex-end;
-  justify-content: center;
-  width: max-content;
-  max-width: var(--ffg-ah-room, 100vw);
   transform: translateX(-50%) scale(calc(var(--global-scale, 1) * var(--ffg-ah-fit, 1)));
   transform-origin: bottom center;
 }
-#interface.ffg-ah-centered #ib-hud-layer.theme-ffg-datapad.layout-stack:not(.edit-mode) {
-  --card-width: var(--ffg-ah-card, 300px);
+/* the module's corner handles, which it leaves invisible: drag one to resize */
+:is(#ib-hud-layer.theme-ffg-datapad.edit-mode > .ib-party-resize-handle, #ib-action-root.theme-ffg-datapad.edit-mode .ib-action-resize-handle),
+:is(#ib-hud-layer, #ib-action-root).theme-ffg-datapad :is(.ib-party-resize-handle, .ib-action-resize-handle):is(:hover, :focus-visible) {
+  opacity: 1;
+  border-color: #fff;
+  background: #b9770e;
 }
 /* a full table: narrower cards. The bars are told apart by colour, and name themselves in their tooltip. */
-#interface.ffg-ah-centered.ffg-ah-narrow #ib-hud-layer.theme-ffg-datapad.layout-stack:not(.edit-mode) {
+#interface.ffg-ah-row.ffg-ah-narrow #ib-hud-layer.theme-ffg-datapad.layout-stack {
   & .ib-portrait-wrapper { width: min(var(--portrait-width, 54px), 54px); }
   & .ib-stats-box { min-width: 0; padding: 7px 7px 8px; }
   & .ib-name-text { font-size: 16px; }
@@ -557,14 +567,47 @@
   & .ib-number-value { font-size: calc(12px * var(--value-font-size, 1)); }
 }
 /* "top: auto" (which the browser may write as "inset: auto ..."): the module anchors the menu by its foot. While it is dragged it has a top, and is not ours to hold. */
-#interface.ffg-ah-raised #ib-action-root.theme-ffg-datapad:is([style*="top: auto"], [style*="inset: auto"]):not(.edit-mode) {
+#interface.ffg-ah-raised #ib-action-root.theme-ffg-datapad:is([style*="top: auto"], [style*="inset: auto"]) {
   bottom: calc(var(--ffg-ah-menu, 200px) / var(--am-scale, 1)) !important;
 }
 /* and its lists grow upwards from its foot, or they would hang over the cards */
-#interface.ffg-ah-raised #ib-action-root.theme-ffg-datapad:is([style*="top: auto"], [style*="inset: auto"]):not(.edit-mode) #ib-sub-menu-container {
+#interface.ffg-ah-raised #ib-action-root.theme-ffg-datapad:is([style*="top: auto"], [style*="inset: auto"]) #ib-sub-menu-container {
   top: auto;
   bottom: 0;
 }
+
+/* Move and Reset, over the cards while the pointer is on them (drawPlaceButtons) */
+#ffg-ah-place {
+  position: absolute;
+  z-index: 60;
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s;
+}
+#ffg-ah-place:is(.shown, :hover, :focus-within) {
+  opacity: 1;
+  pointer-events: auto;
+}
+#ffg-ah-place button {
+  width: auto;
+  height: 22px;
+  min-height: 0;
+  padding: 0 8px;
+  border: 1px solid #3a6d8c;
+  border-radius: 2px;
+  background: rgb(8 17 28 / 92%);
+  color: #dcefff;
+  font: 12px/1 "Signika", sans-serif;
+  text-shadow: none;
+  cursor: pointer;
+}
+#ffg-ah-place button:hover {
+  border-color: #7fd4ff;
+  color: #7fd4ff;
+}
+#ffg-ah-place button[hidden] { display: none; }
 
 /* ---- the action menu ---- */
 

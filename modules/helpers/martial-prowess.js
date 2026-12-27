@@ -3,19 +3,16 @@
  * itself is one of the roll dialog's talent options (helpers/talent-options.js); what it does to a weapon is here,
  * since a two-weapon check (helpers/two-weapon.js) uses it on each of its weapons.
  *
- * Table rulings: these checks get no boost dice from Stalker or Physical Training, and a two-weapon attack pays the
- * strain for each weapon the talent is used on (Custom Arsenal's weapons are free, helpers/pc-abilities.js).
+ * The check is treated as the original one (`countsAs`): what applies to Melee or Ranged checks applies, what applies to
+ * Athletics or Coordination checks does not. Table ruling: a two-weapon attack pays the strain for each weapon the
+ * talent is used on (Custom Arsenal's weapons are free, helpers/pc-abilities.js).
  */
 import { skillKeyIn } from "./skill-keys.js";
 
 export const MARTIAL_PROWESS = "martialProwess";
 export const MARTIAL_PROWESS_STRAIN = 2;
 
-/** Talents whose boost dice stay out of it, though they add to the skill it uses. */
-const BARRED = ["stalker", "physicaltraining"];
-
 const normalize = (value) => String(value ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
-const barred = (name) => BARRED.includes(normalize(name).replace(/\d+$/, ""));
 
 export default class MartialProwess {
   /** Whether it is ticked in a roll dialog. */
@@ -32,23 +29,17 @@ export default class MartialProwess {
   }
 
   /**
-   * Boost dice a skill has from Stalker and Physical Training. Read from the effects in force (a talent item's, or a
-   * learned box's of a specialization tree), not from the ranks: a copy without modifiers adds nothing to take away.
+   * The attack a swapped check still is: the skill whose dice, upgrades and symbols go with it. The rank and the
+   * characteristic are Athletics' or Coordination's; whatever adds to checks with those two stays out of it.
+   * @param {RollBuilderFFG} app
+   * @param {?string} skill  the skill the dialog is about to roll with
+   * @returns {?string} null when Martial Prowess is not ticked, or another skill was picked since
    */
-  static barredBoost(actor, skill) {
-    const path = `system.skills.${skill}.boost`.toLowerCase();
-    let count = 0;
-    for (const item of actor?.items ?? []) {
-      if (item.type !== "specialization" && !(item.type === "talent" && barred(item.name))) continue;
-      // a tree's effects are named after the modifier keys of the boxes they come from
-      const keys = item.type === "talent" ? null : new Set(Object.values(item.system?.talents ?? {}).flatMap((box) => (barred(box?.name) ? Object.keys(box.attributes ?? {}) : [])));
-      for (const effect of item.effects ?? []) {
-        if (!effect.active || (keys && !keys.has(effect.name))) continue;
-        for (const change of effect.changes) {
-          if (String(change.key).toLowerCase() === path) count += Math.trunc(Number(effect.scaleChangeValue?.(change) ?? change.value)) || 0;
-        }
-      }
-    }
-    return Math.max(0, count);
+  static countsAs(app, skill) {
+    if (!skill || !this.ticked(app)) return null;
+    const actor = app.roll?.data?.document;
+    const second = app._twoWeapon && !app._twoWeapon.locked ? actor?.items?.get(app._twoWeapon.id) : null;
+    const weapon = [app.roll?.item, second].find((item) => this.target(actor, item) === skill);
+    return weapon ? skillKeyIn(actor?.system?.skills ?? {}, weapon.system?.skill?.value ?? weapon.system?.skill) ?? null : null;
   }
 }

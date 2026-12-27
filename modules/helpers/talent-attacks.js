@@ -39,6 +39,7 @@ import { NEXT_CHECK, STATUS, findStatusEffect, stackCount, statusLabel } from ".
 import { MARK, askCount, chargeStrain, marker, mayUse, outOfCombatLifetime, payDestiny, postLines, slug, stampUse, targetsOf, tokenOf, tokensNear } from "./talent-combat.js";
 import { skillKeyIn } from "./skill-keys.js";
 import { escapeHTML } from "./html.js";
+import TalentTactics from "./talent-tactics.js";
 import TalentReactions from "./talent-reactions.js";
 import TalentMystic from "./talent-mystic.js";
 import TalentVeterans from "./talent-veterans.js";
@@ -511,9 +512,9 @@ export default class TalentAttacks {
     return out;
   }
 
-  /** Tenacious: how many more advantage a Critical against this target costs. */
+  /** Tenacious and Heavy Stance: how many more advantage a Critical against this target costs. */
   static critCost(targetActor) {
-    return talentRanks(targetActor, "Tenacious");
+    return talentRanks(targetActor, "Tenacious") + TalentTactics.stanceCost(targetActor);
   }
 
   /** Unstoppable: whether a Critical Injury with this total does nothing to the actor. */

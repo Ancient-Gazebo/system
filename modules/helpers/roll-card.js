@@ -79,9 +79,9 @@ export default class RollCard {
       hint: "SWFFG.RollCard.Hint",
       scope: "client",
       config: true,
-      default: "neon",
+      default: "pictures",
       type: String,
-      choices: { neon: "SWFFG.RollCard.Neon", pictures: "SWFFG.RollCard.Pictures" },
+      choices: { pictures: "SWFFG.RollCard.Pictures", neon: "SWFFG.RollCard.Neon" },
       // the log is drawn once; what is in it follows
       onChange: () => ui.chat?.render?.({ force: true }),
     });

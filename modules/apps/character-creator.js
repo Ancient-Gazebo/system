@@ -43,15 +43,9 @@ const GEAR = ["weapon", "armour", "gear"];
 const STORY = ["background", "motivation", "obligation"];
 const LIBRARY_TYPES = new Set(["species", "career", "specialization", ...GEAR, ...STORY]);
 const ROWS = 200;
-const STEPS = [
-  ["concept", "fa-solid fa-id-card"],
-  ["species", "fa-solid fa-dna"],
-  ["career", "fa-solid fa-briefcase"],
-  ["specialization", "fa-solid fa-diagram-project"],
-  ["xp", "fa-solid fa-arrow-up-right-dots"],
-  ["gear", "fa-solid fa-cart-shopping"],
-  ["review", "fa-solid fa-flag-checkered"],
-];
+const STEPS = ["concept", "background", "obligation", "species", "career", "xp", "gear", "motivation", "review"];
+/** Steps of older versions: where a character left on one of them goes on. */
+const OLD_STEPS = { specialization: "career" };
 const INDEX_FIELDS = [
   "img",
   "system.attributes",
@@ -70,6 +64,18 @@ const INDEX_FIELDS = [
   "system.defence.value",
   "system.type",
 ];
+/** Read only for compendiums that hold these types: long texts, or many of them. */
+const MORE_FIELDS = {
+  species: ["system.talents", "system.abilities"],
+  specialization: ["system.talents.talent0.name", "system.talents.talent1.name", "system.talents.talent2.name", "system.talents.talent3.name"],
+  background: ["system.description"],
+  motivation: ["system.description"],
+  obligation: ["system.description"],
+};
+const DICE_CODES = {
+  SE: "setback", BO: "boost", DI: "difficulty", CH: "challenge", AB: "ability", PR: "proficiency", FO: "Force",
+  SU: "success", FA: "failure", AD: "advantage", TH: "threat", TR: "triumph", DE: "despair",
+};
 
 const t = (key, data) => loc(`SWFFG.Creator.${key}`, data);
 const text = (key, data) => (data ? game.i18n.format(`SWFFG.Creator.${key}`, data) : game.i18n.localize(`SWFFG.Creator.${key}`));
@@ -77,6 +83,13 @@ const int = (value) => Math.trunc(Number(value)) || 0;
 const setting = (key) => game.settings.get(SCOPE, key);
 /** An entry's picture, or nothing for one that only has the default. */
 const picture = (img) => (!img || img.endsWith("svg/item-bag.svg") ? "" : `<img src="${escapeHTML(img)}" alt="" loading="lazy">`);
+/** A description as plain words, for a card or a tooltip. */
+const plain = (html, length = 0) => {
+  const words = String(html ?? "").replace(/<[^>]*>|\[(?:P|BR|H\d)\]/g, " ").replace(/\[([A-Z]{2})\]/g, (all, code) => DICE_CODES[code] ?? all)
+    .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+  return length && words.length > length ? `${words.slice(0, length).replace(/\s+\S*$/, "")}...` : words;
+};
+const names = (map) => Object.values(map ?? {}).map((entry) => entry?.name).filter(Boolean);
 const button = (action, label, { icon = "", data = {}, disabled = false, css = "", tip = "" } = {}) => {
   const attributes = Object.entries(data).map(([key, value]) => ` data-${key}="${escapeHTML(value)}"`).join("");
   return `<button type="button" class="${css}" data-do="${action}"${attributes}${tip ? ` data-tooltip="${escapeHTML(tip)}"` : ""}${disabled ? " disabled" : ""}>${icon ? `<i class="${icon}" inert></i> ` : ""}${label}</button>`;
@@ -90,12 +103,16 @@ export default class CharacterCreator extends ApplicationV2 {
       position: { width: Math.min(1400, Math.max(820, window.innerWidth - 100)), height: Math.max(520, window.innerHeight - 80) },
     });
     this.actor = actor;
-    this._step = STEPS.some(([id]) => id === this.creation.step) ? this.creation.step : "concept";
+    this._step = this._known(this.creation.step) ?? "concept";
     this._follow = false;
     this._ignoreLimits = false;
     this._busy = false;
-    /** the entry shown beside the list, by step */
+    /** the entry whose text is shown beside the cards, by step */
     this._shown = {};
+    /** the kind the cards of a step are narrowed to (Growth, Hook, ...) */
+    this._kind = {};
+    /** career or specialization: chosen, but the others are laid out to change to one of them */
+    this._changing = {};
     this._search = {};
     this._shop = { type: "weapon", sort: "name", down: false, affordable: false };
     this._offers = null;
@@ -180,6 +197,16 @@ export default class CharacterCreator extends ApplicationV2 {
     return this._specializations[0] ?? null;
   }
 
+  /** The steps of this table: obligations can be left out. */
+  get _steps() {
+    return STEPS.filter((id) => id !== "obligation" || setting("creatorObligation"));
+  }
+
+  _known(step) {
+    const id = OLD_STEPS[step] ?? step;
+    return this._steps.includes(id) ? id : null;
+  }
+
   _limit(key) {
     return this._ignoreLimits ? 0 : int(setting(key));
   }
@@ -230,7 +257,8 @@ export default class CharacterCreator extends ApplicationV2 {
         rarity: int(system.rarity?.value),
         restricted: system.rarity?.isrestricted === true || system.rarity?.isrestricted === "true",
         encumbrance: int(system.encumbrance?.value),
-        search: String(entry.name ?? "").toLocaleLowerCase(),
+        search: [entry.name, ...names(system.talents), ...names(system.abilities), ...names(system.specializations), STORY.includes(entry.type) ? plain(system.description) : ""]
+          .join(" ").toLocaleLowerCase(),
       });
     };
     for (const item of game.items) {
@@ -239,7 +267,10 @@ export default class CharacterCreator extends ApplicationV2 {
       seen.add(shadowKey(item.type, item.name));
     }
     const packs = game.packs.filter((pack) => pack.documentName === "Item" && pack.visible);
-    const results = await Promise.allSettled(packs.map((pack) => pack.getIndex({ fields: INDEX_FIELDS })));
+    const results = await Promise.allSettled(packs.map((pack) => {
+      const types = new Set(pack.index.map((entry) => entry.type));
+      return pack.getIndex({ fields: [...INDEX_FIELDS, ...Object.entries(MORE_FIELDS).flatMap(([type, fields]) => (types.has(type) ? fields : []))] });
+    }));
     results.forEach((result, position) => {
       if (result.status !== "fulfilled") return CONFIG.logger.warn(`Character Creator: could not read ${packs[position].collection}`, result.reason);
       for (const entry of result.value) {
@@ -292,28 +323,39 @@ export default class CharacterCreator extends ApplicationV2 {
   /** @override */
   async _renderHTML() {
     this._rows ??= await CharacterCreator.library();
-    const body = await this[`_draw_${this._step}`]();
+    const body = STORY.includes(this._step) ? await this._drawStory(this._step) : await this[`_draw_${this._step}`]();
     const open = this._todo();
-    const steps = STEPS.map(([id, icon], index) => {
-      const ready = !open.some((entry) => entry.step === id) && (id !== "review" || !open.length);
-      return `<button type="button" class="ffg-creator-step ${id === this._step ? "active" : ""}" data-do="step" data-step="${id}">
-        <i class="${icon}" inert></i> <span>${index + 1}. ${t(`Step.${id}`)}</span>${ready ? ` <i class="fa-solid fa-check ffg-creator-check" inert></i>` : ""}</button>`;
+    const list = this._steps;
+    const steps = list.map((id, index) => {
+      const ready = this._isReady(id, open);
+      return `<button type="button" class="ffg-creator-step ${id === this._step ? "active" : ""} ${ready ? "ready" : ""}" data-do="step" data-step="${id}"${id === this._step ? ` aria-current="step"` : ""}>
+        <b>${ready && id !== this._step ? `<i class="fa-solid fa-check" inert></i>` : index + 1}</b><span>${t(`Step.${id}`)}</span></button>`;
     }).join("");
-    const position = STEPS.findIndex(([id]) => id === this._step);
+    const position = list.indexOf(this._step);
+    const go = (id, label, css) => `<button type="button" class="ffg-creator-go ${css}" data-do="step" data-step="${id}">${label}</button>`;
     const gm = game.user.isGM
       ? `<label class="ffg-creator-tick"><input type="checkbox" name="follow"${this._follow ? " checked" : ""}> ${t("Follow")}</label>
          <label class="ffg-creator-tick"><input type="checkbox" name="ignore"${this._ignoreLimits ? " checked" : ""}> ${t("IgnoreLimits")}</label>` : "";
     return `
-      <nav class="ffg-creator-steps">${steps}<div class="ffg-creator-gm">${gm}</div></nav>
-      <section class="ffg-creator-body" data-step="${this._step}">${body}</section>
-      ${this._drawSummary(open)}
-      <footer class="ffg-creator-footer">
-        ${button("step", t("Back"), { icon: "fa-solid fa-arrow-left", data: { step: STEPS[position - 1]?.[0] ?? "" }, disabled: !position })}
-        <span class="ffg-creator-hint">${t(`Hint.${this._step}`)}</span>
-        ${position < STEPS.length - 1
-    ? button("step", t("Next"), { icon: "fa-solid fa-arrow-right", data: { step: STEPS[position + 1][0] } })
-    : button("finish", t("Finish"), { icon: "fa-solid fa-check", css: "ffg-creator-finish" })}
-      </footer>`;
+      <nav class="ffg-creator-steps">${steps}</nav>
+      <section class="ffg-creator-body" data-step="${this._step}">
+        <header class="ffg-creator-title"><div><h2>${t(`Step.${this._step}`)}</h2><p>${t(`Hint.${this._step}`)}</p></div>
+          <div class="ffg-creator-gm">${gm}</div>
+          ${position ? go(list[position - 1], `<i class="fa-solid fa-arrow-left-long" inert></i> ${t("Back")}`, "back") : ""}
+          ${position < list.length - 1
+    ? go(list[position + 1], `${t("Next")} · ${t(`Step.${list[position + 1]}`)} <i class="fa-solid fa-arrow-right-long" inert></i>`, "next")
+    : button("finish", t("Finish"), { icon: "fa-solid fa-check", css: "ffg-creator-main" })}</header>
+        ${body}</section>
+      ${this._drawSummary(open)}`;
+  }
+
+  /** Whether a step gets its tick. Nobody has to have a background, so there the tick only says that there is one. */
+  _isReady(id, open) {
+    if (id === "review") return !open.length;
+    // points and money mean nothing before there is a species and a career
+    if (["xp", "gear"].includes(id) && !(this._item("species") && this._item("career"))) return false;
+    if (STORY.includes(id)) return this.actor.items.some((item) => item.type === id);
+    return !open.some((entry) => entry.step === id);
   }
 
   /** @override */
@@ -358,7 +400,7 @@ export default class CharacterCreator extends ApplicationV2 {
       for (const type of ["pointerup", "pointercancel"]) content.ownerDocument.addEventListener(type, release, true);
     });
     // a picture that is not there any more leaves nothing behind (errors do not bubble, so on the way down)
-    content.addEventListener("error", (event) => { if (event.target.closest?.("li, td")) event.target.remove(); }, { capture: true });
+    content.addEventListener("error", (event) => { if (event.target.closest?.("li, td, .ffg-creator-art")) event.target.remove(); }, { capture: true });
     content.addEventListener("change", (event) => this._onChange(event.target));
     content.addEventListener("input", foundry.utils.debounce((event) => {
       if (event.target.type !== "search") return;
@@ -370,8 +412,8 @@ export default class CharacterCreator extends ApplicationV2 {
     const on = (name, fn) => this._hooks.push([name, Hooks.on(name, fn)]);
     on("updateActor", (actor) => {
       if (!mine(actor)) return;
-      const step = this.creation.step;
-      if (this._follow && step && step !== this._step && STEPS.some(([id]) => id === step)) this._step = step;
+      const step = this._known(this.creation.step);
+      if (this._follow && step) this._step = step;
       this._refresh();
     });
     for (const type of ["Item", "ActiveEffect"]) {
@@ -407,23 +449,46 @@ export default class CharacterCreator extends ApplicationV2 {
     return words.length ? rows.filter((row) => words.every((word) => row.search.includes(word))) : rows;
   }
 
-  /** The list on the left of a step, with what is shown beside it. */
-  async _drawPicker(rows, { selected = "", note = () => "", details = () => "", action = "", actionLabel = "", refuse = "" } = {}) {
-    const found = this._found(rows);
-    const shown = rows.find((row) => row.uuid === this._shown[this._step]) ?? rows.find((row) => row.name === selected) ?? null;
-    const list = found.map((row) => `
-      <li class="${row === shown ? "shown" : ""} ${row.name === selected ? "chosen" : ""}" data-do="show" data-uuid="${escapeHTML(row.uuid)}">
-        ${picture(row.img)}<span class="name">${escapeHTML(row.name)}</span><span class="note">${note(row)}</span>
-      </li>`).join("");
-    const panel = shown ? `
-      <header><h2>${escapeHTML(shown.name)}</h2>${shown.name === selected
-    ? `<span class="ffg-creator-chosen"><i class="fa-solid fa-check" inert></i> ${t("Chosen")}</span>`
-    : button(action, actionLabel, { icon: "fa-solid fa-check", data: { uuid: shown.uuid }, disabled: Boolean(refuse), tip: refuse, css: "ffg-creator-main" })}</header>
-      ${details(shown)}
-      <div class="ffg-creator-text">${await this._description(shown.uuid)}</div>` : `<p class="ffg-creator-empty">${t("PickOne")}</p>`;
-    return `<div class="ffg-creator-picker">
-      <div class="ffg-creator-list">${this._searchBox()}<ol data-scroll="${this._step}">${list || `<li class="empty">${t("NothingFound")}</li>`}</ol></div>
-      <article data-scroll="${this._step}-${escapeHTML(shown?.uuid ?? "")}">${panel}</article></div>`;
+  /**
+   * The cards of a step, and beside them the text of the one that was clicked.
+   * @param {object[]} rows
+   * @param {{selected?: string[], card?: (row) => {art?: string, facts?: string, body?: string}, action?: (row, chosen) => string, tools?: string}} options
+   */
+  async _drawCards(rows, { selected = [], card = () => ({}), action = () => "", tools = "" } = {}) {
+    const found = [...this._found(rows)];
+    // what the character has comes first
+    found.sort((a, b) => selected.includes(b.name) - selected.includes(a.name));
+    const shown = rows.find((row) => row.uuid === this._shown[this._step]) ?? null;
+    const cards = found.map((row) => {
+      const chosen = selected.includes(row.name);
+      const { art = "", facts = "", body = "" } = card(row);
+      return `<article class="ffg-creator-card ${chosen ? "chosen" : ""} ${row === shown ? "shown" : ""}" data-do="show" data-uuid="${escapeHTML(row.uuid)}">${art}
+        <header><div><h3>${escapeHTML(row.name)}</h3>${facts ? `<small>${facts}</small>` : ""}</div>${action(row, chosen)}</header>${body}</article>`;
+    }).join("");
+    const text = shown ? `<aside class="ffg-creator-read" data-scroll="${this._step}-${escapeHTML(shown.uuid)}">
+      <header><h3>${escapeHTML(shown.name)}</h3>${button("show", "", { icon: "fa-solid fa-xmark", data: { uuid: "" }, tip: game.i18n.localize("Close") })}</header>
+      <div class="ffg-creator-text">${await this._description(shown.uuid) || `<p class="ffg-creator-empty">${t("NoText")}</p>`}</div></aside>` : "";
+    return `<div class="ffg-creator-tools">${this._searchBox()}${tools}</div>
+      <div class="ffg-creator-gallery ${shown ? "reading" : ""}"><div class="ffg-creator-cards" data-scroll="${this._step}">${cards || `<p class="ffg-creator-empty">${t("NothingFound")}</p>`}</div>${text}</div>`;
+  }
+
+  /** The button of a card, or the word for the one that is chosen. */
+  _chooseButton(row, chosen, action, label, refuse = "") {
+    if (chosen) return `<span class="ffg-creator-chosen"><i class="fa-solid fa-check" inert></i> ${t("Chosen")}</span>`;
+    return button(action, label, { data: { uuid: row.uuid }, disabled: Boolean(refuse), tip: refuse, css: "ffg-creator-main" });
+  }
+
+  _chips(entries) {
+    return entries.length ? `<div class="ffg-creator-chips">${entries.map(({ name, tip }) => `<span${tip ? ` data-tooltip="${escapeHTML(tip)}"` : ""}>${escapeHTML(name)}</span>`).join("")}</div>` : "";
+  }
+
+  _tiles(values) {
+    return `<div class="ffg-creator-stats">${CHARACTERISTICS.map((key) => `<span data-tooltip="${loc(`SWFFG.Characteristic${key}`)}"><b>${values[key]}</b>${this._short(key)}</span>`).join("")}</div>`;
+  }
+
+  /** A characteristic's abbreviation. */
+  _short(key) {
+    return escapeHTML(game.i18n.localize(CONFIG.FFG.characteristics[key]?.abrev ?? key.slice(0, 3)));
   }
 
   /* ----- Concept ----- */
@@ -438,23 +503,38 @@ export default class CharacterCreator extends ApplicationV2 {
       const options = game.users.filter((user) => !user.isGM).map((user) => `<option value="${user.id}"${user === owner ? " selected" : ""}>${escapeHTML(user.name)}</option>`).join("");
       player = `<label><span>${t("Player")}</span><select name="player"><option value="">${t("NoPlayer")}</option>${options}</select></label>`;
     }
-    const story = STORY.map((type) => {
-      if (type === "obligation" && !setting("creatorObligation")) return "";
-      const own = actor.items.filter((item) => item.type === type);
-      const rows = this._rows[type].filter((row) => !own.some((item) => item.name === row.name));
-      const chips = own.map((item) => `<li>${escapeHTML(item.name)}${button("remove-story", "", { icon: "fa-solid fa-xmark", data: { id: item.id }, tip: text("Remove") })}</li>`).join("");
-      const options = rows.map((row) => `<option value="${escapeHTML(row.uuid)}">${escapeHTML(row.name)}</option>`).join("");
-      return `<div class="ffg-creator-story"><h3>${t(`Story.${type}`)}</h3><ul>${chips}</ul>
-        <select name="story"><option value="">${t("AddStory")}</option>${options}</select></div>`;
-    }).join("");
     return `<div class="ffg-creator-concept" data-scroll="concept">
-      <div class="ffg-creator-portrait">
+      <div class="ffg-creator-panel ffg-creator-portrait">
         <img src="${escapeHTML(actor.img)}" alt="">
         ${button("portrait", t("Portrait"), { icon: "fa-solid fa-image", disabled: !game.user.can("FILES_BROWSE") })}
       </div>
-      <div class="ffg-creator-fields">${field(t("Name"), "name", actor.name)}${player}${general}</div>
-      <div class="ffg-creator-stories">${story}</div>
+      <div class="ffg-creator-panel ffg-creator-fields">${field(t("Name"), "name", actor.name)}${player}${general}</div>
     </div>`;
+  }
+
+  /* ----- Background, obligations, motivations ----- */
+
+  async _drawStory(type) {
+    const own = this.actor.items.filter((item) => item.type === type);
+    // what the character has, though no list holds it any more
+    const rows = [...this._rows[type], ...own.filter((item) => !this._rows[type].some((row) => row.name === item.name))
+      .map((item) => ({ uuid: item.uuid, name: item.name, img: item.img, type, system: item.system, search: item.name.toLocaleLowerCase() }))];
+    const kindOf = (row) => String(row.system.type || "").trim();
+    const kinds = [...new Set(rows.map(kindOf).filter(Boolean))].sort((a, b) => a.localeCompare(b, game.i18n.lang));
+    const kind = kinds.includes(this._kind[type]) ? this._kind[type] : "";
+    const label = (value) => escapeHTML(value.charAt(0).toUpperCase() + value.slice(1));
+    const tools = kinds.length > 1 ? `<select name="kind"><option value="">${t("AllKinds")}</option>${kinds.map((value) => `<option value="${escapeHTML(value)}"${value === kind ? " selected" : ""}>${label(value)}</option>`).join("")}</select>` : "";
+    return this._drawCards(rows.filter((row) => !kind || kindOf(row) === kind), {
+      selected: own.map((item) => item.name),
+      tools,
+      card: (row) => ({
+        facts: kinds.length > 1 ? label(kindOf(row)) : "",
+        body: `<p class="ffg-creator-blurb">${escapeHTML(plain(row.system.description, 170))}</p>`,
+      }),
+      action: (row, chosen) => (chosen
+        ? button("remove-story", t("Remove"), { icon: "fa-solid fa-check", data: { id: own.find((item) => item.name === row.name).id }, css: "on" })
+        : button("story", t("Add"), { data: { uuid: row.uuid }, css: "ffg-creator-main" })),
+    });
   }
 
   /* ----- Species ----- */
@@ -463,14 +543,20 @@ export default class CharacterCreator extends ApplicationV2 {
     const own = this._item("species");
     const value = (row, key) => int(row.system.attributes?.[key]?.value);
     const open = own && SpeciesChoices.isOpen(own) ? `<p class="ffg-creator-open">${t("SpeciesOpen")} ${button("species-choices", t("Answer"), { icon: "fa-solid fa-list-check" })}</p>` : "";
-    return open + await this._drawPicker(this._rows.species, {
-      selected: own?.name,
-      note: (row) => `${int(row.system.startingXP)} XP`,
-      details: (row) => `<div class="ffg-creator-stats">${CHARACTERISTICS.map((key) => `<span><b>${value(row, key) || 2}</b>${loc(`SWFFG.Characteristic${key}`)}</span>`).join("")}</div>
-        <div class="ffg-creator-stats small"><span><b>${value(row, "Wounds")}</b>${t("WoundsBase")}</span><span><b>${value(row, "Strain")}</b>${t("StrainBase")}</span>
-        <span><b>${int(row.system.startingXP)}</b>${t("StartingXP")}</span></div>`,
-      action: "species",
-      actionLabel: own ? t("ChangeTo") : t("Choose"),
+    return open + await this._drawCards(this._rows.species, {
+      selected: own ? [own.name] : [],
+      card: (row) => {
+        const tiles = Object.fromEntries(CHARACTERISTICS.map((key) => [key, value(row, key) || 2]));
+        return {
+          art: `<div class="ffg-creator-art">${picture(row.img) || `<b aria-hidden="true">${escapeHTML(row.name.charAt(0))}</b>`}</div>`,
+          facts: t("SpeciesFacts", { xp: int(row.system.startingXP), wounds: value(row, "Wounds") + tiles.Brawn, strain: value(row, "Strain") + tiles.Willpower }),
+          body: this._tiles(tiles) + this._chips([
+            ...names(row.system.talents).map((name) => ({ name })),
+            ...Object.values(row.system.abilities ?? {}).filter((entry) => entry?.name).map((entry) => ({ name: entry.name, tip: plain(entry.system?.description) })),
+          ]),
+        };
+      },
+      action: (row, chosen) => this._chooseButton(row, chosen, "species", t("Choose")),
     });
   }
 
@@ -541,27 +627,67 @@ export default class CharacterCreator extends ApplicationV2 {
     const chosen = this.creation[list] ?? [];
     const free = this._freeRanks(item);
     const cap = this._limit("creatorMaxSkill");
-    const rows = this._careerSkills(item).map((key) => {
+    return `<div class="ffg-creator-ranks">${this._careerSkills(item).map((key) => {
       const on = chosen.includes(key);
-      const rank = int(this.actor.system.skills[key].rank);
+      const skill = this.actor.system.skills[key];
+      const rank = int(skill.rank);
       const full = !on && (chosen.length >= free || (cap && rank >= cap));
-      return `<button type="button" class="ffg-creator-rank ${on ? "on" : ""}" data-do="rank" data-list="${list}" data-skill="${escapeHTML(key)}"${full ? " disabled" : ""}>
-        <i class="fa-${on ? "solid fa-square-check" : "regular fa-square"}" inert></i> ${escapeHTML(this._skillLabel(key))} <b>${rank}</b></button>`;
-    }).join("");
-    return `<div class="ffg-creator-ranks"><h3>${t("FreeRanks", { name: item.name, used: chosen.length, free })}</h3><div>${rows}</div></div>`;
+      return `<button type="button" class="${on ? "on" : ""}" data-do="rank" data-list="${list}" data-skill="${escapeHTML(key)}" aria-pressed="${on}"${full ? " disabled" : ""}>
+        <i class="fa-solid ${on ? "fa-check" : "fa-plus"}" inert></i> ${escapeHTML(this._skillLabel(key))} <small>${this._short(skill.characteristic)}</small> <b>${rank}</b></button>`;
+    }).join("")}</div>`;
   }
 
+  /** One of the four numbered parts of the career step. */
+  _part(number, title, content, { done = false, count = "" } = {}) {
+    return `<section class="ffg-creator-panel ffg-creator-part ${done ? "done" : ""}"><header><b>${number}</b><h3>${title}</h3><span>${count}</span></header>${content}</section>`;
+  }
+
+  _facts(...rows) {
+    return rows.filter(([, value]) => value).map(([label, value]) => `<dl><dt>${label}</dt><dd>${escapeHTML(value)}</dd></dl>`).join("");
+  }
+
+  _careerFacts(row) {
+    return this._facts([t("CareerSkills"), this._skillNames(row).map((key) => this._skillLabel(key)).join(" · ")], [t("Specializations"), names(row.system.specializations).sort().join(" · ")]);
+  }
+
+  _specializationFacts(row) {
+    const first = [0, 1, 2, 3].map((index) => row.system.talents?.[`talent${index}`]?.name).filter(Boolean);
+    return this._facts([t("BonusSkills"), this._skillNames(row).map((key) => this._skillLabel(key)).join(" · ")])
+      + (first.length ? `<dl><dt>${t("FirstTalents")}</dt></dl>${this._chips([...new Set(first)].map((name) => ({ name })))}` : "");
+  }
+
+  /** The chosen career or specialization, or all there are to choose from. */
+  _pickOrCards(type, own, rows, { facts, label, refuse = "" }) {
+    if (own && !this._changing[type]) {
+      const row = { uuid: own.uuid, name: own.name, system: own.system };
+      return `<div class="ffg-creator-picked"><article class="ffg-creator-card chosen"><header><div><h3>${escapeHTML(own.name)}</h3></div>${this._chooseButton(row, true)}</header>${facts(row)}</article>
+        ${button("change", t(type === "career" ? "OtherCareer" : "OtherSpecialization"), { icon: "fa-solid fa-rotate", data: { type }, disabled: Boolean(refuse), tip: refuse })}
+        ${button("open-item", t("OpenSheet"), { icon: "fa-solid fa-diagram-project", data: { id: own.id } })}</div>`;
+    }
+    const cards = rows.map((row) => `<article class="ffg-creator-card ${row.name === own?.name ? "chosen" : ""}">
+      <header><div><h3><a data-do="open-uuid" data-uuid="${escapeHTML(row.uuid)}" data-tooltip="${t("OpenSheet")}">${escapeHTML(row.name)}</a></h3></div>${this._chooseButton(row, row.name === own?.name, type, label, refuse)}</header>${facts(row)}</article>`).join("");
+    return `<div class="ffg-creator-cards">${cards || `<p class="ffg-creator-empty">${t("NothingFound")}</p>`}</div>
+      ${own ? button("change", t("KeepThis", { name: own.name }), { icon: "fa-solid fa-xmark", data: { type } }) : ""}`;
+  }
+
+  /** Career, its free ranks, the first specialization and its free ranks, on one page. */
   async _draw_career() {
-    const own = this._item("career");
-    const ranks = own ? this._drawRanks(own, "careerRanks") : "";
-    const picks = this._drawPowerPicks();
-    return ranks + picks + await this._drawPicker(this._rows.career, {
-      selected: own?.name,
-      details: (row) => `<p><b>${t("CareerSkills")}:</b> ${escapeHTML(this._skillNames(row).map((key) => this._skillLabel(key)).join(", "))}</p>
-        <p><b>${t("Specializations")}:</b> ${escapeHTML(Object.values(row.system.specializations ?? {}).map((entry) => entry?.name).filter(Boolean).sort().join(", "))}</p>`,
-      action: "career",
-      actionLabel: own ? t("ChangeTo") : t("Choose"),
-    });
+    const career = this._item("career");
+    const first = this._firstSpecialization;
+    const waiting = (key) => `<p class="ffg-creator-empty">${t(key)}</p>`;
+    const ranks = (item, list) => ({ used: (this.creation[list] ?? []).length, free: this._freeRanks(item) });
+    const of = ({ used, free }) => `${used} / ${free}`;
+    const careerRanks = ranks(career, "careerRanks");
+    const specRanks = ranks(first, "specRanks");
+    return `<div class="ffg-creator-parts" data-scroll="career">${this._drawPowerPicks()}
+      ${this._part(1, t("Career"), this._pickOrCards("career", career, this._rows.career, { facts: (row) => this._careerFacts(row), label: t("Choose") }), { done: Boolean(career) })}
+      ${this._part(2, t("CareerRanks"), career ? `<p>${t("CareerRanksNote", { free: careerRanks.free })}</p>${this._drawRanks(career, "careerRanks")}` : waiting("CareerFirst"),
+    { done: career && careerRanks.used >= careerRanks.free, count: career ? of(careerRanks) : "" })}
+      ${this._part(3, t("Specialization"), career ? this._pickOrCards("specialization", first, await this._firstSpecializations(), {
+    facts: (row) => this._specializationFacts(row), label: t("ChooseFree"), refuse: this._specializations.length > 1 ? text("OnlyWhileFirst") : "",
+  }) : waiting("CareerFirst"), { done: Boolean(first) })}
+      ${this._part(4, t("SpecializationRanks"), first ? `<p>${t("SpecializationRanksNote", { free: specRanks.free })}</p>${this._drawRanks(first, "specRanks")}` : waiting("SpecializationFirst"),
+    { done: first && specRanks.used >= specRanks.free, count: first ? of(specRanks) : "" })}</div>`;
   }
 
   /** Career Powers' picks that wait for an answer. */
@@ -586,6 +712,7 @@ export default class CharacterCreator extends ApplicationV2 {
       await this._syncRanks();
     }
     await this.actor.createEmbeddedDocuments("Item", [data]);
+    this._changing.career = false;
   }
 
   /** A specialization can go once nothing in it is learned and nothing it gave is kept. */
@@ -599,27 +726,16 @@ export default class CharacterCreator extends ApplicationV2 {
 
   /* ----- Specialization ----- */
 
-  async _draw_specialization() {
-    const career = this._item("career");
-    if (!career) return `<p class="ffg-creator-empty">${t("CareerFirst")}</p>`;
-    const own = this._firstSpecialization;
+  /** The specializations the career lists. */
+  async _firstSpecializations() {
     const offers = await this._specializationOffers();
-    const names = new Set(Object.values(offers.inCareer).map((entry) => entry?.name));
-    const rows = this._rows.specialization.filter((row) => names.has(row.name));
+    const listed = new Set(names(offers.inCareer));
+    const rows = this._rows.specialization.filter((row) => listed.has(row.name));
     // an entry the career lists that no compendium or World Item of this name holds is still offered, by its own link
     for (const entry of Object.values(offers.inCareer)) {
-      if (entry?.name && !rows.some((row) => row.name === entry.name)) {
-        rows.push({ uuid: entry.source, name: entry.name, img: "icons/svg/item-bag.svg", type: "specialization", system: {}, search: entry.name.toLocaleLowerCase() });
-      }
+      if (entry?.name && !rows.some((row) => row.name === entry.name)) rows.push({ uuid: entry.source, name: entry.name, type: "specialization", system: {} });
     }
-    const ranks = own ? this._drawRanks(own, "specRanks") : "";
-    return ranks + this._drawPowerPicks() + await this._drawPicker(rows, {
-      selected: own?.name,
-      details: (row) => (row.system.careerSkills ? `<p><b>${t("BonusSkills")}:</b> ${escapeHTML(this._skillNames(row).map((key) => this._skillLabel(key)).join(", "))}</p>` : ""),
-      action: "specialization",
-      actionLabel: own ? t("ChangeTo") : t("ChooseFree"),
-      refuse: this._specializations.length > 1 ? text("OnlyWhileFirst") : "",
-    });
+    return rows;
   }
 
   async _specializationOffers() {
@@ -638,6 +754,7 @@ export default class CharacterCreator extends ApplicationV2 {
       await this._syncRanks();
     }
     await this.actor.createEmbeddedDocuments("Item", [data]);
+    this._changing.specialization = false;
   }
 
   /* ----- Free ranks ----- */
@@ -703,24 +820,25 @@ export default class CharacterCreator extends ApplicationV2 {
     };
     const maxCharacteristic = this._limit("creatorMaxCharacteristic") || int(setting("maxAttribute"));
     const maxSkill = this._limit("creatorMaxSkill") || int(setting("maxSkill"));
-    const characteristics = CHARACTERISTICS.map((key) => `<div class="ffg-creator-char"><span>${loc(`SWFFG.Characteristic${key}`)}</span><div>${steps({
+    const characteristics = CHARACTERISTICS.map((key) => `<div class="ffg-creator-char"><div>${steps({
       path: `system.characteristics.${key}.value`, cost: XpPurchase.characteristicCost(actor, key), value: int(actor.system.characteristics[key].value), cap: maxCharacteristic, buy: "buy-characteristic", data: { key },
-    })}</div></div>`).join("");
+    })}</div><span>${loc(`SWFFG.Characteristic${key}`)}</span></div>`).join("");
     const groups = SKILL_TYPES.map((type) => {
       const keys = Object.keys(actor.system.skills).filter((key) => (CONFIG.FFG.skills?.[key]?.type ?? actor.system.skills[key].type) === type)
         .sort((a, b) => this._skillLabel(a).localeCompare(this._skillLabel(b), game.i18n.lang));
       if (!keys.length) return "";
-      return `<div><h3>${loc(`SWFFG.Skills${type}`)}</h3>${keys.map((key) => {
+      return `<div><h3><span>${loc(`SWFFG.Skills${type}`)}</span><small>${loc("SWFFG.SkillsRoll")}</small><small>${loc("SWFFG.SkillsRank")}</small></h3>${keys.map((key) => {
         const skill = actor.system.skills[key];
-        return `<div class="ffg-creator-skill ${skill.careerskill ? "career" : ""}"><span class="name"${skill.careerskill ? ` data-tooltip="${t("CareerSkill")}"` : ""}>${escapeHTML(this._skillLabel(key))}</span>${this._pool(key)}
+        return `<div class="ffg-creator-skill ${skill.careerskill ? "career" : ""}"><span class="name"${skill.careerskill ? ` data-tooltip="${t("CareerSkill")}"` : ""}>${escapeHTML(this._skillLabel(key))} <em>${this._short(skill.characteristic)}</em></span>${this._pool(key)}
           <div>${steps({ path: `system.skills.${key}.rank`, cost: XpPurchase.skillCost(actor, key), value: int(skill.rank), cap: maxSkill, buy: "buy-skill", data: { key } })}</div></div>`;
       }).join("")}</div>`;
     }).join("");
+    const block = (label, value) => `<div><span>${label}</span><b>${value}</b></div>`;
     return `<div class="ffg-creator-xp" data-scroll="xp">
-      <p class="ffg-creator-note">${t("CharacteristicsNote")}</p>
       <div class="ffg-creator-chars">${characteristics}</div>
-      ${await this._drawTrees(available)}
-      <div class="ffg-creator-skills">${groups}</div></div>`;
+      <div class="ffg-creator-blocks">${block(t("Wounds"), int(actor.system.stats.wounds.max))}${block(t("Strain"), int(actor.system.stats.strain.max))}</div>
+      <div class="ffg-creator-skills">${groups}</div>
+      ${await this._drawTrees(available)}</div>`;
   }
 
   async _drawTrees(available) {
@@ -738,7 +856,7 @@ export default class CharacterCreator extends ApplicationV2 {
       ${button("open-item", t("OpenTree"), { icon: "fa-solid fa-diagram-project", data: { id: item.id } })}
       ${refundable ? button("refund-item", "", { icon: "fa-solid fa-rotate-left", data: { id: item.id }, tip: text("Refund") }) : ""}</li>`;
     const specializations = this._specializations.map((item, index) => tree(item, index > 0)).join("");
-    let html = `<div class="ffg-creator-trees"><div><h3>${t("Specializations")}</h3><ul>${specializations}</ul>
+    let html = `<div class="ffg-creator-trees"><div class="ffg-creator-panel"><h3>${t("Specializations")}</h3><ul>${specializations}</ul>
       ${this._item("career") && owned.size ? `<select name="new-specialization"${cost > available ? " disabled" : ""}><option value="">${t("BuySpecialization", { cost })}</option>
         ${group(t("InCareer"), Object.values(offers.inCareer))}${group(t("Universal"), offers.universal)}${group(t("OutOfCareer"), offers.outCareer)}</select>` : ""}</div>`;
     const rating = int(actor.system.stats.forcePool?.max);
@@ -746,7 +864,7 @@ export default class CharacterCreator extends ApplicationV2 {
       const powers = actor.items.filter((item) => item.type === "forcepower");
       const known = new Set(powers.map((item) => item.name));
       const offered = (await XpPurchase.forcePowerOffers(actor)).filter((offer) => !known.has(offer.name) && !(offer.requiredForceRating > rating));
-      html += `<div><h3>${t("ForcePowers", { rating })}</h3>${this._drawPowerPicks()}<ul>${powers.map((item) => tree(item, true)).join("")}</ul>
+      html += `<div class="ffg-creator-panel"><h3>${t("ForcePowers", { rating })}</h3>${this._drawPowerPicks()}<ul>${powers.map((item) => tree(item, true)).join("")}</ul>
         <select name="new-power"><option value="">${t("BuyPower")}</option>${offered.map((offer) => `<option value="${escapeHTML(offer.source)}"${int(offer.cost) > available ? " disabled" : ""}>${escapeHTML(offer.name)} (${escapeHTML(offer.cost)} XP)${offer.careerPower ? " ★" : ""}</option>`).join("")}</select></div>`;
     }
     return `${html}</div>`;
@@ -825,7 +943,7 @@ export default class CharacterCreator extends ApplicationV2 {
         <div class="ffg-creator-table" data-scroll="shop-${shop.type}"><table><thead><tr>${head}<th></th></tr></thead><tbody>${body}</tbody></table>
         ${rows.length > ROWS ? `<p class="ffg-creator-empty">${t("More", { count: rows.length - ROWS })}</p>` : rows.length ? "" : `<p class="ffg-creator-empty">${t("NothingFound")}</p>`}</div>
       </div>
-      <aside><h3>${t("BoughtHere")}</h3><ul>${basket || `<li class="empty">${t("NothingBought")}</li>`}</ul></aside></div>`;
+      <aside class="ffg-creator-panel"><h3>${t("BoughtHere")}</h3><ul>${basket || `<li class="empty">${t("NothingBought")}</li>`}</ul></aside></div>`;
   }
 
   async _takeMoney() {
@@ -886,9 +1004,9 @@ export default class CharacterCreator extends ApplicationV2 {
     else if (SpeciesChoices.isOpen(species)) add("species", "speciesChoices");
     if (!career) add("career", "career");
     else if ((creation.careerRanks ?? []).length < this._freeRanks(career)) add("career", "ranks", { count: this._freeRanks(career) - (creation.careerRanks ?? []).length, name: career.name });
-    if (!first) add("specialization", "specialization");
-    else if ((creation.specRanks ?? []).length < this._freeRanks(first)) add("specialization", "ranks", { count: this._freeRanks(first) - (creation.specRanks ?? []).length, name: first.name });
-    for (const pick of CareerPowers.openPicks(actor)) add(pick.id === career?.id ? "career" : "specialization", "power", { name: actor.items.get(pick.id).name });
+    if (!first) add("career", "specialization");
+    else if ((creation.specRanks ?? []).length < this._freeRanks(first)) add("career", "ranks", { count: this._freeRanks(first) - (creation.specRanks ?? []).length, name: first.name });
+    for (const pick of CareerPowers.openPicks(actor)) add("career", "power", { name: actor.items.get(pick.id).name });
     const xp = XpPurchase.available(actor);
     if (xp < 0) add("xp", "overspent", { xp: -xp });
     else if (xp >= 5) add("xp", "xp", { xp });
@@ -904,14 +1022,14 @@ export default class CharacterCreator extends ApplicationV2 {
     const skills = Object.keys(this.actor.system.skills).filter((key) => int(this.actor.system.skills[key].rank) > 0)
       .sort((a, b) => this._skillLabel(a).localeCompare(this._skillLabel(b), game.i18n.lang))
       .map((key) => `<li><span class="name">${escapeHTML(this._skillLabel(key))}</span>${this._pool(key)}<b>${int(this.actor.system.skills[key].rank)}</b></li>`).join("");
-    const names = (type) => escapeHTML(this.actor.items.filter((item) => item.type === type).map((item) => item.name).join(", ")) || "–";
+    const owned = (type) => escapeHTML(this.actor.items.filter((item) => item.type === type).map((item) => item.name).join(", ")) || "–";
     return `<div class="ffg-creator-review" data-scroll="review">
-      <div><h3>${t(todo.length ? "StillOpen" : "AllDone")}</h3><ul class="todo">${list || `<li><i class="fa-solid fa-circle-check" inert></i> ${t("NothingOpen")}</li>`}</ul>
+      <div class="ffg-creator-panel"><h3>${t(todo.length ? "StillOpen" : "AllDone")}</h3><ul class="todo">${list || `<li><i class="fa-solid fa-circle-check" inert></i> ${t("NothingOpen")}</li>`}</ul>
         <p>${t("ReviewNote")}</p>
         <p><b>${t("SpentXP")}:</b> ${spent}</p>
-        ${GEAR.map((type) => `<p><b>${t(`Shop.${type}`)}:</b> ${names(type)}</p>`).join("")}
+        ${GEAR.map((type) => `<p><b>${t(`Shop.${type}`)}:</b> ${owned(type)}</p>`).join("")}
         ${button("sheet", t("OpenSheet"), { icon: "fa-solid fa-address-card" })}</div>
-      <div><h3>${t("SkillsWithRanks")}</h3><ul class="skills">${skills || `<li>–</li>`}</ul></div></div>`;
+      <div class="ffg-creator-panel"><h3>${t("SkillsWithRanks")}</h3><ul class="skills">${skills || `<li>–</li>`}</ul></div></div>`;
   }
 
   async _finish() {
@@ -931,18 +1049,26 @@ export default class CharacterCreator extends ApplicationV2 {
     const { actor } = this;
     const { stats, characteristics } = actor.system;
     const xp = XpPurchase.available(actor);
-    const names = (type) => escapeHTML(actor.items.filter((item) => item.type === type).map((item) => item.name).join(", ")) || "–";
-    const line = (label, value) => `<div><span>${label}</span><b>${value}</b></div>`;
+    const owned = (type) => actor.items.filter((item) => item.type === type).map((item) => item.name);
+    const line = (label, value) => `<div class="line"><span>${label}</span><b>${escapeHTML(value) || "–"}</b></div>`;
+    const stat = (label, value) => `<span>${label} <b>${value}</b></span>`;
+    const named = this._step === "concept"
+      ? `<h2>${escapeHTML(actor.name)}</h2>`
+      : `<label><span>${t("CharacterName")}</span><input type="text" name="name" value="${escapeHTML(actor.name)}"></label>`;
+    const morality = int(actor.system.morality?.value);
+    const alignment = int(stats.forcePool?.max) > 0 && morality > 0 ? `<div class="ffg-creator-alignment"><div><i style="left:${Math.clamp(100 - morality, 0, 100)}%"></i></div>
+      <p><span>${t("LightSide")}</span><small>${loc("SWFFG.DescriptionMorality")} ${morality}</small><span>${t("DarkSide")}</span></p></div>` : "";
     return `<aside class="ffg-creator-summary" data-scroll="summary">
-      <img src="${escapeHTML(actor.img)}" alt=""><h2>${escapeHTML(actor.name)}</h2>
-      <p>${names("species")}<br>${names("career")}<br>${names("specialization")}</p>
-      <div class="ffg-creator-stats">${CHARACTERISTICS.map((key) => `<span data-tooltip="${loc(`SWFFG.Characteristic${key}`)}"><b>${int(characteristics[key].value)}</b>${escapeHTML(game.i18n.localize(`SWFFG.Characteristic${key}`).slice(0, 3))}</span>`).join("")}</div>
-      ${line(t("Wounds"), int(stats.wounds.max))}${line(t("Strain"), int(stats.strain.max))}${line(t("Shop.soak"), int(stats.soak.value))}
-      ${line(t("Shop.defence"), `${int(stats.defence.melee)} / ${int(stats.defence.ranged)}`)}
-      ${line(t("Shop.encumbrance"), `${int(stats.encumbrance.value)} / ${int(stats.encumbrance.max)}`)}
-      <div class="ffg-creator-xpline ${xp < 0 ? "over" : ""}"><span>${t("XP")}</span><b>${xp} / ${int(actor.system.experience.total)}</b></div>
-      ${line(t("Money"), escapeHTML(CurrencyManager.format(CurrencyManager.getBalance(actor))))}
-      <p class="ffg-creator-count">${todo.length ? t("OpenCount", { count: todo.length }) : `<i class="fa-solid fa-circle-check" inert></i> ${t("NothingOpen")}`}</p></aside>`;
+      <header><button type="button" class="ffg-creator-face" data-do="portrait"${game.user.can("FILES_BROWSE") ? ` data-tooltip="${t("Portrait")}"` : " disabled"}><img src="${escapeHTML(actor.img)}" alt=""></button>${named}</header>
+      ${line(t("Step.species"), owned("species").join(", "))}${line(t("Career"), owned("career").join(", "))}${line(t("Specialization"), owned("specialization").join(", "))}
+      ${this._tiles(Object.fromEntries(CHARACTERISTICS.map((key) => [key, int(characteristics[key].value)])))}
+      <div class="ffg-creator-thresholds">${stat(t("Wounds"), int(stats.wounds.max))}${stat(t("Strain"), int(stats.strain.max))}${stat(t("Shop.soak"), int(stats.soak.value))}
+        ${stat(t("Shop.defence"), `${int(stats.defence.melee)}/${int(stats.defence.ranged)}`)}${stat(t("Shop.encumbrance"), `${int(stats.encumbrance.value)}/${int(stats.encumbrance.max)}`)}</div>
+      <div class="ffg-creator-purse"><div class="${xp < 0 ? "over" : ""}"><b>${xp}</b><span>${t("XPOf", { total: int(actor.system.experience.total) })}</span></div>
+        <div><b>${CurrencyManager.getBalance(actor).toLocaleString(game.i18n.lang)}</b><span>${t("Money")}</span></div></div>
+      ${alignment}
+      ${this._chips([...STORY.flatMap(owned), ...owned("ability")].map((name) => ({ name })))}
+      <button type="button" class="ffg-creator-count" data-do="step" data-step="review">${todo.length ? t("OpenCount", { count: todo.length }) : `<i class="fa-solid fa-circle-check" inert></i> ${t("NothingOpen")}`}</button></aside>`;
   }
 
   /* -------------------------------------------- */
@@ -981,7 +1107,7 @@ export default class CharacterCreator extends ApplicationV2 {
   }
 
   async _goTo(step) {
-    if (!STEPS.some(([id]) => id === step)) return;
+    if (!this._known(step)) return;
     this._step = step;
     this.render();
     // a GM looking around does not move the player's place
@@ -992,7 +1118,8 @@ export default class CharacterCreator extends ApplicationV2 {
     const { actor } = this;
     switch (action) {
       case "step": return this._goTo(data.step);
-      case "show": this._shown[this._step] = data.uuid; return this.render();
+      case "show": this._shown[this._step] = this._shown[this._step] === data.uuid ? "" : data.uuid; return this.render();
+      case "change": this._changing[data.type] = !this._changing[data.type]; return this.render();
       case "shop": this._shop.type = data.type; this._shop.sort = "name"; this._shop.down = false; return this.render();
       case "sort":
         this._shop.down = this._shop.sort === data.key && !this._shop.down;
@@ -1013,6 +1140,10 @@ export default class CharacterCreator extends ApplicationV2 {
       case "career": return this._run(() => this._pickCareer(data.uuid));
       case "specialization": return this._run(() => this._pickSpecialization(data.uuid));
       case "rank": return this._run(() => this._toggleRank(data.list, data.skill));
+      case "story": return this._run(async () => {
+        const copy = await this._copy(data.uuid);
+        if (copy) await actor.createEmbeddedDocuments("Item", [copy]);
+      });
       case "remove-story": return this._run(() => actor.deleteEmbeddedDocuments("Item", [data.id]));
       case "buy-characteristic": return this._run(() => XpPurchase.buyCharacteristic(actor, data.key));
       case "buy-skill": return this._run(() => XpPurchase.buySkill(actor, data.key));
@@ -1031,15 +1162,12 @@ export default class CharacterCreator extends ApplicationV2 {
       case "search": return null;
       case "follow":
         this._follow = checked;
-        if (checked && this.creation.step) this._step = this.creation.step;
+        if (checked) this._step = this._known(this.creation.step) ?? this._step;
         return this.render();
       case "ignore": this._ignoreLimits = game.user.isGM && checked; return this.render();
       case "affordable": this._shop.affordable = checked; return this.render();
       case "player": return this._run(() => this._setPlayer(value));
-      case "story": return value ? this._run(async () => {
-        const data = await this._copy(value);
-        if (data) await this.actor.createEmbeddedDocuments("Item", [data]);
-      }) : null;
+      case "kind": this._kind[this._step] = value; return this.render();
       case "new-specialization": return value ? this._run(() => this._buyTree(value, "specialization")) : null;
       case "new-power": return value ? this._run(() => this._buyTree(value, "forcepower")) : null;
       case "name":

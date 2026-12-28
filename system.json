@@ -2,7 +2,7 @@
   "id": "starwarsffg",
   "title": "Star Wars FFG",
   "description": "A system for playing Star Wars FFG games.",
-  "version": "6.0.24",
+  "version": "6.0.25",
   "compatibility": {
     "minimum": 14,
     "verified": "14.371"
@@ -29,6 +29,7 @@
     "styles/starwarsffg.css",
     "styles/swffg-sheet2.css",
     "styles/ffg-tools.css",
+    "styles/ffg-neon.css",
     "lib/pure/grids-min.css"
   ],
   "socket": true,

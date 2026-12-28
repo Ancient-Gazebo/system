@@ -32,6 +32,13 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.25`
+* **Character Creator** laid out anew: nine steps along the top (background, obligation and motivations are new), species and careers
+  as cards to choose from with their numbers and skills on them, and the character as it stands on the right.
+* **The roll card with the dice pictures is the default again.** The neon one: Configure Settings, Roll Card Look.
+* **Spending in the roll card** has everything the window had: the Combat and General tables, the same groups, full descriptions,
+  limits and who a result lands on.
+
 `6.0.24`
 * **Spend results in the roll card**: Spend opens a list under the card instead of a window. Options are grouped by price;
   pick as many as the roll pays for, choose who they land on, and apply them together. A triumph is only used where advantage

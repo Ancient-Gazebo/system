@@ -1,14 +1,13 @@
 /**
  * Spending results in the roll card itself.
  *
- * The Spend button of a roll card opens a list under it: what can be bought, by price, in two halves (advantage and
- * triumph; threat and despair, for the GM). Options are picked by clicking, several at a time, and carried out together
- * with Apply. What each pick is paid with is worked out here ({@link payFor}): the cheap symbols first, a triumph or a
- * despair only where they fall short. A click on a pick's price pays with the other symbol instead.
+ * The Spend button of a roll card opens a list under it with everything the window has: the same groups, and every
+ * option with its description, how often it was used, who it lands on and a button per price. A press on a price picks
+ * the option; several picks are carried out together with Apply. A pick is paid with the symbol that was pressed until
+ * its price is clicked in the list of picks, where there is another way to pay.
  *
  * Nothing is decided here. The options, who they land on and why one is not to be had come from SpendResults, which
- * checks every pick again when it carries the request out (helpers/spend-results.js). Options that cost more than the
- * roll has left are not listed.
+ * checks every pick again when it carries the request out (helpers/spend-results.js).
  *
  * The list is kept per message on this client, so the card may be drawn again (each spend does that) without losing
  * picks. Clicks are caught by one capture-phase listener for the page, as for the other card buttons
@@ -23,8 +22,16 @@ import { escapeHTML, loc } from "./html.js";
 const STRONG = new Set(["triumph", "despair"]);
 /** How long the Apply button waits for an answer before it can be pressed again (the GM may have dropped). */
 const ANSWER_MS = 8000;
-const GROUP_ICON = { weapon: "fa-crosshairs", talent: "fa-hand-sparkles", item: "fa-toolbox", custom: "fa-pen" };
-const GROUP_ORDER = ["weapon", "talent", "item", "custom", "table"];
+/** The groups in the window's order; the table's options are split by what they are paid with. */
+const GROUPS = [
+  ["weapon", "SWFFG.Spend.Groups.Weapon", (option) => option.group === "weapon"],
+  ["plus", "SWFFG.Spend.Groups.Positive", (option) => option.group === "table" && isPlus(option)],
+  ["minus", "SWFFG.Spend.Groups.Negative", (option) => option.group === "table" && !isPlus(option)],
+  ["talent", "SWFFG.Spend.Groups.Talent", (option) => option.group === "talent"],
+  ["item", "SWFFG.Spend.Groups.Item", (option) => option.group === "item"],
+  ["custom", "SWFFG.Spend.Groups.Custom", (option) => option.group === "custom"],
+];
+const isPlus = (option) => PLAYER_SYMBOLS.some((symbol) => symbol in option.costs);
 
 /**
  * What each pick is paid with: as few triumphs and despairs as possible, then as little of the rest.
@@ -59,7 +66,7 @@ export function payFor(picks, remaining) {
 }
 
 export default class SpendPanel {
-  /** message id -> `{open, context, closed: Set, picks: [{optionId, symbol, target}], pending}` */
+  /** message id -> `{open, context, closed: Set, picks: [{optionId, symbol, target}], targets: {optionId: uuid}, pending}` */
   static _states = new Map();
 
   /** The page, and every window the chat log may have been moved into. */
@@ -87,12 +94,19 @@ export default class SpendPanel {
 
   /** Put the list under a card's strip, if it is open. */
   static draw(strip, message) {
-    strip.parentElement?.querySelector(":scope > .ffg-spend-panel")?.remove();
+    const old = strip.parentElement?.querySelector(":scope > .ffg-spend-panel");
+    const scroll = old?.querySelector(".ffg-spend-list")?.scrollTop ?? 0;
+    old?.remove();
     const button = strip.querySelector(".ffg-spend-open");
     const state = this._states.get(message.id);
     const open = !!state?.open && SpendResults.inCard;
     button?.setAttribute("aria-expanded", String(open));
-    if (open) strip.after(this._build(message, state));
+    // the list counts what is left itself, picks included
+    strip.classList.toggle("open", open);
+    if (!open) return;
+    const panel = this._build(message, state);
+    strip.after(panel);
+    panel.querySelector(".ffg-spend-list").scrollTop = scroll;
   }
 
   /** Draw the open lists again: one message's, or all of them. */
@@ -135,7 +149,7 @@ export default class SpendPanel {
   }
 
   /** Why an option cannot be picked (again), or null. */
-  static _blocked(message, state, read, option) {
+  static _blocked(message, state, read, option, symbol) {
     const picked = state.picks.filter((pick) => pick.optionId === option.id).length;
     const used = SpendResults.state(message).history.filter((entry) => entry.option === option.id).length;
     if (option.max && used + picked >= option.max) return game.i18n.format("SWFFG.Spend.Errors.MaxReached", { max: option.max });
@@ -149,36 +163,38 @@ export default class SpendPanel {
     if (!SpendResults.targetAvailable(option, message)) {
       return game.i18n.localize(option.target === "target" ? "SWFFG.Spend.Target.NoneTargeted" : option.target === "nextAlly" ? "SWFFG.Spend.Errors.NoAllySlot" : "SWFFG.Spend.Target.NoAllies");
     }
-    if (!payFor([...read.priced(), { costs: option.costs }], read.remaining)) return game.i18n.localize("SWFFG.Spend.Panel.NotEnough");
+    if (!payFor([...read.priced(), { costs: option.costs, symbol }], read.remaining)) return game.i18n.localize("SWFFG.Spend.Panel.NotEnough");
     return null;
-  }
-
-  static _price(costs) {
-    return SYMBOLS.filter((symbol) => costs[symbol])
-      .map((symbol) => `<span class="ffg-spend-cost">${costs[symbol] <= 3 ? symbolIcon(symbol).repeat(costs[symbol]) : `${costs[symbol]}${symbolIcon(symbol)}`}</span>`)
-      .join(`<small>${loc("SWFFG.Spend.Panel.Or")}</small>`);
   }
 
   static _build(message, state) {
     const read = this._read(message, state);
+    const rolled = SpendResults.rolled(message);
+    const allowed = SpendResults.symbolsFor(game.user);
     const panel = document.createElement("div");
     panel.className = `ffg-spend-panel${state.pending ? " pending" : ""}`;
 
+    const badges = SYMBOLS.filter((symbol) => rolled[symbol] > 0)
+      .map((symbol) => {
+        const left = allowed.includes(symbol) ? read.left[symbol] : SpendResults.remaining(message)[symbol];
+        return `<span class="ffg-spend-badge${left ? "" : " spent"}">${symbolIcon(symbol)}<b>${left}</b><small>/ ${rolled[symbol]}</small></span>`;
+      })
+      .join("");
     const tabs = ["combat", "general"]
       .map((context) => `<button type="button" data-spend="context" data-context="${context}" aria-pressed="${context === state.context}">${loc(`SWFFG.Spend.Context.${context}`)}</button>`)
       .join("");
-    const sides = [
-      ["plus", PLAYER_SYMBOLS, "SWFFG.Spend.Groups.Positive"],
-      ["minus", SYMBOLS.filter((symbol) => !PLAYER_SYMBOLS.includes(symbol)), "SWFFG.Spend.Groups.Negative"],
-    ]
-      .filter(([, symbols]) => symbols.some((symbol) => read.remaining[symbol] > 0))
-      .map(([side, symbols, title]) => this._side(message, state, read, side, symbols, title))
+    const groups = GROUPS.map(([key, title, holds]) => this._group(message, state, read, key, title, read.options.filter(holds))).join("");
+    const picks = state.picks
+      .map((pick, index) => this._pick(message, state, read, { pick, index, option: read.byId.get(pick.optionId), symbol: read.payment[index] }))
       .join("");
     const count = state.picks.length;
     panel.innerHTML = `
+      <div class="ffg-spend-badges">${badges}</div>
       <div class="ffg-spend-switch">${tabs}</div>
-      ${sides || `<p class="ffg-spend-none">${loc("SWFFG.Spend.Dialog.Nothing")}</p>`}
+      ${game.user.isGM ? "" : `<p class="ffg-spend-none">${loc("SWFFG.Spend.Dialog.PlayerNote")}</p>`}
+      <div class="ffg-spend-list">${groups || `<p class="ffg-spend-none">${loc("SWFFG.Spend.Dialog.Nothing")}</p>`}</div>
       ${count ? `
+      <div class="ffg-spend-picks">${picks}</div>
       <div class="ffg-spend-end">
         <button type="button" data-spend="clear"${state.pending ? " disabled" : ""}>${loc("SWFFG.Spend.Panel.Clear")}</button>
         <button type="button" class="ffg-spend-apply" data-spend="apply"${state.pending ? " disabled" : ""}><i class="fa-solid ${state.pending ? "fa-spinner fa-spin" : "fa-check"}" inert></i> ${loc("SWFFG.Spend.Panel.Apply", { count })}</button>
@@ -186,56 +202,43 @@ export default class SpendPanel {
     return panel;
   }
 
-  static _side(message, state, read, side, symbols, title) {
-    const closed = state.closed.has(side);
-    const counters = symbols
-      .filter((symbol) => read.remaining[symbol] > 0)
-      .map((symbol) => `<span class="ffg-spend-badge${read.left[symbol] ? "" : " spent"}">${symbolIcon(symbol)}<b>${read.left[symbol]}</b></span>`)
-      .join("");
-    const head = `<button type="button" class="ffg-spend-side-head" data-spend="side" data-side="${side}" aria-expanded="${!closed}">
-      <span>${loc(title)}</span><span class="ffg-spend-counters">${counters}<i class="fa-solid fa-chevron-${closed ? "down" : "up"}" inert></i></span></button>`;
-    if (closed) return `<section class="ffg-spend-side ${side}">${head}</section>`;
-
-    // by price; what the whole roll could not pay for is left out
-    const rows = new Map();
-    for (const option of read.options) {
-      if (!symbols.some((symbol) => option.costs[symbol])) continue;
-      if (!symbols.some((symbol) => option.costs[symbol] && option.costs[symbol] <= read.remaining[symbol])) continue;
-      const key = symbols.map((symbol) => option.costs[symbol] ?? "-").join("/");
-      if (!rows.has(key)) rows.set(key, []);
-      rows.get(key).push(option);
-    }
-    const weight = (options) => {
-      const costs = options[0].costs;
-      const weak = symbols.find((symbol) => !STRONG.has(symbol));
-      return costs[weak] ?? 100 + (costs[symbols.find((symbol) => STRONG.has(symbol))] ?? 0);
-    };
-    const list = [...rows.values()]
-      .sort((a, b) => weight(a) - weight(b))
-      .map((options) => {
-        const chips = options
-          .sort((a, b) => GROUP_ORDER.indexOf(a.group) - GROUP_ORDER.indexOf(b.group))
-          .map((option) => this._chip(message, state, read, option))
-          .join("");
-        return `<div class="ffg-spend-row"><span class="ffg-spend-row-price">${this._price(options[0].costs)}</span><span class="ffg-spend-chips">${chips}</span></div>`;
-      })
-      .join("");
-
-    const picks = state.picks
-      .map((pick, index) => ({ pick, index, option: read.byId.get(pick.optionId), symbol: read.payment[index] }))
-      .filter(({ symbol }) => symbols.includes(symbol))
-      .map((entry) => this._pick(message, state, read, entry))
-      .join("");
-    return `<section class="ffg-spend-side ${side}">${head}<div class="ffg-spend-rows">${list || `<p class="ffg-spend-none">${loc("SWFFG.Spend.Dialog.Nothing")}</p>`}</div>${picks ? `<div class="ffg-spend-picks">${picks}</div>` : ""}</section>`;
+  static _group(message, state, read, key, title, options) {
+    if (!options.length) return "";
+    const closed = state.closed.has(key);
+    const rows = closed ? "" : options.map((option) => this._option(message, state, read, option)).join("");
+    return `<section class="ffg-spend-group ${key}"><button type="button" class="ffg-spend-group-head" data-spend="group" data-group="${key}" aria-expanded="${!closed}">
+      <span>${loc(title)}</span><i class="fa-solid fa-chevron-${closed ? "down" : "up"}" inert></i></button>${rows}</section>`;
   }
 
-  static _chip(message, state, read, option) {
+  /** One option as the window shows it, with what is picked but not applied yet counted in. */
+  static _option(message, state, read, option) {
     const picked = state.picks.filter((pick) => pick.optionId === option.id).length;
-    const reason = state.pending ? null : this._blocked(message, state, read, option);
-    const tip = [option.description ? richText(option.description) : "", reason ? `<em>${escapeHTML(reason)}</em>` : ""].filter(Boolean).join("<br>");
-    const icon = GROUP_ICON[option.group] ? `<i class="fa-solid ${GROUP_ICON[option.group]}" inert></i> ` : "";
+    const used = SpendResults.state(message).history.filter((entry) => entry.option === option.id).length;
+    const limit = SpendResults.limitUse(message, option);
+    const same = limit ? state.picks.filter((pick) => read.byId.get(pick.optionId)?.limit === option.limit).length : 0;
+    const exhausted = (!!option.max && used + picked >= option.max) || (!!limit && limit.used + same >= limit.max);
+    const blocked = SpendResults.unavailableReason(message, option);
+    const count = option.max
+      ? ` <span class="ffg-spend-count">${used + picked}/${option.max}</span>`
+      : limit
+        ? ` <span class="ffg-spend-count" data-tooltip="${loc("SWFFG.Spend.BoostCapTooltip", { max: limit.max })}">${limit.used + same}/${limit.max}</span>`
+        : used + picked ? ` <span class="ffg-spend-count">×${used + picked}</span>` : "";
     // not `disabled`: a disabled button shows no tooltip, and the reason is in it
-    return `<button type="button" class="ffg-spend-chip" data-spend="add" data-option="${escapeHTML(option.id)}" aria-pressed="${picked > 0}" aria-disabled="${!!reason || !!state.pending}"${tip ? ` data-tooltip-html="${escapeHTML(tip)}" data-tooltip-class="ffg-spend-tip"` : ""}>${icon}${escapeHTML(option.title)}${picked > 1 ? ` <b>×${picked}</b>` : ""}</button>`;
+    const buttons = Object.entries(option.costs)
+      .map(([symbol, cost]) => {
+        const reason = state.pending ? null : this._blocked(message, state, read, option, symbol);
+        return `<button type="button" class="ffg-spend-pay" data-spend="add" data-option="${escapeHTML(option.id)}" data-symbol="${symbol}" aria-disabled="${!!reason || !!state.pending}"${reason ? ` data-tooltip="${escapeHTML(reason)}"` : ""}>${symbolIcon(symbol)}<b>${cost}</b></button>`;
+      })
+      .join("");
+    return `
+      <div class="ffg-spend-option${exhausted ? " exhausted" : ""}${picked ? " picked" : ""}" data-row="${escapeHTML(option.id)}">
+        <div class="ffg-spend-option-text">
+          <div class="ffg-spend-option-title">${escapeHTML(option.title)}${count}</div>
+          ${option.description ? `<div class="ffg-spend-option-desc">${richText(option.description)}</div>` : ""}
+          ${blocked ? `<div class="ffg-spend-target missing">${escapeHTML(blocked)}</div>` : SpendResults.targetControl(option, message, state.targets[option.id])}
+        </div>
+        <div class="ffg-spend-option-pay">${buttons}</div>
+      </div>`;
   }
 
   static _pick(message, state, read, { pick, index, option, symbol }) {
@@ -292,8 +295,12 @@ export default class SpendPanel {
     const select = typeof event.target?.matches === "function" && event.target.matches(".ffg-spend-panel select[data-target]") ? event.target : null;
     const state = select && this._states.get(this._messageOf(select)?.id);
     if (!state) return;
-    const pick = state.picks[Number(select.closest("[data-index]")?.dataset.index)];
-    if (pick) pick.target = select.value;
+    const row = select.closest("[data-row]");
+    if (row) state.targets[row.dataset.row] = select.value;
+    else {
+      const pick = state.picks[Number(select.closest("[data-index]")?.dataset.index)];
+      if (pick) pick.target = select.value;
+    }
   }
 
   static _toggle(message, button) {
@@ -301,10 +308,10 @@ export default class SpendPanel {
     let state = this._states.get(message.id);
     if (state) state.open = !state.open;
     else {
-      state = { open: true, context: SpendResults.defaultContext(), closed: new Set(), picks: [], pending: false };
+      state = { open: true, context: SpendResults.defaultContext(), closed: new Set(), picks: [], targets: {}, pending: false };
       // a GM opening a player's roll is there for its threat and despair
       const remaining = SpendResults.remaining(message);
-      if (game.user.isGM && !message.isAuthor && (remaining.threat || remaining.despair)) state.closed.add("plus");
+      if (game.user.isGM && !message.isAuthor && (remaining.threat || remaining.despair)) for (const group of ["weapon", "plus"]) state.closed.add(group);
       this._states.set(message.id, state);
     }
     this.redraw(message.id);
@@ -319,11 +326,15 @@ export default class SpendPanel {
       case "context":
         state.context = control.dataset.context;
         break;
-      case "side":
-        if (!state.closed.delete(control.dataset.side)) state.closed.add(control.dataset.side);
+      case "group":
+        if (!state.closed.delete(control.dataset.group)) state.closed.add(control.dataset.group);
         break;
       case "add":
-        state.picks.push({ optionId: control.dataset.option, symbol: null, target: null });
+        state.picks.push({
+          optionId: control.dataset.option,
+          symbol: control.dataset.symbol,
+          target: control.closest("[data-row]")?.querySelector("[data-target]")?.value ?? null,
+        });
         break;
       case "remove":
         state.picks.splice(index, 1);

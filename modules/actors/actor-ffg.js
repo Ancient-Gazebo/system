@@ -485,6 +485,8 @@ export class ActorFFG extends Actor {
       ImprovisedWeapons.applyTalents(actor);
       // Iron Body's Critical rating on Brawl weapons, what Burly takes off the carried weight (helpers/talent-automation.js)
       TalentAutomation.applyDerived(actor);
+      // weapons in the holsters of the armour worn weigh nothing (helpers/holsters.js)
+      Holsters.applyWeight(actor);
     }
     // damaged armour and gear (helpers/item-damage.js)
     ItemDamage.applyToActor(actor);
@@ -1222,9 +1224,6 @@ export class ActorFFG extends Actor {
     const data = actorData.system;
     const items = actorData.items;
     var encum = 0;
-    // weapons in the holsters of the armour worn weigh nothing (helpers/holsters.js)
-    const holstered = Holsters.holstered(actorData);
-    let holsteredWeight = 0;
 
     // Loop through all items
     items.forEach(function(item) {
@@ -1257,10 +1256,7 @@ export class ActorFFG extends Actor {
             if (item.system?.quantity?.value) {
               count = item.system.quantity.value;
             }
-            const weight = (item.system?.encumbrance?.adjusted !== undefined) ? item.system?.encumbrance?.adjusted : item.system?.encumbrance?.value;
-            const inside = holstered.get(item.id) ?? 0;
-            holsteredWeight += weight * inside;
-            encum += weight * (count - inside);
+            encum += ((item.system?.encumbrance?.adjusted !== undefined) ? item.system?.encumbrance?.adjusted : item.system?.encumbrance?.value) * count;
           } else {
             // Gear (and everything else with a weight) counts its full value once carried. This
             // used to require gear to be EQUIPPED, which under-counted a pack of stimpacks nobody
@@ -1293,7 +1289,6 @@ export class ActorFFG extends Actor {
     const adjustment = Number.isFinite(rawAdjustment) ? rawAdjustment : 0;
     data.stats.encumbranceCarried = encum;
     data.stats.encumbranceAdjustment = adjustment;
-    data.stats.encumbranceHolstered = holsteredWeight;
 
     // Set Encumbrance value on character.
     data.stats.encumbrance.value = encum + adjustment;

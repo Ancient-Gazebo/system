@@ -32,6 +32,12 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.28`
+* **Integrated Holsters**
+  * A drawn (equipped) weapon counts toward encumbrance again until it is put back. It keeps its holster, and its row says where it was drawn from.
+  * Burly counts for what fits: a weapon it brings down to 3 can be holstered.
+  * Weapons marked as not carried were missing from the list without a word. They are listed now, and holstering one picks it up.
+
 `6.0.27`
 * **Integrated Holsters**: pick which weapons are in an armor's holsters, and their encumbrance no longer counts while that armor
   is worn. Click "Holsters: 0 of 2" under the armor's name on the character sheet (or the gun button on the attachment in the

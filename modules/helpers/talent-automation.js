@@ -223,7 +223,7 @@ export default class TalentAutomation {
       // One left behind is not in the total either
       if (item.type !== "weapon" || !item.system?.equippable?.carried) continue;
       const weight = Number(item.system.encumbrance?.adjusted ?? item.system.encumbrance?.value) || 0;
-      // nor is one in a holster
+      // one in a holster is taken off whole (Holsters.applyWeight)
       relief += (weight - this.burly(actor, weight)) * ((Number(item.system.quantity?.value) || 0) - (holstered.get(item.id) ?? 0));
     }
     if (relief <= 0) return;

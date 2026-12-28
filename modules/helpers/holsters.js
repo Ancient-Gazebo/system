@@ -6,7 +6,8 @@
  *    attachment) and kept on the ARMOUR, `flags.starwarsffg.holsters` `{weapon id: how many}`, so every suit remembers its own.
  *    Read it through `loadout`, never directly: picks whose weapon is gone, left behind, too heavy or over the number of
  *    holsters are kept but do nothing.
- *  - A picked weapon weighs nothing while the armour is worn, drawn or not: the holster stays its own.
+ *  - A picked weapon weighs nothing while the armour is worn and the weapon is not drawn (equipped). A drawn one counts again, and
+ *    its holster stays its own. What Burly takes off a weapon counts for what fits, so all of this needs the actor's talents.
  *  - The attachment's own numbers (threshold +4, armour encumbrance +4) are not in the data sets. They are added here, unless
  *    the attachment has a modifier for them.
  *  - Installed options: one more holster each, a setback on others' checks to find the weapons (Talents panel, offered to the
@@ -18,6 +19,7 @@
 import { workingAttachments } from "./working-attachments.js";
 import { escapeHTML } from "./html.js";
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
+import TalentAutomation from "./talent-automation.js";
 
 const FLAG = "holsters";
 const NAME = /\bintegrated holsters?\b/i;
@@ -33,6 +35,9 @@ const t = (key, data) => (data ? game.i18n.format(`SWFFG.Holsters.${key}`, data)
 const textOf = (part) => `${part?.name ?? ""} ${part?.system?.description ?? ""}`.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
 const activeMods = (attachment) => (attachment?.system?.itemmodifier ?? []).filter((mod) => mod?.system?.active);
 const weightOf = (weapon) => Number(weapon?.system?.encumbrance?.adjusted ?? weapon?.system?.encumbrance?.value) || 0;
+/** What a weapon weighs for whoever holds it, with Burly. */
+const heldWeight = (weapon) => TalentAutomation.burly(weapon?.actor, weightOf(weapon));
+const isDrawn = (weapon) => Boolean(weapon?.system?.equippable?.equipped);
 const quantityOf = (weapon) => Math.max(0, int(weapon?.system?.quantity?.value));
 const isWorn = (armour) => Boolean(armour?.system?.equippable?.equipped) && armour.system.equippable.carried !== false;
 /** Not shut down by Ion or wrecked: what its modifiers would need to count. The holsters themselves hold either way. */
@@ -76,14 +81,14 @@ export default class Holsters {
 
   /** Whether a weapon can be in a holster: carried, light enough, and not part of something else (a bayonet). */
   static fits(weapon, limit) {
-    return this._candidate(weapon) && weightOf(weapon) <= limit;
+    return this._candidate(weapon) && Boolean(weapon.system.equippable?.carried) && heldWeight(weapon) <= limit;
   }
 
   static _candidate(weapon) {
-    return weapon?.type === "weapon" && Boolean(weapon.system?.equippable?.carried) && quantityOf(weapon) > 0 && !weapon.flags?.starwarsffg?.builtIn;
+    return weapon?.type === "weapon" && quantityOf(weapon) > 0 && !weapon.flags?.starwarsffg?.builtIn;
   }
 
-  /** @returns {{weapon: Item, count: number}[]} the weapons in an armour's holsters, worn or not */
+  /** @returns {{weapon: Item, count: number}[]} the weapons that have an armour's holsters, worn or not, drawn or not */
   static loadout(armour) {
     const picks = armour?.flags?.starwarsffg?.[FLAG];
     const items = armour?.actor?.items;
@@ -105,14 +110,26 @@ export default class Holsters {
     return [...(actor?.items ?? [])].filter((item) => item.type === "armour" && isWorn(item));
   }
 
-  /** @returns {Map<string, number>} how many of each weapon are in the holsters of what an actor wears, by item id */
+  /** @returns {Map<string, number>} how many of each weapon are in the holsters of what an actor wears (none of a drawn one), by item id */
   static holstered(actor) {
     const out = new Map();
     if (!actor || actor.type === "vehicle") return out;
     for (const armour of this._worn(actor)) {
-      for (const { weapon, count } of this.loadout(armour)) out.set(weapon.id, Math.min(quantityOf(weapon), (out.get(weapon.id) ?? 0) + count));
+      for (const { weapon, count } of this.loadout(armour)) if (!isDrawn(weapon)) out.set(weapon.id, Math.min(quantityOf(weapon), (out.get(weapon.id) ?? 0) + count));
     }
     return out;
+  }
+
+  /** Take the holstered weapons off the carried total. Follows the actor's talents, which come after the total is added up. */
+  static applyWeight(actor) {
+    const stats = actor?.system?.stats;
+    if (!Number.isFinite(stats?.encumbranceCarried)) return;
+    let relief = 0;
+    for (const [id, count] of this.holstered(actor)) relief += weightOf(actor.items.get(id)) * count;
+    if (!relief) return;
+    stats.encumbranceCarried -= relief;
+    stats.encumbrance.value -= relief;
+    stats.encumbranceHolstered = relief;
   }
 
   /** The encumbrance threshold's share, laid on after the Active Effects (ActorFFG#prepareDerivedData). */
@@ -133,7 +150,7 @@ export default class Holsters {
     for (const token of targets ?? []) {
       // telling a player would find the weapons for them
       if (!token.actor || token.actor === actor || !(game.user.isGM || token.actor.isOwner)) continue;
-      const hidden = this._worn(token.actor).filter((armour) => this.loadout(armour).length).reduce((sum, armour) => sum + this.of(armour).hidden, 0);
+      const hidden = this._worn(token.actor).filter((armour) => this.loadout(armour).some(({ weapon }) => !isDrawn(weapon))).reduce((sum, armour) => sum + this.of(armour).hidden, 0);
       if (!hidden) continue;
       add({
         key: `holsters-${token.id}`,
@@ -152,7 +169,7 @@ export default class Holsters {
   /*  Picking the weapons                         */
   /* -------------------------------------------- */
 
-  /** The window: every weapon carried, ticked (or counted, for a stack) when it has a holster. */
+  /** The window: every weapon, ticked (or counted, for a stack) when it has a holster. One left behind is picked up with it. */
   static async open(armour) {
     if (!armour?.isOwner || !armour.actor) return;
     const { count: capacity, limit } = this.of(armour);
@@ -160,8 +177,8 @@ export default class Holsters {
     const now = new Map(this.loadout(armour).map(({ weapon, count }) => [weapon.id, count]));
     const rows = armour.actor.items
       .filter((item) => this._candidate(item))
-      .map((weapon) => ({ weapon, weight: weightOf(weapon), stack: quantityOf(weapon), fits: this.fits(weapon, limit), count: now.get(weapon.id) ?? 0 }))
-      .sort((a, b) => Number(b.fits) - Number(a.fits) || a.weapon.name.localeCompare(b.weapon.name, game.i18n.lang));
+      .map((weapon) => ({ weapon, weight: heldWeight(weapon), stack: quantityOf(weapon), carried: Boolean(weapon.system.equippable?.carried), fits: heldWeight(weapon) <= limit, count: now.get(weapon.id) ?? 0 }))
+      .sort((a, b) => Number(b.fits) - Number(a.fits) || Number(b.carried) - Number(a.carried) || a.weapon.name.localeCompare(b.weapon.name, game.i18n.lang));
     if (!rows.length) return ui.notifications.warn(t("NoWeapons", { name: armour.actor.name }));
 
     // an element, which DialogV2 does not sanitize; it copies the HTML out of it, so it is wired up once drawn
@@ -169,15 +186,17 @@ export default class Holsters {
     content.innerHTML = `<div class="ffg-ammo-loader ffg-holster-picker">
       <p class="hint">${escapeHTML(t("Hint", { count: capacity, limit }))}</p>
       ${isWorn(armour) ? "" : `<p class="hint"><strong>${escapeHTML(t("NotWorn"))}</strong></p>`}
-      <div class="ffg-holster-rows">${rows.map(({ weapon, weight, stack, fits, count }, index) => {
+      <div class="ffg-holster-rows">${rows.map(({ weapon, weight, stack, carried, fits, count }, index) => {
     const id = `ffg-holster-${armour.id}-${index}`;
     const input = stack > 1
       ? `<input id="${id}" type="number" min="0" max="${stack}" step="1" value="${count}" ${fits ? "" : "disabled"} />`
       : `<input id="${id}" type="checkbox" ${count ? "checked" : ""} ${fits ? "" : "disabled"} />`;
+    const own = weightOf(weapon);
+    const notes = [t(fits ? "Weight" : "TooHeavy", { weight }), own === weight ? "" : t("Burly", { weight: own }), carried ? "" : t(fits ? "PickUp" : "NotCarried"), count && isDrawn(weapon) ? t("Drawn") : ""];
     return `<div class="ffg-ammo-loader-row${fits ? "" : " ffg-holster-heavy"}">
           <img src="${escapeHTML(weapon.img)}" alt="" />
           <label for="${id}"><span>${escapeHTML(weapon.name)}${stack > 1 ? ` (${stack})` : ""}</span>
-            <small>${escapeHTML(t(fits ? "Weight" : "TooHeavy", { weight }))}</small></label>
+            <small>${escapeHTML(notes.filter(Boolean).join(". "))}</small></label>
           ${input}
         </div>`;
   }).join("")}</div>
@@ -223,6 +242,9 @@ export default class Holsters {
       rejectClose: false,
     });
     if (!answer || typeof answer !== "object") return;
+    // what is put in a holster is carried from now on
+    const left = rows.filter(({ weapon, carried }) => !carried && answer.picks[weapon.id]).map(({ weapon }) => ({ _id: weapon.id, "system.equippable.carried": true }));
+    if (left.length) await armour.actor.updateEmbeddedDocuments("Item", left);
     await this.set(armour, answer.picks);
   }
 
@@ -283,8 +305,9 @@ export default class Holsters {
         if (editable) tag.querySelector("a").addEventListener("click", () => this.open(item));
       } else if (inside.has(item.id)) {
         const armour = inside.get(item.id);
-        tag.dataset.tooltip = escapeHTML(t("TagHint", { armour: armour.name }));
-        tag.innerHTML = `<i class="fa-solid fa-gun"></i> ${escapeHTML(t("Tag", { armour: armour.name }))}`;
+        const drawn = isDrawn(item);
+        tag.dataset.tooltip = escapeHTML(t(drawn ? "TagDrawnHint" : "TagHint", { armour: armour.name }));
+        tag.innerHTML = `<i class="fa-solid fa-gun"></i> ${escapeHTML(t(drawn ? "TagDrawn" : "Tag", { armour: armour.name }))}`;
       } else continue;
       place.append(tag);
       place.classList.add("ffg-has-ammo-tag");

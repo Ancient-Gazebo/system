@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `6.0.27`, compatibility minimum 14 /
+(`system.json`: id `starwarsffg`, version `6.0.28`, compatibility minimum 14 /
 verified `"14.371"` — **V14 only**; V13 support was dropped in 5.0.27). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -158,6 +158,7 @@ on purpose — they are not build output to be regenerated.
     name, and reading it as one made weapons without end.
   - `helpers/holsters.js` (6.0.27): Integrated Holsters. The picks are on the ARMOUR, `flags.starwarsffg.holsters` `{weapon id: count}`; read
     them through `Holsters.loadout` / `holstered(actor)`. Code that adds up carried weight must leave out `holstered` (Burly does).
+    A drawn (equipped) weapon weighs again. What fits depends on Burly, so nothing may ask before the actor's talent list is built (`applyWeight` runs after it).
     The attachment's +4 threshold / +4 encumbrance are worked out there unless it has modifier rows for them, so giving it such rows is safe.
   - **Loose attachments**: an `itemattachment` may be owned by an actor. Its effects are suppressed (`ActiveEffectFFG#isSuppressed`)
     until it is dropped on a weapon / armour sheet, which takes one off the carried stack (`ItemSheetFFG#_onDropItem`).

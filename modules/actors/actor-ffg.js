@@ -7,6 +7,7 @@ import TalentAutomation from "../helpers/talent-automation.js";
 import SpeciesChoices from "../helpers/species-choices.js";
 import { legacyDeletionsToOperators } from "../helpers/update-operators.js";
 import TalentUpgrades from "../helpers/talent-upgrades.js";
+import Holsters from "../helpers/holsters.js";
 
 /**
  * Extend the base Actor entity.
@@ -503,6 +504,9 @@ export class ActorFFG extends Actor {
       }
     }
 
+    // Integrated Holsters raise the encumbrance threshold (helpers/holsters.js)
+    if (ActorFFG.ENCUMBRANCE_ACTOR_TYPES.includes(actor.type)) Holsters.applyThreshold(actor);
+
     // Being over the encumbrance threshold adds setback dice. Runs last, after the carried
     // encumbrance has been totalled (_prepareSharedData -> _calculateDerivedValues) and after
     // _prepareSources has built the dice-source lists this appends to.
@@ -522,6 +526,7 @@ export class ActorFFG extends Actor {
       const over = data.stats?.encumbranceOverThreshold ?? 0;
       const hint = [game.i18n.localize("SWFFG.EncumbranceCurrentHint")];
       if (data.stats?.encumbranceBurly) hint.push(game.i18n.format("SWFFG.EncumbranceBurlyHint", { count: data.stats.encumbranceBurly }));
+      if (data.stats?.encumbranceHolstered) hint.push(game.i18n.format("SWFFG.EncumbranceHolsteredHint", { count: data.stats.encumbranceHolstered }));
       if (over > 0) {
         hint.unshift(game.i18n.format(
           data.stats.encumbranceImmobilised
@@ -853,7 +858,8 @@ export class ActorFFG extends Actor {
         if (existing.isRanked) existing.rank = (parseInt(existing.rank, 10) || 0) + grant.rank;
         existing.source = [...(existing.source ?? []), source];
       } else {
-        list.push({ name: grant.name, itemId: grant.item.id, description: "", activation: "", isRanked: true, rank: grant.rank, granted: true, source: [source] });
+        const ranked = grant.ranked !== false;
+        list.push({ name: grant.name, itemId: grant.item.id, description: "", activation: "", isRanked: ranked, rank: ranked ? grant.rank : "N/A", granted: true, source: [source] });
       }
     }
     // talents an effect lends (Much to Learn, helpers/signature-rules.js): the teacher's ranks, not added to one's own
@@ -1216,6 +1222,9 @@ export class ActorFFG extends Actor {
     const data = actorData.system;
     const items = actorData.items;
     var encum = 0;
+    // weapons in the holsters of the armour worn weigh nothing (helpers/holsters.js)
+    const holstered = Holsters.holstered(actorData);
+    let holsteredWeight = 0;
 
     // Loop through all items
     items.forEach(function(item) {
@@ -1248,7 +1257,10 @@ export class ActorFFG extends Actor {
             if (item.system?.quantity?.value) {
               count = item.system.quantity.value;
             }
-            encum += ((item.system?.encumbrance?.adjusted !== undefined) ? item.system?.encumbrance?.adjusted : item.system?.encumbrance?.value) * count;
+            const weight = (item.system?.encumbrance?.adjusted !== undefined) ? item.system?.encumbrance?.adjusted : item.system?.encumbrance?.value;
+            const inside = holstered.get(item.id) ?? 0;
+            holsteredWeight += weight * inside;
+            encum += weight * (count - inside);
           } else {
             // Gear (and everything else with a weight) counts its full value once carried. This
             // used to require gear to be EQUIPPED, which under-counted a pack of stimpacks nobody
@@ -1281,6 +1293,7 @@ export class ActorFFG extends Actor {
     const adjustment = Number.isFinite(rawAdjustment) ? rawAdjustment : 0;
     data.stats.encumbranceCarried = encum;
     data.stats.encumbranceAdjustment = adjustment;
+    data.stats.encumbranceHolstered = holsteredWeight;
 
     // Set Encumbrance value on character.
     data.stats.encumbrance.value = encum + adjustment;

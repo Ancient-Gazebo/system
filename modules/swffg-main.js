@@ -159,6 +159,7 @@ import { registerCopySync } from "./helpers/copy-sync.js";
 import StrainRecovery from "./helpers/strain-recovery.js";
 import SpecialAmmo from "./integrations/special-ammo.js";
 import BuiltInWeapons from "./helpers/built-in-weapons.js";
+import Holsters from "./helpers/holsters.js";
 
 import { GuardedDialogV2 as DialogV2 } from "./helpers/dialog-helpers.js";
 import { shownStat } from "./helpers/shown-stat.js";
@@ -281,6 +282,8 @@ Hooks.once("init", async function () {
     SpecialAmmo,
     // the weapons attachments carry: `game.ffg.BuiltInWeapons.weaponsOf(item)`, `.create(item, attachment)`.
     BuiltInWeapons,
+    // what is in an armour's holsters: `game.ffg.Holsters.loadout(armour)`, `.open(armour)`.
+    Holsters,
     // `game.ffg.ImprovisedDetonation.open(actor)` opens the explosive builder for a character with the talent.
     ImprovisedDetonation,
     // `game.ffg.ImprovisedWeapons.openAddDialog(actor)` adds an improvised weapon (Table 6-5) to a sheet.

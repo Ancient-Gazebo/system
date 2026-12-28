@@ -28,6 +28,7 @@ import { characteristicDiceFields } from "../config/ffg-modifiers.js";
 import { talentRanks } from "./talent-automation.js";
 import GearRules from "./gear-rules.js";
 import Traits from "./traits.js";
+import Holsters from "./holsters.js";
 
 const int = (v) => Math.trunc(Number(v)) || 0;
 const flagsOf = (item) => item?.flags?.starwarsffg ?? {};
@@ -124,6 +125,8 @@ export default class ItemRules {
         if (name && int(rank) > 0) out.push({ name, rank: int(rank), item: it });
       }
     }
+    // the Quick Draw option of Integrated Holsters
+    out.push(...Holsters.grantedTalents(actor));
     return out;
   }
 

@@ -523,6 +523,28 @@
   color: #c0392b;
 }
 
+/* weapons in an armour's holsters (helpers/holsters.js) */
+.ffg-holster-tag {
+  flex: 0 0 100%;
+  min-width: 0;
+  font-size: 0.8em;
+  line-height: 1.3;
+  opacity: 0.85;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ffg-holster-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+.ffg-holster-heavy {
+  opacity: 0.5;
+}
+
 /* a weapon that is part of an attachment (helpers/built-in-weapons.js) */
 .ffg-built-in-tag {
   flex: 0 0 100%;

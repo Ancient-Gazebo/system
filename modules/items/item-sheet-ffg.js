@@ -22,6 +22,7 @@ import SpeciesChoices from "../helpers/species-choices.js";
 import { antiVehicleByName } from "../helpers/apply-damage.js";
 import SpecialAmmo from "../integrations/special-ammo.js";
 import BuiltInWeapons from "../helpers/built-in-weapons.js";
+import Holsters from "../helpers/holsters.js";
 import TreeShowMore from "../helpers/tree-show-more.js";
 import AttachmentFit from "../helpers/attachment-fit.js";
 import TalentUpgrades from "../helpers/talent-upgrades.js";
@@ -763,6 +764,7 @@ export class ItemSheetFFG extends FFGDocumentSheet {
       TreeShowMore.activate(this, html[0]);
     }
     BuiltInWeapons.decorateHost(this, html[0]);
+    Holsters.decorateHost(this, html[0]);
     BuiltInWeapons.decorateAttachment(this, html[0]);
 
     html.find(".ffg-purchase").click(async (ev) => {

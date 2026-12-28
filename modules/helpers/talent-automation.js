@@ -40,6 +40,7 @@ import { skillKeyIn } from "./skill-keys.js";
 import ModifierHelpers from "./modifiers.js";
 import { AE_TYPES } from "../config/ffg-active-effect-types.js";
 import { escapeHTML } from "./html.js";
+import Holsters from "./holsters.js";
 
 const { DialogV2 } = foundry.applications.api;
 
@@ -217,11 +218,13 @@ export default class TalentAutomation {
     const stats = actor.system?.stats;
     if (!Number.isFinite(stats?.encumbranceCarried) || talentRanks(actor, TALENT.burly) <= 0) return;
     let relief = 0;
+    const holstered = Holsters.holstered(actor);
     for (const item of actor.items ?? []) {
       // One left behind is not in the total either
       if (item.type !== "weapon" || !item.system?.equippable?.carried) continue;
       const weight = Number(item.system.encumbrance?.adjusted ?? item.system.encumbrance?.value) || 0;
-      relief += (weight - this.burly(actor, weight)) * (Number(item.system.quantity?.value) || 0);
+      // nor is one in a holster
+      relief += (weight - this.burly(actor, weight)) * ((Number(item.system.quantity?.value) || 0) - (holstered.get(item.id) ?? 0));
     }
     if (relief <= 0) return;
     stats.encumbranceCarried -= relief;

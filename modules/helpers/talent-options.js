@@ -65,7 +65,8 @@ import ForceTalents from "./force-talents.js";
 import ConditionalEffects from "./conditional-effects.js";
 import MartialProwess, { MARTIAL_PROWESS, MARTIAL_PROWESS_STRAIN } from "./martial-prowess.js";
 import TwoWeapon from "./two-weapon.js";
-import { payDestiny } from "./talent-combat.js";
+import Holsters from "./holsters.js";
+import { payDestiny, targetsOf } from "./talent-combat.js";
 
 const FIELDS = ["proficiency", "ability", "challenge", "difficulty", "boost", "setback", "remsetback", "success", "failure", "advantage", "threat", "triumph", "despair", "light", "dark"];
 const SOCIAL = ["charm", "coercion", "deception", "leadership", "negotiation"];
@@ -286,6 +287,8 @@ export default class TalentOptions {
     Substances.options({ app, actor, item, skill, add: (option) => add({ ...option, prefix: true }) });
     // Tibanna-Jacked, Dual-Phase, a med-aid patch (helpers/gear-rules.js)
     GearRules.options({ app, actor, item, skill, add: (option) => add({ ...option, prefix: true }) });
+    // weapons hidden in the target's armour (helpers/holsters.js)
+    Holsters.options({ actor, targets: targetsOf(actor), skill, add: (option) => add({ ...option, prefix: true }) });
     // whatever the text of a talent, trait or worn gear nothing else automates offers (helpers/text-talents.js)
     Traits.options({ actor, item, skill, add: (option) => add({ ...option, prefix: true }) });
     TextTalents.options({ actor, item, skill, add: (option) => add({ ...option, prefix: true }) });

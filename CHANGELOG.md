@@ -32,6 +32,16 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.27`
+* **Integrated Holsters**: pick which weapons are in an armor's holsters, and their encumbrance no longer counts while that armor
+  is worn. Click "Holsters: 0 of 2" under the armor's name on the character sheet (or the gun button on the attachment in the
+  armor's own sheet). Only carried weapons of encumbrance 3 or lower fit, each installed holster option adds one more, and every
+  suit remembers its own weapons. A holstered weapon says so under its name.
+* The rest of the attachment works too: +4 encumbrance threshold while worn, +4 to the armor's own encumbrance (neither is added when the
+  attachment has a modifier for it already), Quick Draw from its option, and a tick box with the setback on Perception checks to find
+  the weapons, shown to the GM and the wearer's player.
+  **If you had already raised an armor's Encumbrance by 4 for its holsters, lower it again**, or it counts twice.
+
 `6.0.26`
 * **Spend opens a window again**, now with everything the list in the roll card has: pick several results, see what is left, swap what
   a pick is paid with, and Apply them together. Below the options it lists what was already bought from the roll, with an

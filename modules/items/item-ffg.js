@@ -8,6 +8,7 @@ import { careerSkillChanges } from "../helpers/skill-keys.js";
 import { normalizeOggDudeBreaks } from "../helpers/oggdude-markup.js";
 import WeaponAmmo from "../helpers/weapon-ammo.js";
 import { workingAttachments } from "../helpers/working-attachments.js";
+import Holsters from "../helpers/holsters.js";
 
 /**
  * Extend the basic Item with some very simple modifications.
@@ -662,6 +663,9 @@ export class ItemFFG extends ItemBaseFFG {
             }
           });
         }
+
+        // Integrated Holsters add to the armour's bulk (helpers/holsters.js)
+        data.encumbrance.adjusted += Holsters.of(this).weight;
 
         // Modifiers set directly on the armour also show on an unowned armour's own sheet (sidebar,
         // compendium), not only once an actor holds it. Vehicles are still left out.

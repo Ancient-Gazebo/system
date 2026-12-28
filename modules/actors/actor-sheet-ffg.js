@@ -55,6 +55,7 @@ import { GuardedDialogV2 as DialogV2 } from "../helpers/dialog-helpers.js";
 import { toggleSuppressed } from "../helpers/crit-automation.js";
 import SpecialAmmo from "../integrations/special-ammo.js";
 import BuiltInWeapons from "../helpers/built-in-weapons.js";
+import Holsters from "../helpers/holsters.js";
 import { rollSpeaker } from "../helpers/roll-speaker.js";
 import AttackMinimum from "../helpers/attack-minimum.js";
 import CreatureSize from "../helpers/creature-size.js";
@@ -726,6 +727,8 @@ export class ActorSheetFFG extends FFGActorSheet {
     SpecialAmmo.decorateActorSheet(this, htmlElement);
     // a bayonet or launcher under the weapon it is fitted to (helpers/built-in-weapons.js)
     BuiltInWeapons.decorateActorSheet(this, htmlElement);
+    // what is in an armour's holsters (helpers/holsters.js)
+    Holsters.decorateActorSheet(this, htmlElement);
     ForcePowers.activateSheet(this, htmlElement);
     SignatureAbilities.activateSheet(this, htmlElement);
 

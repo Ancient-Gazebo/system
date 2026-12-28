@@ -32,6 +32,13 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.34`
+* **Ammo can be adjusted**: click the counter under a weapon ("7/8 · 21 total") to set the rounds in it, its Magazine Size, and the quantity, rounds in
+  each and total rounds of the ammo loaded. Special ammo shows its rounds on its own row as well, with the same window. Rounds used from a part-used item
+  could not be corrected before.
+* The counter shows all the rounds carried instead of the spare ones, which did not change until a reload. Its tooltip has both.
+* **Rounds in Each**, for special ammo: how many rounds one item holds. Left empty, an item still fills whatever weapon fires it once.
+
 `6.0.33`
 * **Reloading uses up ammo**
   * The - on a weapon's row uses a round up as a shot does: out of the weapon and out of the special ammo carried. The + takes that back. A Mixed

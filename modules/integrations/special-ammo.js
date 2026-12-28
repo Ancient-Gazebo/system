@@ -66,7 +66,10 @@
  * in its `loads`, a weapon with Enable Ammo in its own counter, and something used up when it is used (a grenade) in its quantity.
  *
  * By hand (table ruling, 6.0.33): the - uses a round up as a shot does, out of the weapon AND the ammo carried, and the + takes that back
- * (`changeRounds`). What is carried counts the rounds in the weapon, so the counter names the SPARE ones (`_countText`). A reload, or loading another
+ * (`changeRounds`). What is carried counts the rounds in the weapon, and the counter names ALL of it (`_countText`), so that it goes down with each round;
+ * the spare ones are in its tooltip. `openAdjust` (6.0.34; a click on the counter, or on the tag of an ammo item's own row) sets any of the numbers behind
+ * it: the rounds in the weapon and how many it holds, the quantity, the rounds in each item (`config.roundsPerItem` on the ammo, before its Limited Ammo
+ * and the weapon's magazine size) and the total. A reload, or loading another
  * kind, before the magazine is empty loses what is left in it (`_lost`), after a question; a weapon loaded one round at a time (`loadsByHand`:
  * the sheet option Loading, else by name and by what it fires) and a Mixed Load are only topped up. Ammo nobody counts is never lost.
  *
@@ -459,7 +462,7 @@ export default class SpecialAmmo {
     if (choice) return choice === 2;
     if (HAND_LOADED.test(weapon?.name ?? "")) return true;
     // an arrow, a grenade, a missile, a canister: put in one by one, or an item each
-    return Boolean(ammo) && (SINGLES.has(moduleFlags(ammo)?.["ammo-data"]?.type) || this.limitedAmmo(ammo) === 1);
+    return Boolean(ammo) && (SINGLES.has(moduleFlags(ammo)?.["ammo-data"]?.type) || this.ownSize(ammo) === 1);
   }
 
   /** The shots in a weapon that counts them, run dry or not, before what is carried is looked at. */
@@ -830,6 +833,11 @@ export default class SpecialAmmo {
     return item?.system ? WeaponQualities.qualities(item).limitedammo?.rank ?? 0 : 0;
   }
 
+  /** The rounds one item of some ammo holds whatever fires it: what was set for it, else its Limited Ammo; 0 when the weapon decides. */
+  static ownSize(ammo) {
+    return Math.max(0, int(ammo?.flags?.starwarsffg?.config?.roundsPerItem)) || this.limitedAmmo(ammo);
+  }
+
   /**
    * How ammo is counted when a weapon fires it (see the header).
    * @param {Item} ammo
@@ -841,7 +849,7 @@ export default class SpecialAmmo {
     if (data.unlimited === true) return { kind: "unlimited", per: Infinity };
     const max = Number(data.ammoMax) || 0;
     if (max > 0) return { kind: "magazine", per: max };
-    const rank = this.limitedAmmo(ammo) || this.magazineSize(weapon);
+    const rank = this.ownSize(ammo) || this.magazineSize(weapon);
     return rank > 0 ? { kind: "limited", per: rank } : { kind: "unlimited", per: Infinity };
   }
 
@@ -1317,10 +1325,8 @@ export default class SpecialAmmo {
   /*  The picker                                  */
   /* -------------------------------------------- */
 
-  /** "AP Slugs (12)", "AP Slugs (∞)"; for what is in a weapon that counts its shots, those not in it: "AP Slugs (4 spare)" */
+  /** "AP Slugs (12)", "AP Slugs (∞)" */
   static label(ammo, weapon) {
-    const spare = this.selection(weapon).item === ammo ? this._spare(weapon) : null;
-    if (spare !== null) return `${ammo.name} (${t("Rounds.Spare", { count: spare })})`;
     const left = this.roundsLeft(ammo, weapon);
     return `${ammo.name} (${left === Infinity ? "∞" : left})`;
   }
@@ -1332,10 +1338,20 @@ export default class SpecialAmmo {
     return Math.max(0, this.carriedRounds(item, weapon) - this._held(weapon) - this._elsewhere(item, weapon));
   }
 
-  /** "6/8 · 12 spare", for a weapon's counter. */
+  /** "6/8 · 18 total", for a weapon's counter: the total goes down with each round, fired or taken off by hand. */
   static _countText(weapon, rounds) {
+    const total = this._spare(weapon) === null ? "" : t("Rounds.Total", { count: this.carriedRounds(this.selection(weapon).item, weapon) });
+    return `${rounds.count}/${rounds.capacity}${total && ` \u00b7 ${escapeHTML(total)}`}`;
+  }
+
+  /** What the counter's numbers are made of. */
+  static _countHint(weapon, rounds) {
     const spare = this._spare(weapon);
-    return `${rounds.count}/${rounds.capacity}${spare === null ? "" : ` \u00b7 ${escapeHTML(t("Rounds.Spare", { count: spare }))}`}`;
+    if (spare === null) return t("Rounds.Hint");
+    const { item } = this.selection(weapon);
+    const elsewhere = this._elsewhere(item, weapon);
+    const data = { ammo: item.name, count: rounds.count, spare, elsewhere, total: this.carriedRounds(item, weapon), quantity: this.quantity(item), per: this.supply(item, weapon).per };
+    return t(elsewhere ? "Rounds.DetailShared" : "Rounds.Detail", data);
   }
 
   /** The <option>s of a weapon's ammo dropdown. Empty ammo can be seen but not picked. */
@@ -1420,7 +1436,7 @@ export default class SpecialAmmo {
           ? `<button type="button" class="ffg-ammo-reload" data-ammo-load="${escapeHTML(weapon.id)}" data-tooltip="${escapeHTML(t("Mix.ButtonHint"))}"><i class="fa-solid fa-layer-group"></i>${state ? ` ${state.count}/${state.capacity}` : ""}</button>`
           : "";
         const rounds = this.isMixed(weapon) ? null : this.rounds(weapon);
-        const count = rounds ? `<span class="ffg-ammo-rounds" data-tooltip="${escapeHTML(t("Rounds.Hint"))}"><i class="fa-solid fa-layer-group"></i> ${this._countText(weapon, rounds)}</span>` : "";
+        const count = rounds ? `<span class="ffg-ammo-rounds" data-tooltip="${escapeHTML(this._countHint(weapon, rounds))}"><i class="fa-solid fa-layer-group"></i> ${this._countText(weapon, rounds)}</span>` : "";
         rows.push(`<div class="ffg-ammo-choice"><label class="ffg-two-weapon-choice"><i class="fa-solid fa-box-open"></i> ${escapeHTML(label)} ${choice}</label>${load}${count}</div>`);
         const wrong = problem ? null : this.mismatch(weapon);
         if (wrong) {
@@ -1491,6 +1507,176 @@ export default class SpecialAmmo {
     app.redrawWeaponPanels();
   }
 
+  /** A row opens its details on a click, and the sheet submits on a change: neither is meant for a tag in it. */
+  static _keepInside(tag) {
+    for (const type of ["click", "mousedown", "change", "contextmenu"]) tag.addEventListener(type, (event) => event.stopPropagation());
+  }
+
+  /** A click on an element, or Enter or Space. */
+  static _press(element, run) {
+    element?.addEventListener("click", run);
+    element?.addEventListener("keydown", (event) => {
+      if (!["Enter", " "].includes(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      run();
+    });
+  }
+
+  /** A count that opens the window to change it (openAdjust); plain text for who may not. */
+  static _adjustButton(text, hint, editable) {
+    if (!editable) return `<span data-tooltip="${escapeHTML(hint)}"><i class="fa-solid fa-layer-group"></i> ${text}</span>`;
+    const label = `${hint} ${t("Adjust.Click")}`;
+    return `<a class="ffg-ammo-adjust" role="button" tabindex="0" aria-label="${escapeHTML(label)}" data-tooltip="${escapeHTML(label)}"><i class="fa-solid fa-layer-group"></i> ${text} <i class="fa-solid fa-pen"></i></a>`;
+  }
+
+  /** The weapon some ammo is counted for: one it is loaded in, else one that takes it, when those all hold as many. */
+  static _stockWeapon(ammo) {
+    const weapons = (this._actor(ammo)?.items ?? []).filter((item) => item.id !== ammo.id && this.uses(item) && this.magazineSize(item) > 0);
+    const inside = weapons.find((weapon) => (this.isMixed(weapon) ? this.loadout(weapon).some((entry) => entry.item === ammo) : this.selection(weapon).item === ammo));
+    if (inside) return { weapon: inside, sizes: [] };
+    const taking = weapons.filter((weapon) => this.accepts(weapon, ammo));
+    const sizes = [...new Set(taking.map((weapon) => this.magazineSize(weapon)))].sort((a, b) => a - b);
+    return { weapon: sizes.length === 1 ? taking[0] : null, sizes };
+  }
+
+  /** The tag on the row of an ammo item: its rounds, where an item is more than one. @returns {boolean} whether there is one */
+  static _decorateStock(app, place, ammo) {
+    if (!this.enabled || !AMMO_TYPES.includes(ammo.type) || !this.isAmmo(ammo) || this.uses(ammo)) return false;
+    const { weapon, sizes } = this._stockWeapon(ammo);
+    const { kind, per } = this.supply(ammo, weapon);
+    const total = this.carriedRounds(ammo, weapon);
+    if (per === 1 || moduleFlags(ammo)["ammo-data"].unlimited === true || (kind === "unlimited" && !sizes.length)) return false;
+    const text = kind === "unlimited" ? t("Adjust.Varies", { min: sizes[0], max: sizes.at(-1) }) : t("Adjust.Row", { count: total, per });
+    const tag = document.createElement("div");
+    tag.className = "ffg-ammo-tag";
+    tag.innerHTML = `<span class="ffg-ammo-rounds">${this._adjustButton(escapeHTML(text), t(kind === "unlimited" ? "Adjust.VariesHint" : "Adjust.RowHint"), ammo.isOwner && app.isEditable !== false)}</span>`;
+    this._keepInside(tag);
+    this._press(tag.querySelector(".ffg-ammo-adjust"), () => this.openAdjust(weapon, ammo));
+    place.append(tag);
+    place.classList.add("ffg-has-ammo-tag");
+    return true;
+  }
+
+  /**
+   * The window behind a counter: every number of a weapon's rounds and of the ammo in it, set by hand. Nothing is spent or lost by it.
+   * @param {?Item} weapon
+   * @param {?Item} [ammo]  opened from this ammo's row: only its own numbers, counted as `weapon` counts them
+   */
+  static async openAdjust(weapon, ammo = null) {
+    const subject = ammo ?? weapon;
+    if (!subject?.isOwner || this._loading.has(subject.uuid)) return;
+    const own = ammo ? null : weapon;
+    const stock = ammo ?? this.selection(weapon).item;
+    const data = moduleFlags(stock)?.["ammo-data"] ?? {};
+    const counted = Boolean(stock) && data.unlimited !== true && !this.isMixed(own);
+    // a magazine of the module's (Threshold) has its size there, and without Automatically Deplete only its own rounds count
+    const threshold = Math.max(0, int(data.ammoMax));
+    const linked = !threshold || this._autoDeplete;
+    // a launcher with nothing in it has no rounds to set
+    const bare = Boolean(own) && !stock && this.needsAmmo(own);
+    const start = {
+      held: own ? this.rounds(own)?.count ?? 0 : 0,
+      size: own ? this.magazineSize(own) : this.magazineSize(weapon),
+      items: counted ? this.quantity(stock) : 0,
+      total: counted ? this.carriedRounds(stock, weapon) : 0,
+    };
+    const typedSize = own ? (this._tracks(own) ? int(WeaponAmmo.of(own).max) : int(own.flags?.starwarsffg?.config?.magazineSize)) : 0;
+    const typedPer = threshold || int(stock?.flags?.starwarsffg?.config?.roundsPerItem);
+    const sizeOf = (value) => Math.max(0, int(value)) || (own ? this.limitedAmmo(own) : start.size);
+    const perOf = (value, size) => threshold || Math.max(0, int(value)) || this.limitedAmmo(stock) || size;
+    const row = (name, value, { hint = "", placeholder = "", disabled = false } = {}) => `<div class="form-group"><label for="ffg-ammo-adjust-${name}">${escapeHTML(t(`Adjust.${name}`))}</label>
+      <div class="form-fields"><input id="ffg-ammo-adjust-${name}" name="${name}" type="number" min="0" step="1" value="${value}" placeholder="${placeholder}" ${disabled ? "disabled" : ""} /></div>${hint ? `<p class="hint">${escapeHTML(t(`Adjust.${hint}`))}</p>` : ""}</div>`;
+    const finite = (value) => (Number.isFinite(value) ? value : "");
+    const content = `<div class="ffg-ammo-adjust-window">
+      ${own ? `<fieldset><legend>${escapeHTML(own.name)}</legend>${row("held", start.held, { disabled: bare })}${row("size", typedSize || "", { hint: "sizeHint", placeholder: this.limitedAmmo(own) || "" })}</fieldset>` : ""}
+      ${counted ? `<fieldset><legend>${escapeHTML(stock.name)}</legend>${row("items", start.items)}${row("per", typedPer || "", { hint: threshold ? "" : "perHint", placeholder: finite(perOf("", start.size)) || "", disabled: Boolean(threshold) })}${row("total", finite(start.total), { hint: "totalHint" })}</fieldset>` : ""}</div>`;
+    const wire = (dialog) => {
+      const input = (name) => dialog.element.querySelector(`input[name="${name}"]`);
+      let size = start.size;
+      const per = () => perOf(input("per")?.value, size);
+      const fill = () => {
+        if (counted && linked) input("total").value = per() ? Math.max(0, int(input("items").value)) * per() : "";
+        lock();
+      };
+      // without a size there is no total to work out
+      const lock = () => {
+        if (counted) input("total").disabled = linked && !per();
+      };
+      lock();
+      input("size")?.addEventListener("input", () => {
+        const before = { size, per: counted ? per() : 0 };
+        const full = int(input("held").value) >= size;
+        size = sizeOf(input("size").value);
+        // a full weapon stays full
+        input("held").value = full ? size : Math.min(int(input("held").value), size);
+        if (!counted) return;
+        input("per").placeholder = perOf("", size) || "";
+        if (per() !== before.per) fill();
+      });
+      for (const name of ["items", "per"]) input(name)?.addEventListener("input", fill);
+      input("total")?.addEventListener("input", () => {
+        if (linked && per() && input("total").value !== "") input("items").value = Math.ceil(Math.max(0, int(input("total").value)) / per());
+      });
+    };
+
+    this._loading.add(subject.uuid);
+    try {
+      const answer = await DialogV2.wait({
+        window: { title: t("Adjust.Title", { name: subject.name }), icon: "fa-solid fa-layer-group" },
+        classes: ["dialog", "starwarsffg"],
+        position: { width: 440 },
+        content,
+        render: (_event, dialog) => wire(dialog),
+        buttons: [
+          { action: "save", icon: "fa-solid fa-check", label: t("Adjust.Save"), default: true, callback: (_event, button) => Object.fromEntries([...button.form.querySelectorAll("input")].map((input) => [input.name, input.value])) },
+          { action: "cancel", icon: "fa-solid fa-xmark", label: game.i18n.localize("SWFFG.Cancel") },
+        ],
+        rejectClose: false,
+      });
+      if (!answer || typeof answer !== "object") return;
+      const size = own ? sizeOf(answer.size) : start.size;
+      await this._queue(async () => {
+        let total = Infinity;
+        if (counted) {
+          const per = perOf(answer.per, size);
+          const items = Math.max(0, int(answer.items));
+          total = answer.total === "" ? items * per : Math.max(0, int(answer.total));
+          if (threshold && !linked) total = Math.min(total, per);
+          const quantity = per && linked ? Math.ceil(total / per) : items;
+          const missing = quantity * per - total;
+          await stock.update({
+            "system.quantity.value": quantity,
+            ...(threshold
+              ? { [`flags.${MODULE_ID}.ammo-data.ammoCurrent`]: linked ? (quantity ? per - missing : 0) : total }
+              : { ...(per ? { [`flags.${MODULE_ID}.ammo-data.spent`]: missing } : {}), "flags.starwarsffg.config.roundsPerItem": Math.max(0, int(answer.per)) ? String(int(answer.per)) : "" }),
+          });
+          if (!per) total = Infinity;
+        }
+        if (!own) return;
+        // what is in another weapon does not go in this one
+        const free = Math.max(total - (counted ? this._elsewhere(stock, own) : 0), Math.min(start.held, total));
+        const held = bare ? null : Math.min(Math.max(0, int(answer.held)), size, free);
+        await this._setRounds(own, { size: Math.max(0, int(answer.size)), held, before: start.held });
+      });
+    } finally {
+      this._loading.delete(subject.uuid);
+    }
+  }
+
+  /** Set what a weapon holds (0: its Limited Ammo) and what is in it (null: left alone). A reload from before cannot be undone after it. */
+  static async _setRounds(weapon, { size, held, before }) {
+    const tracks = this._tracks(weapon);
+    const sizePath = tracks ? WeaponAmmo.path(weapon).replace(/value$/, "max") : "flags.starwarsffg.config.magazineSize";
+    await weapon.update({
+      [sizePath]: tracks ? size : size ? String(size) : "",
+      ...(held === null ? {} : tracks ? { [WeaponAmmo.path(weapon)]: held } : { "flags.starwarsffg.roundsUsed": Math.max(0, (size || this.limitedAmmo(weapon)) - held) }),
+      // rounds put in a weapon that ran dry
+      ...(held > before && weapon.flags?.starwarsffg?.outOfAmmo ? { "flags.starwarsffg.outOfAmmo": { period: "", ammo: [] } } : {}),
+      ...(weapon.flags?.starwarsffg?.reloadId ? { "flags.starwarsffg.reloadId": "" } : {}),
+    });
+  }
+
   /**
    * The tag under a weapon on an actor's sheet: what is loaded, as a dropdown that changes it, the rounds left before
    * a reload with a - and a + to correct them, and a Reload button on a weapon that is not full or ran dry. Drawn here for every sheet, so the row templates need not know about it.
@@ -1502,9 +1688,8 @@ export default class SpecialAmmo {
     if (!actor || !root?.querySelectorAll) return;
     for (const row of root.querySelectorAll("li.item[data-item-id]")) {
       const weapon = actor.items.get(row.dataset.itemId);
-      if (!WEAPON_TYPES.includes(weapon?.type)) continue;
-      const place = row.querySelector(":scope > .item-name");
-      if (!place || place.querySelector(".ffg-ammo-tag")) continue;
+      const place = weapon ? row.querySelector(":scope > .item-name") : null;
+      if (!place || place.querySelector(".ffg-ammo-tag") || this._decorateStock(app, place, weapon) || !WEAPON_TYPES.includes(weapon.type)) continue;
       const uses = this.uses(weapon);
       const { item } = this.selection(weapon);
       const dry = this.isDry(weapon, item);
@@ -1529,26 +1714,18 @@ export default class SpecialAmmo {
         ${uses && editable ? `<select aria-label="${escapeHTML(t("Label"))}">${this._options(weapon)}</select>` : name}
         ${rounds || mixed ? `<span class="ffg-ammo-rounds">${rounds ? step(-1, "fa-minus", "Rounds.Less", empty) : ""}${mixed
           ? `<a class="ffg-ammo-load" ${editable ? `data-tooltip="${escapeHTML(t("Mix.ButtonHint"))}"` : ""}><i class="fa-solid fa-layer-group"></i>${rounds ? ` ${rounds.count}/${rounds.capacity}` : ""}</a>`
-          : `<span data-tooltip="${escapeHTML(t("Rounds.Hint"))}"><i class="fa-solid fa-layer-group"></i> ${this._countText(weapon, rounds)}</span>`}${rounds ? step(1, "fa-plus", "Rounds.More", !this.canReturn(weapon)) : ""}</span>` : ""}
+          : this._adjustButton(this._countText(weapon, rounds), this._countHint(weapon, rounds), editable)}${rounds ? step(1, "fa-plus", "Rounds.More", !this.canReturn(weapon)) : ""}</span>` : ""}
         ${reload && editable ? `<a class="ffg-ammo-reload" data-tooltip="${escapeHTML(t(dry ? "ReloadHint" : mixed ? "Mix.ReloadHint" : this._lost(weapon) > 0 ? "Rounds.EarlyHint" : "Rounds.ReloadHint"))}"><i class="fa-solid fa-rotate"></i></a>` : ""}
         ${loaded ? `<a class="ffg-ammo-stats${before ? " ffg-ammo-stats-before" : ""}" role="button" tabindex="0" aria-pressed="${before}" aria-label="${escapeHTML(stats)}" data-tooltip="${escapeHTML(stats)}"><i class="fa-solid ${before ? "fa-eye-slash" : "fa-eye"}"></i></a>` : ""}`;
-      // the row opens its details on a click, and the sheet submits on a change: neither is meant here
-      for (const type of ["click", "mousedown", "change", "contextmenu"]) tag.addEventListener(type, (event) => event.stopPropagation());
+      this._keepInside(tag);
       tag.querySelector("select")?.addEventListener("change", async (event) => {
         const select = event.currentTarget;
         if (!(await this.load(weapon, select.value))) select.value = this.selection(weapon).item?.id ?? "";
       });
       tag.querySelector(".ffg-ammo-reload")?.addEventListener("click", (event) => this._reloadByHand(weapon, event));
       if (editable) tag.querySelector(".ffg-ammo-load")?.addEventListener("click", () => this.openLoader(weapon));
-      const press = (element, run) => {
-        element?.addEventListener("click", run);
-        element?.addEventListener("keydown", (event) => {
-          if (!["Enter", " "].includes(event.key)) return;
-          event.preventDefault();
-          event.stopPropagation();
-          run();
-        });
-      };
+      const press = this._press;
+      press(tag.querySelector(".ffg-ammo-adjust"), () => this.openAdjust(weapon));
       for (const button of tag.querySelectorAll(".ffg-ammo-step")) press(button, () => this.changeRounds(weapon, Number(button.dataset.step)));
       press(tag.querySelector(".ffg-ammo-stats"), () => {
         if (!this._beforeAmmo.delete(weapon.uuid)) this._beforeAmmo.add(weapon.uuid);

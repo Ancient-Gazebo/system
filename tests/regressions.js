@@ -799,17 +799,17 @@ test("ammo: an early reload loses a magazine, and tops up a revolver", async (t)
   const state = () => [SpecialAmmo.rounds(weapon).count, SpecialAmmo.carriedRounds(box, weapon)];
   await openSheet(hero);
   const tag = () => tagOf(rootOf(hero.sheet), weapon);
-  const shows = (count, spare) => until(() => countOf(rootOf(hero.sheet), weapon) === count && tag().textContent.includes(` ${spare} spare`), `${count} and ${spare} spare (it shows ${tag()?.textContent.replace(/\s+/g, " ")})`);
-  await shows("8/8", 16);
+  const shows = (count, total) => until(() => countOf(rootOf(hero.sheet), weapon) === count && tag().textContent.includes(` ${total} total`), `${count} and ${total} in all (it shows ${tag()?.textContent.replace(/\s+/g, " ")})`);
+  await shows("8/8", 24);
   tag().querySelector('[data-step="-1"]').click();
-  await shows("7/8", 16);
+  await shows("7/8", 23);
   t.equal(state(), [7, 23], "one used up");
   tag().querySelector(".ffg-ammo-reload").click();
   await answer("no");
   t.equal(state(), [7, 23], "changed one's mind");
   tag().querySelector(".ffg-ammo-reload").click();
   await answer("yes");
-  await shows("8/8", 8);
+  await shows("8/8", 16);
   t.equal([state(), box.system.quantity.value], [[8, 16], 2], "the magazine is lost");
   // other ammo is a new magazine as well
   await SpecialAmmo.changeRounds(weapon, -2);
@@ -818,7 +818,7 @@ test("ammo: an early reload loses a magazine, and tops up a revolver", async (t)
     select.value = value;
     select.dispatchEvent(new Event("change", { bubbles: true }));
   };
-  await shows("6/8", 8);
+  await shows("6/8", 14);
   pick(ion.id);
   await answer("no");
   await until(() => tag().querySelector("select").value === box.id, "the dropdown to go back");
@@ -1034,6 +1034,81 @@ test("ammo: Energy Transfer and recharging gear charge only for a reload that ha
     GearRules._active = active;
   }
   t.equal([spent, SpecialAmmo.rounds(weapon).count], [11, 8], "the action, and a full weapon");
+});
+
+test("ammo: the rounds, the magazine and the ammo carried can be adjusted by hand", async (t) => {
+  const setup = await launcherFor(t);
+  if (!setup) return;
+  const { SpecialAmmo, hero, weapon } = setup;
+  await weapon.update({ name: "Test Revolver", "system.itemmodifier": [QUALITY("Limited Ammo", 8)] });
+  const box = await t.owned(hero, "gear", AMMO("Hollow Points", { quantity: { value: 3 } }));
+  await box.update({ [`flags.${ENHANCEMENTS}.ammo-data.spent`]: 2 });
+  await SpecialAmmo.load(weapon, box.id);
+  await openSheet(hero);
+  const state = () => [SpecialAmmo.rounds(weapon).count, SpecialAmmo.magazineSize(weapon), box.system.quantity.value, SpecialAmmo.supply(box, weapon).per, SpecialAmmo.carriedRounds(box, weapon)];
+  const boxTag = () => tagOf(rootOf(hero.sheet), box);
+  const adjust = async (item, values, action = "save") => {
+    const button = await until(() => tagOf(rootOf(hero.sheet), item)?.querySelector(".ffg-ammo-adjust"), "the counter");
+    button.click();
+    const dialog = await until(() => [...foundry.applications.instances.values()].find((app) => app instanceof foundry.applications.api.DialogV2 && app.rendered), "the window");
+    const fields = () => Object.fromEntries([...rootOf(dialog).querySelectorAll("input")].map((input) => [input.name, input.value]));
+    for (const [name, value] of Object.entries(values)) {
+      const input = rootOf(dialog).querySelector(`input[name="${name}"]`);
+      input.value = value;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    const shown = fields();
+    await answer(action);
+    await sleep(150);
+    return shown;
+  };
+  t.equal(state(), [8, 8, 3, 8, 22], "two used from one of three");
+  await until(() => /22 rounds, 8 each/.test(boxTag()?.textContent), "the ammo's own row");
+  t.equal(await adjust(weapon, {}), { held: "8", size: "", items: "3", per: "", total: "22" }, "the window");
+  t.equal(state(), [8, 8, 3, 8, 22], "saved as it was");
+  await adjust(weapon, { total: 5 }, "cancel");
+  t.equal(state(), [8, 8, 3, 8, 22], "cancelled");
+  // the quantity makes full boxes, the total a part-used one
+  t.equal((await adjust(weapon, { items: 3 })).total, "24", "three full ones");
+  t.equal(state(), [8, 8, 3, 8, 24], "topped up");
+  t.equal((await adjust(box, { total: 13 })).items, "2", "the quantity follows the total");
+  t.equal(state(), [8, 8, 2, 8, 13], "from the ammo's row");
+  await adjust(weapon, { held: 3 });
+  t.equal(state(), [3, 8, 2, 8, 13], "only the weapon");
+  // a box of its own size is no longer the weapon's magazine
+  t.equal((await adjust(box, { per: 20 })).total, "40", "two of 20");
+  t.equal(state(), [3, 8, 2, 20, 40], "20 in each");
+  await SpecialAmmo.changeRounds(weapon, -3);
+  t.equal(state(), [0, 8, 2, 20, 37], "counted off the box");
+  await adjust(weapon, { held: 50, size: 12 });
+  t.equal(state(), [12, 12, 2, 20, 37], "a larger magazine, and no more in it than fits");
+  t.equal((await adjust(weapon, { size: "", per: "", items: 1 })).held, "8", "a full weapon stays full");
+  t.equal(state(), [8, 8, 1, 8, 8], "back to its Limited Ammo");
+  await adjust(weapon, { total: 3 });
+  t.equal(state(), [3, 8, 1, 8, 3], "no more in it than is carried");
+  await SpecialAmmo.runDry(weapon);
+  await adjust(weapon, { items: 2, held: 6 });
+  t.equal([state(), SpecialAmmo.isDry(weapon, box)], [[6, 8, 2, 8, 16], false], "after it ran dry");
+  await weapon.update({ "flags.starwarsffg.config.enableAmmo": true, "system.ammo": { max: 6, value: 2 } });
+  await sleep(150);
+  await adjust(weapon, { size: 10, held: 9 });
+  t.equal([weapon.system.ammo.max, weapon.system.ammo.value], [10, 9], "Enable Ammo");
+  // two weapons of different sizes: a box is as large as the weapon it fills, and the rounds in one do not go in the other
+  const slugs = await t.owned(hero, "gear", AMMO("Slugs", { quantity: { value: 2 } }));
+  await slugs.update({ [`flags.${ENHANCEMENTS}.ammo-data.spent`]: 3 });
+  const other = await t.owned(hero, "weapon", foundry.utils.mergeObject(weapon.toObject(), { name: "Test Shotgun", "system.itemmodifier": [QUALITY("Limited Ammo", 6)], "flags.starwarsffg.config.enableAmmo": false }));
+  await weapon.update({ "flags.starwarsffg.config.enableAmmo": false, "flags.starwarsffg.config.magazineSize": "" });
+  await until(() => /6 to 8 rounds each/.test(tagOf(rootOf(hero.sheet), slugs)?.textContent), "no one size");
+  t.equal(await adjust(slugs, {}), { items: "2", per: "", total: "" }, "no total without a size");
+  t.equal([slugs.system.quantity.value, slugs.flags[ENHANCEMENTS]["ammo-data"].spent], [2, 3], "the rounds used are kept");
+  await adjust(slugs, { per: 5, total: 7 });
+  t.equal([slugs.system.quantity.value, SpecialAmmo.carriedRounds(slugs, other)], [2, 7], "a size of its own");
+  await SpecialAmmo.load(weapon, slugs.id);
+  await adjust(weapon, { held: 5 });
+  await SpecialAmmo.load(other, slugs.id);
+  await adjust(other, { held: 0 });
+  await adjust(other, { held: 6 });
+  t.equal([SpecialAmmo.rounds(weapon).count, SpecialAmmo.rounds(other).count], [5, 2], "shared by two weapons");
 });
 
 test("ammo: two weapons loaded from one stack do not share its rounds", async (t) => {

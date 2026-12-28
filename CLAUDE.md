@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `6.0.33`, compatibility minimum 14 /
+(`system.json`: id `starwarsffg`, version `6.0.34`, compatibility minimum 14 /
 verified `"14.371"` — **V14 only**; V13 support was dropped in 5.0.27). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -92,6 +92,8 @@ on purpose — they are not build output to be regenerated.
     COUNTS the rounds in the weapon. Whatever else uses a round up takes both, through `_take` / `_giveBack` (Linked / Auto-fire's `extraRound`, the
     sheet's - and + in `changeRounds`), inside `_queue`; nothing in there may call a method that queues itself, or it waits forever.
     `hasMagazine` leaves grenades out. An early `reload` / `load` loses what is left in a magazine (6.0.33, `_lost`, `loadsByHand`) and asks first.
+    `openAdjust` (6.0.34) sets all of these by hand; `config.roundsPerItem` on the AMMO is how many rounds one item holds (`ownSize`: that, else its
+    Limited Ammo, else the weapon's magazine size). Never read an ammo item's `limitedAmmo` for that.
     Code that copies a part of an ammo stack resets `ammo-data.spent` in the copy (`StackHelpers._portion`).
     `reload` is free; what charges for one passes `pay`, called once nothing can stop it (never charge first), and `announce: false` when it posts a card
     of its own. The Reload buttons go through `_reloadByHand` (`CharacterPilot.payManeuver` / `refundManeuver`). A reload's Undo needs `flags.starwarsffg.reloadId`

@@ -495,7 +495,7 @@
 .ffg-ammo-tag {
   flex: 0 0 100%;
   display: flex;
-  /* the ammo's name and its spare rounds are read, the counter goes under them where there is no room beside them */
+  /* the ammo's name is read whole, the counter goes under them where there is no room beside them */
   flex-wrap: wrap;
   align-items: center;
   gap: 2px 4px;
@@ -523,6 +523,13 @@
   align-items: center;
   gap: 4px;
   white-space: nowrap;
+}
+.ffg-ammo-tag .ffg-ammo-adjust {
+  cursor: pointer;
+}
+.ffg-ammo-tag .ffg-ammo-adjust .fa-pen {
+  font-size: 0.8em;
+  opacity: 0.7;
 }
 .ffg-ammo-tag .ffg-ammo-step {
   padding: 0 2px;

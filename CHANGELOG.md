@@ -32,6 +32,25 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.31`
+* **Weapons show what they are loaded with** (needs FFG Star Wars Enhancements' Special Ammo)
+  * A weapon's damage, range and Critical rating in the inventory, and the qualities in its details, are those of the ammo in it.
+    The popup on a number lists what makes it up. Characters, NPCs and vehicle weapons alike, and the Action HUD's cards.
+    A weapon sent to chat reads the same, and names its ammo.
+  * The eye next to the loaded ammo shows the weapon's stats before ammo, and back.
+* **Attacks with ammo**
+  * Skill Damage counted twice when the round was a weapon rolled with the same skill (a missile and its tube). So did a quality
+    that changes damage or the Critical rating when both had it (Superior).
+  * The round's Auto-fire, Prepare, Slow-Firing, Stun Setting, Cumbersome and Unwieldy work for the weapon that fires it. The roll dialog
+    follows when other ammo is picked.
+  * A round's Range and Skill Damage modifiers count, and so do the skill dice of a missile or grenade that is only carried. Skill dice on a
+    ranked quality count once per rank.
+  * Attack Boosts go on top of the round's Critical rating.
+  * Talents that hit back with a weapon use the round in it.
+* A Critical rating modifier set directly on a weapon was ignored.
+* Changing the skill or ammo in the roll dialog no longer loses Poor Recoil's setback on a declared Auto-fire, or adds the difficulty a
+  ship's free Auto-fire does not have.
+
 `6.0.30`
 * **Trading and stacks**
   * Trading an item could make copies when the stack had shrunk before the other player accepted.

@@ -125,12 +125,14 @@ function attackRows(actor) {
   const weapons = new Set(actor.type === "character" && equipped.length ? equipped : carried);
   const stopped = !!activeCombat() && CharacterPilot.enabled && turnRestrictions(actor).noAction && !CharacterPilot.turnState(actor).actionUsed;
   const attack = (item) => {
-    const crit = Number(shownStat(item.system.crit)) || 0;
+    // as it fires with the ammo loaded in it
+    const { system } = SpecialAmmo.fired(item);
+    const crit = Number(shownStat(system.crit)) || 0;
     const ammo = WeaponAmmo.tracks(item) ? Number(WeaponAmmo.of(item)?.value) || 0 : SpecialAmmo.loadState(item)?.count ?? null;
     const parts = [
-      `<b>${escapeHTML(shownStat(item.system.damage) ?? 0)}</b><small>${loc(`${L}.Damage`)}</small>`,
+      `<b>${escapeHTML(shownStat(system.damage) ?? 0)}</b><small>${loc(`${L}.Damage`)}</small>`,
       crit ? `<b>${crit}</b><small>${loc(`${L}.Crit`)}</small>` : "",
-      item.system.range?.label ? `<small>${loc(item.system.range.label)}</small>` : "",
+      system.range?.label ? `<small>${loc(system.range.label)}</small>` : "",
       ammo === null ? "" : badge(t("Rounds", { count: ammo }), ammo ? "" : "warn"),
     ];
     return {

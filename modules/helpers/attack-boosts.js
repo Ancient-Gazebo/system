@@ -266,8 +266,6 @@ export default class AttackBoosts {
     if (!anchor) return;
 
     const state = (app._attackBoosts ??= { damage: 0, crit: 0, qualities: [], note: "" });
-    const baseDamage = shownStat(item.system?.damage);
-    const baseCrit = shownStat(item.system?.crit);
     const value = (n) => (n ? String(n) : "");
 
     const panel = document.createElement("details");
@@ -294,6 +292,10 @@ export default class AttackBoosts {
     const summary = panel.querySelector(".ffg-boost-summary");
 
     const refresh = () => {
+      // with the special ammo loaded now, which the boosts go on top of (integrations/special-ammo.js, which imports this file)
+      const { system } = game.ffg?.SpecialAmmo?.fired(item) ?? item;
+      const baseDamage = shownStat(system?.damage);
+      const baseCrit = shownStat(system?.crit);
       const text = this.summary(state);
       summary.textContent = text ? `(${text})` : "";
       const damage = panel.querySelector('[data-result="damage"]');
@@ -362,6 +364,7 @@ export default class AttackBoosts {
 
     drawRows();
     refresh();
+    app._refreshAttackBoosts = refresh;
   }
 
   /**

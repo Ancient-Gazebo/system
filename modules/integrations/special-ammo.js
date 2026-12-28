@@ -55,6 +55,10 @@
  * When the target calls for the other kind, the roll dialog says so and offers to switch (`mismatch`). It never
  * switches by itself: which round to spend is the player's choice.
  *
+ * What a loaded weapon amounts to (6.0.31) is worked out in ONE place, `forRoll` + `applyToItemData`: the card, the rows of the
+ * actor sheets (`rowStats`, with the tag's eye button for the stats before ammo) and `fired` all go through them. Code that asks
+ * what a weapon in hand can do reads `withAmmo(weapon)` (its qualities) or `fired(weapon)` (its numbers too), never the bare item.
+ *
  * An empty weapon cannot be fired: `problem` says why, `refuse` stops the roll dialog opening when there is no
  * other ammo to pick in it, `refuseRoll` stops the Roll button. A weapon whose types are all ordnance (NO_STANDARD:
  * a grenade launcher, an anti-material rifle) has no standard rounds, so it needs ammo loaded.
@@ -67,6 +71,8 @@ import ModifierHelpers from "../helpers/modifiers.js";
 import AttackBoosts from "../helpers/attack-boosts.js";
 import WeaponQualities, { bareQualityName } from "../helpers/weapon-qualities.js";
 import ItemRules from "../helpers/item-rules.js";
+import { skillKeyIn, systemSkillKey } from "../helpers/skill-keys.js";
+import { preparedSystemCopy } from "../datamodels/sheet-data.js";
 import { workingAttachments } from "../helpers/working-attachments.js";
 import { isAntiVehicle, isAntiVehicleRound } from "../helpers/anti-vehicle.js";
 import WeaponAmmo from "../helpers/weapon-ammo.js";
@@ -90,6 +96,9 @@ const OWN = "own";
 
 /** Marker on a weapon copy once the ammo is on it (see AttackBoosts.applyToItemData). */
 const MARK = "specialAmmoApplied";
+
+/** The same for its range, which Attack Boosts know nothing about. */
+const RANGE_MARK = "specialAmmoRange";
 
 /** The Limited Ammo quality, by name as OggDude imports it ("Limited Ammo"). */
 const isLimitedAmmo = (quality) => String(quality?.name ?? "").trim().toLowerCase() === "limited ammo";
@@ -897,11 +906,15 @@ export default class SpecialAmmo {
 
   /** Build the dialog's pool again after a weapon's ammo changed. The second weapon's adds no dice to the check. */
   static async _rebuild(app, weapon) {
-    if (weapon !== this._weapons(app)[0]) return;
+    // what the weapon's qualities offer (Auto-fire, Prepare...) follows what is loaded
+    if (weapon !== this._weapons(app)[0]) return void app.redrawWeaponPanels();
+    // Auto-fire the last round brought cannot be declared any more
+    if (app._autoFire && !WeaponQualities.qualities(this.withAmmo(weapon)).autofire) app._autoFire = false;
     if (app.profile?.rebuild) $(app.element).find(".roll-profile-skill").trigger("change");
     else if (app.ammoRebuild) await app.rebuildForAmmo();
     // what the new round's rules add is listed there
     ItemRules.decorateRollBuilder(app, $(app.element));
+    app.redrawWeaponPanels();
   }
 
   /**
@@ -927,6 +940,9 @@ export default class SpecialAmmo {
       const mixed = this.isMixed(weapon);
       const state = this.loadState(weapon);
       const reload = dry || this.needsRefill(weapon);
+      const loaded = this.loaded(weapon);
+      const before = loaded && !this.showsAmmo(weapon);
+      const stats = loaded ? t(before ? "Stats.Before" : "Stats.With", { weapon: weapon.name, ammo: loaded.name }) : "";
       const tag = document.createElement("div");
       tag.className = `ffg-ammo-tag${problem ? " ffg-ammo-empty" : ""}`;
       tag.dataset.tooltip = problem ?? t("TagHint");
@@ -934,12 +950,25 @@ export default class SpecialAmmo {
       tag.innerHTML = `<i class="fa-solid ${problem ? "fa-triangle-exclamation" : "fa-box-open"}"></i>
         ${uses && editable ? `<select aria-label="${escapeHTML(t("Label"))}">${this._options(weapon)}</select>` : `<span>${escapeHTML(dry ? `${text} - ${t("Out")}` : text)}</span>`}
         ${mixed ? `<a class="ffg-ammo-load" ${editable ? `data-tooltip="${escapeHTML(t("Mix.ButtonHint"))}"` : ""}><i class="fa-solid fa-layer-group"></i>${state ? ` ${state.count}/${state.capacity}` : ""}</a>` : ""}
-        ${reload && editable ? `<a class="ffg-ammo-reload" data-tooltip="${escapeHTML(t(dry ? "ReloadHint" : "Mix.ReloadHint"))}"><i class="fa-solid fa-rotate"></i></a>` : ""}`;
+        ${reload && editable ? `<a class="ffg-ammo-reload" data-tooltip="${escapeHTML(t(dry ? "ReloadHint" : "Mix.ReloadHint"))}"><i class="fa-solid fa-rotate"></i></a>` : ""}
+        ${loaded ? `<a class="ffg-ammo-stats${before ? " ffg-ammo-stats-before" : ""}" role="button" tabindex="0" aria-pressed="${before}" aria-label="${escapeHTML(stats)}" data-tooltip="${escapeHTML(stats)}"><i class="fa-solid ${before ? "fa-eye-slash" : "fa-eye"}"></i></a>` : ""}`;
       // the row opens its details on a click, and the sheet submits on a change: neither is meant here
       for (const type of ["click", "mousedown", "change", "contextmenu"]) tag.addEventListener(type, (event) => event.stopPropagation());
       tag.querySelector("select")?.addEventListener("change", (event) => this.load(weapon, event.currentTarget.value));
       tag.querySelector(".ffg-ammo-reload")?.addEventListener("click", () => this.reload(weapon));
       if (editable) tag.querySelector(".ffg-ammo-load")?.addEventListener("click", () => this.openLoader(weapon));
+      const eye = tag.querySelector(".ffg-ammo-stats");
+      const flip = () => {
+        if (!this._beforeAmmo.delete(weapon.uuid)) this._beforeAmmo.add(weapon.uuid);
+        app.render();
+      };
+      eye?.addEventListener("click", flip);
+      eye?.addEventListener("keydown", (event) => {
+        if (!["Enter", " "].includes(event.key)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        flip();
+      });
       place.append(tag);
       place.classList.add("ffg-has-ammo-tag");
     }
@@ -1015,11 +1044,32 @@ export default class SpecialAmmo {
   }
 
   /**
-   * Gear ammo's skill-scoped modifiers (Skill Boost: Ranged (Heavy), ...) for the skill being rolled.
-   * On gear they would have reached the skill as effects; ammo gear's effects are suppressed, so the
-   * attack gathers them here instead. Weapon ammo is left out: a weapon's skill-scoped modifiers reach
-   * the character through its own effects while it is equipped, and adding them here as well counted
-   * them twice.
+   * The names of the ammo's effects that already reach whoever carries it: an equipped weapon's. Its modifiers of
+   * those names count through the character, and must not be added to the attack again. Gear ammo's are suppressed,
+   * and nothing on a vehicle reaches its gunner.
+   * @param {Item} ammo
+   * @returns {Set<string>}
+   */
+  static _carriedModifiers(ammo) {
+    if (ammo.type === "gear" || this._actor(ammo)?.type === "vehicle") return new Set();
+    return new Set((ammo.effects ?? []).filter((effect) => !effect.disabled && !effect.isSuppressed).map((effect) => effect.name));
+  }
+
+  /** The ammo's modifier rows that act on the weapon firing it, a quality's times its rank. */
+  static _modifierRows(ammo) {
+    const carried = this._carriedModifiers(ammo);
+    return this.sources(ammo).flatMap((source) => {
+      const rank = source === ammo ? 1 : Math.max(1, int(source.system?.rank));
+      return Object.entries(source.system?.attributes ?? {})
+        .filter(([key, row]) => row?.modtype && !carried.has(key))
+        .map(([, row]) => ({ ...row, value: int(row.value) * rank }));
+    });
+  }
+
+  /**
+   * The ammo's skill-scoped modifiers (Skill Boost: Ranged (Heavy), ...) for the skill being rolled. On gear they
+   * would have reached the skill as effects, which are suppressed on ammo; a missile that is only carried has them
+   * switched off. Those of an equipped weapon do reach the character, and are left out here.
    * @param {DicePoolFFG} dicePool
    * @param {string} skill the skill key or name rolled
    * @param {Item} weapon
@@ -1027,12 +1077,43 @@ export default class SpecialAmmo {
    */
   static applySkills(dicePool, skill, weapon, applySkillModifiers) {
     const ammo = this.loaded(weapon);
-    if (!ammo || ammo.type !== "gear" || !skill) return dicePool;
-    for (const source of this.sources(ammo)) {
-      // a bare carrier, so the helper reads these attributes and nothing installed on the ammo twice
-      dicePool = applySkillModifiers(dicePool, skill, { system: { attributes: source.system?.attributes ?? {} } });
-    }
-    return dicePool;
+    if (!ammo || !skill) return dicePool;
+    // a bare carrier, so the helper reads these rows and nothing installed on the ammo twice
+    return applySkillModifiers(dicePool, skill, { system: { attributes: Object.assign({}, this._modifierRows(ammo)) } });
+  }
+
+  /** The ammo's Skill Damage for the skill its weapon is fired with. */
+  static _skillDamage(ammo, weapon) {
+    const skills = this._actor(weapon)?.system?.skills;
+    const key = (name) => (skills ? skillKeyIn(skills, name) : systemSkillKey(name) ?? name);
+    const skill = key(weapon.system?.skill?.value);
+    if (!skill) return 0;
+    return this._modifierRows(ammo).filter((row) => row.modtype === "Skill Damage" && key(row.mod) === skill).reduce((sum, row) => sum + row.value, 0);
+  }
+
+  /** The Weapon Stat changes some modifiers make: damage, Critical rating and range bands. */
+  static _statChanges(modifiers) {
+    const total = (stat) => modifiers.reduce((sum, mod) => sum + int(ModifierHelpers.getCalculatedValueFromCurrentAndArray(mod, [], stat, "Weapon Stat")), 0);
+    return { damage: total("damage"), crit: total("critical"), range: total("range") };
+  }
+
+  /** What the qualities the ammo replaces had changed on the launcher, which goes with them. */
+  static _replacedChanges(weapon, ammo) {
+    const names = new Set(this.qualityList(ammo).map((mod) => bareQualityName(mod.name)).filter(Boolean));
+    const replaced = (mod) => names.has(bareQualityName(mod?.name));
+    return this._statChanges([
+      ...(weapon.system?.itemmodifier ?? []).filter(replaced),
+      ...workingAttachments(weapon).flatMap((attachment) => (attachment?.system?.itemmodifier ?? []).filter((mod) => mod?.system?.active && replaced(mod))),
+    ]);
+  }
+
+  /** What a weapon's own modifiers and talents do to its Critical rating, before it is held at 1. */
+  static _critChange(weapon) {
+    const crit = weapon.system?.crit;
+    const base = int(crit?.value);
+    const shown = shownStat(crit);
+    const sum = (crit?.sources ?? []).reduce((total, source) => total + int(source.value), 0);
+    return Math.max(base + sum, base > 0 ? 1 : 0) === shown ? sum : shown - base;
   }
 
   /**
@@ -1048,23 +1129,19 @@ export default class SpecialAmmo {
     const ammo = this.loaded(weapon);
     if (!ammo) return null;
     if (sharedWith && sharedWith === ammo.id && this.carriedRounds(ammo, weapon) < 2) return null;
-    const profile = this.profile(ammo);
-    let damage = 0;
-    let crit = 0;
+    const profile = this.profile(ammo, weapon);
+    const brought = this._statChanges(this.sources(ammo));
+    const replaced = profile ? this._replacedChanges(weapon, ammo) : { damage: 0, crit: 0, range: 0 };
+    const base = { damage: int(weapon.system?.damage?.value), crit: int(weapon.system?.crit?.value) };
+    const shownCrit = shownStat(weapon.system?.crit);
     // a weapon's derived damage and Critical already hold its qualities' and attachments' Weapon Stat changes
-    if (!profile?.derived) {
-      for (const source of this.sources(ammo)) {
-        damage += int(ModifierHelpers.getCalculatedValueFromCurrentAndArray(source, [], "damage", "Weapon Stat"));
-        crit += int(ModifierHelpers.getCalculatedValueFromCurrentAndArray(source, [], "critical", "Weapon Stat"));
-      }
-    }
+    const own = profile?.derived ? { damage: 0, crit: 0 } : brought;
     // Ammo with a profile replaces the launcher's BASE damage and Critical: the difference rides as a change,
     // so the launcher's own modifiers and the attack's boosts still apply on top. Ammo with no Critical
     // rating ("-") takes the attack's away (applyToItemData).
-    if (profile) {
-      damage += profile.damage - int(weapon.system?.damage?.value);
-      if (profile.crit > 0) crit += profile.crit - int(weapon.system?.crit?.value);
-    }
+    const damage = own.damage + this._skillDamage(ammo, weapon) - replaced.damage + (profile ? profile.damage - base.damage : 0);
+    const rating = profile ? profile.crit : base.crit;
+    const crit = rating > 0 ? Math.max(1, rating + own.crit + this._critChange(weapon) - replaced.crit) : 0;
     const qualities = this.qualityList(ammo)
       .map((quality) => ({
         name: String(quality.name ?? ""),
@@ -1074,8 +1151,10 @@ export default class SpecialAmmo {
       }))
       .filter((quality) => quality.name);
     // the ammo's own rules for the attack: its Critical roll modifier and spend costs (helpers/item-rules.js)
-    const result = { ammoId: ammo.id, name: ammo.name, img: ammo.img, damage, crit, qualities, note: ammo.name, ...ItemRules.ammoRecord(ammo) };
-    if (profile) result.profile = { damage: profile.damage, crit: profile.crit };
+    const result = { ammoId: ammo.id, name: ammo.name, img: ammo.img, damage, crit: crit && shownCrit ? crit - shownCrit : 0, qualities, note: ammo.name, ...ItemRules.ammoRecord(ammo) };
+    if (profile) result.profile = { damage: profile.damage, crit };
+    const range = brought.range - replaced.range;
+    if (range) result.rangeSteps = range;
     if (isAntiVehicleRound(ammo)) result.antiVehicle = true;
     return result;
   }
@@ -1084,12 +1163,18 @@ export default class SpecialAmmo {
    * The weapon profile ammo fires with, or null for plain ammo (a magazine adds to the weapon's profile).
    * A weapon's is its own, as derived (attachments and qualities included); gear switched from a weapon
    * keeps the weapon's in `flags.starwarsffg.weaponProfile`, and its own modifiers are added by forRoll.
+   *
+   * What the wielder adds to the ammo's damage as a weapon in hand is not the ammo's: Skill Damage is for the weapon
+   * that is fired, which has its own, and so is the characteristic where that weapon adds one.
    * @param {Item} ammo
+   * @param {?Item} [weapon] the weapon firing it
    * @returns {?{damage: number, crit: number, derived: boolean}}
    */
-  static profile(ammo) {
+  static profile(ammo, weapon = null) {
     if (WEAPON_TYPES.includes(ammo?.type)) {
-      return { damage: shownStat(ammo.system?.damage), crit: shownStat(ammo.system?.crit), derived: true };
+      const { skill = 0, characteristic = 0 } = ammo.system?.damage?.wielder ?? {};
+      const damage = shownStat(ammo.system?.damage) - skill - (weapon?.system?.damage?.wielder?.characteristic ? characteristic : 0);
+      return { damage, crit: shownStat(ammo.system?.crit), derived: true };
     }
     const stored = ammo?.type === "gear" ? ammo.flags?.starwarsffg?.weaponProfile : null;
     if (stored && typeof stored === "object") {
@@ -1170,6 +1255,11 @@ export default class SpecialAmmo {
       data.flags.starwarsffg ??= {};
       data.flags.starwarsffg[MARK] = true;
     }
+    if (ammo.rangeSteps && data && AttackBoosts.appliesTo(data) && !data.flags?.starwarsffg?.[RANGE_MARK]) {
+      if (data instanceof foundry.abstract.DataModel) data = data.toObject(false);
+      ((data.flags ??= {}).starwarsffg ??= {})[RANGE_MARK] = true;
+      data.system.range = this._movedRange(data, ammo.rangeSteps);
+    }
     // An Anti-Vehicle round makes the attack so. One that is not takes nothing away: a Missile Tube stays Anti-Vehicle.
     if (ammo.antiVehicle && data?.type === "weapon") {
       if (data instanceof foundry.abstract.DataModel) data = data.toObject(false);
@@ -1177,5 +1267,115 @@ export default class SpecialAmmo {
       flags.config = { ...(flags.config ?? {}), antiVehicle: true };
     }
     return data;
+  }
+
+  /** A weapon's range some bands further off or nearer, within the ladder of its kind. */
+  static _movedRange(data, steps) {
+    const range = data.system?.range ?? {};
+    const ship = data.type === "shipweapon";
+    const bands = Object.values(ship ? CONFIG.FFG.vehicle_ranges : CONFIG.FFG.ranges).map((band) => band.value);
+    const index = bands.indexOf(range.adjusted || range.value);
+    if (index < 0) return range;
+    const band = bands[Math.min(Math.max(index + steps, 0), bands.length - 1)];
+    return { ...range, adjusted: band, label: `SWFFG.${ship ? "VehicleRange" : "WeaponRange"}${band.charAt(0).toUpperCase()}${band.slice(1)}` };
+  }
+
+  /* -------------------------------------------- */
+  /*  The weapon as it is loaded                  */
+  /* -------------------------------------------- */
+
+  /**
+   * A weapon with the qualities it fires with: its own and the loaded ammo's, the replaced ones left out. For code that
+   * asks what qualities a weapon in hand has (Auto-fire, Cumbersome, Prepare...); the entries keep their modifiers.
+   * @param {Item|object} weapon
+   * @returns {Item|object} the weapon itself when no special ammo is loaded in it
+   */
+  static withAmmo(weapon) {
+    const ammo = weapon instanceof Item ? this.loaded(weapon) : null;
+    if (!ammo) return weapon;
+    const names = this.replacedQualityNames(weapon);
+    const kept = (mod) => !names.has(bareQualityName(mod?.name));
+    return {
+      id: weapon.id,
+      uuid: weapon.uuid,
+      name: weapon.name,
+      type: weapon.type,
+      actor: weapon.actor,
+      flags: weapon.flags,
+      system: {
+        ...weapon.system,
+        itemmodifier: [...(weapon.system?.itemmodifier ?? []).filter(kept), ...this.qualityList(ammo)],
+        itemattachment: workingAttachments(weapon).map((attachment) => ({
+          ...attachment,
+          system: { ...attachment.system, itemmodifier: (attachment.system?.itemmodifier ?? []).filter((mod) => !mod?.system?.active || kept(mod)) },
+        })),
+      },
+    };
+  }
+
+  /**
+   * A weapon as an attack made now would have it: damage, Critical, range and summed qualities (`system.doNotSubmit`)
+   * with the loaded ammo laid over, exactly as on the card.
+   * @param {Item|object} weapon
+   * @param {?object} [record] the ammo of a shot already made (`RollFFG#specialAmmo`), whose round may be spent
+   * @returns {Item|object} a plain copy, or the weapon itself when no special ammo is loaded in it
+   */
+  static fired(weapon, record = weapon instanceof Item ? this.forRoll(weapon) : null) {
+    if (!record) return weapon;
+    const system = preparedSystemCopy(weapon);
+    system.doNotSubmit = weapon.sheet._getSummarizedQualities({ data: { itemmodifier: system.itemmodifier ?? [], itemattachment: system.itemattachment ?? [] } }).data.doNotSubmit;
+    if (system.itemattachment) system.itemattachment = workingAttachments(weapon, system.itemattachment);
+    return this.applyToItemData({ _id: weapon.id, name: weapon.name, type: weapon.type, img: weapon.img, flags: foundry.utils.deepClone(weapon.flags), system }, record);
+  }
+
+  /** The weapons (uuid) whose stats before ammo are shown on this client. Not kept: a reload shows what is loaded again. */
+  static _beforeAmmo = new Set();
+
+  /** @returns {boolean} whether the sheets show a weapon with its ammo: there is some, and the eye button was not pressed */
+  static showsAmmo(weapon) {
+    return Boolean(this.loaded(weapon)) && !this._beforeAmmo.has(weapon.uuid);
+  }
+
+  /**
+   * The damage, range and Critical cells of a weapon's row (templates/parts/actor/ffg-weapon-stats.html), with what makes
+   * them up.
+   * @param {Item} weapon
+   * @returns {{damage: object, range: object, crit: object}}
+   */
+  static rowStats(weapon) {
+    const { damage = {}, crit = {}, range = {} } = weapon?.system ?? {};
+    const cell = (value, adjusted, sources, show = value !== adjusted) => ({ value, adjusted, show, sources });
+    const bare = {
+      damage: cell(damage.value, damage.adjusted, damage.sources),
+      range: { label: range.label, sources: range.sources },
+      crit: cell(crit.value, crit.adjusted, crit.sources, crit.value !== crit.adjusted && crit.adjusted > 0),
+    };
+    const record = weapon instanceof Item && this.showsAmmo(weapon) ? this.forRoll(weapon) : null;
+    if (!record) return bare;
+    const ammo = this.loaded(weapon);
+    const profile = this.profile(ammo, weapon);
+    const replaced = profile ? this._replacedChanges(weapon, ammo) : null;
+    // the ammo's own figures; gear switched from a weapon has its modifiers beside its profile
+    const own = profile && {
+      damage: record.damage + int(damage.value) + replaced.damage,
+      crit: profile.crit + (profile.derived ? 0 : this._statChanges(this.sources(ammo)).crit),
+    };
+    const shot = this.applyToItemData({ type: weapon.type, flags: {}, system: { damage: { ...damage, sources: [] }, crit: { ...crit, sources: [] }, range: { ...range } } }, record).system;
+    const signed = (n) => (n > 0 ? `+${n}` : `${n}`);
+    const cells = (stat, { value, sources: made }) => {
+      const total = shownStat(shot[stat]);
+      // no Critical rating: nothing makes it up
+      if (stat === "crit" && !total) return cell(0, 0, []);
+      const sources = [...(made ?? [])];
+      if (own) sources.unshift({ name: record.name, value: `${own[stat]}` });
+      else if (record[stat]) sources.push({ name: record.name, value: signed(record[stat]) });
+      if (replaced?.[stat]) sources.push({ name: t("Stats.Replaced"), value: signed(-replaced[stat]) });
+      return cell(own ? own[stat] : value, total, sources);
+    };
+    return {
+      damage: cells("damage", damage),
+      range: { label: shot.range.label, sources: record.rangeSteps ? [...(range.sources ?? []), { name: record.name, value: signed(record.rangeSteps) }] : range.sources },
+      crit: cells("crit", crit),
+    };
   }
 }

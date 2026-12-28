@@ -1556,6 +1556,8 @@ Hooks.once("init", async function () {
 
   // a weapon stat as the attack uses it (helpers/shown-stat.js)
   Handlebars.registerHelper("shownStat", (stat) => shownStat(stat));
+  // the stat cells of a weapon's row on an actor sheet, with its ammo (integrations/special-ammo.js)
+  Handlebars.registerHelper("weaponRowStats", (item) => SpecialAmmo.rowStats(item));
 
   Handlebars.registerHelper("math", function (lvalue, operator, rvalue, options) {
     lvalue = parseFloat(lvalue);

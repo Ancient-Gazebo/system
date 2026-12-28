@@ -568,6 +568,8 @@ export default class TalentUpgrades {
   }
 
   static _quality(weapon, key) {
+    // with the special ammo loaded in it (integrations/special-ammo.js)
+    weapon = game.ffg?.SpecialAmmo?.withAmmo(weapon) ?? weapon;
     return (weapon?.system?.doNotSubmit?.qualities ?? weapon?.system?.itemmodifier ?? []).some((entry) => normalize(String(entry?.name ?? "").replace(/<[^>]*>/g, "").replace(/\d+/g, "").replace(/quality/i, "")) === key);
   }
 

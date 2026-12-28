@@ -1,0 +1,7 @@
+{{!-- The damage, range and Critical cells of a weapon's row, with the special ammo loaded in it unless its eye button
+      is pressed (SpecialAmmo.rowStats in modules/integrations/special-ammo.js). `columns`: the list has classes of its own for them. --}}
+{{#with (weaponRowStats item)}}
+{{> "systems/starwarsffg/templates/parts/actor/ffg-adjusted-value.html" (object cls=(ifThen ../columns "wpn-col-damage" "") value=damage.value adjusted=damage.adjusted show=damage.show sources=damage.sources)}}
+{{> "systems/starwarsffg/templates/parts/actor/ffg-adjusted-value.html" (object cls=(ifThen ../columns "wpn-col-range" "") label=range.label sources=range.sources)}}
+{{> "systems/starwarsffg/templates/parts/actor/ffg-adjusted-value.html" (object cls=(ifThen ../columns "wpn-col-crit" "") value=crit.value adjusted=crit.adjusted show=crit.show sources=crit.sources)}}
+{{/with}}

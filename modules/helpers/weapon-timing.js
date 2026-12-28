@@ -11,7 +11,7 @@
  *                  dice against a difficulty from silhouette 0 to the target's. It may be activated again on another miss
  *
  * Neither wait blocks the attack: the Roll button asks first, since what the fiction allows is the table's call.
- * The record is `flags.starwarsffg.timing` `{encounter, prepared, combat, fired}`, written through gm-bridge's
+ * The record is `flags.starwarsffg.timing` `{encounter, prepared, combat, fired, slow}`, written through gm-bridge's
  * "weapon-timing" op, because a gunner may not own the ship.
  */
 import WeaponQualities from "./weapon-qualities.js";
@@ -75,14 +75,15 @@ export default class WeaponTiming {
     const combat = activeCombat();
     const record = this._record(item);
     if (!this.enabled || !combat || record.combat !== combat.id || !nat(record.fired)) return 0;
-    const rank = WeaponQualities.qualities(item).slowfiring?.rank ?? 0;
+    // of the shot that was fired, when special ammo made it one: other ammo may be loaded by now
+    const rank = nat(record.slow) || (WeaponQualities.fired(item).slowfiring?.rank ?? 0);
     return rank ? nat(record.fired + rank + 1 - combat.round) : 0;
   }
 
   /** The Prepare rating and how much of it is done this encounter. null for a weapon without it. */
   static preparation(item) {
     if (!this.enabled) return null;
-    const rank = WeaponQualities.qualities(item).prepare?.rank ?? 0;
+    const rank = WeaponQualities.fired(item).prepare?.rank ?? 0;
     if (!rank) return null;
     const record = this._record(item);
     const done = nat(record.encounter) === encounter() ? Math.min(rank, nat(record.prepared)) : 0;
@@ -152,11 +153,15 @@ export default class WeaponTiming {
   }
 
   /** The roll is made: a Slow-Firing weapon starts its wait. */
-  static async afterRoll(app) {
+  static async afterRoll(app, roll) {
     const combat = activeCombat();
     if (!this.enabled || !combat) return;
-    for (const item of this._weapons(app)) {
-      if (WeaponQualities.qualities(item).slowfiring) await this._write(item, { combat: combat.id, fired: combat.round });
+    // the ammo as the roll recorded it: its round may be spent already
+    const shots = [roll?.specialAmmo, roll?.twoWeapon?.specialAmmo];
+    for (const [index, item] of this._weapons(app).entries()) {
+      const ammo = shots[index];
+      const slow = WeaponQualities.qualities(ammo ? game.ffg.SpecialAmmo.fired(item, ammo) : item).slowfiring;
+      if (slow) await this._write(item, { combat: combat.id, fired: combat.round, slow: ammo ? slow.rank : 0 });
     }
   }
 
@@ -166,7 +171,7 @@ export default class WeaponTiming {
 
   static hasStunSetting(item) {
     if (!this.enabled || !item) return false;
-    const qualities = WeaponQualities.qualities(item);
+    const qualities = WeaponQualities.fired(item);
     return Boolean(qualities.stunsetting) && !qualities.stundamage;
   }
 

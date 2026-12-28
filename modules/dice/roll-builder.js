@@ -751,7 +751,7 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       }
       // a Slow-Firing weapon starts its wait (helpers/weapon-timing.js)
       try {
-        await WeaponTiming.afterRoll(this);
+        await WeaponTiming.afterRoll(this, roll);
       } catch (error) {
         CONFIG.logger.warn("Recording the shot failed", error);
       }
@@ -829,12 +829,19 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
     }).render(true);
   }
 
+  /** What the dialog says of the weapon's qualities and damage, again: other ammo brings others (integrations/special-ammo.js). */
+  redrawWeaponPanels() {
+    WeaponQualities.decorateRollBuilder(this, $(this.element));
+    WeaponTiming.decorateRollBuilder(this);
+    this._refreshAttackBoosts?.();
+  }
+
   /** Other ammo was picked in a dialog that has no profile to rebuild from (a vehicle's crew member firing). */
   async rebuildForAmmo() {
     const pool = await this.ammoRebuild();
     this.dicePool = adjustRollPool(pool, { actor: this.roll.data?.document, item: this.roll.item });
     this._skillDice = this._readSkillDice();
-    if (this._autoFire && !TalentTactics.ignoresAutoFire(this.roll.data?.document)) this.dicePool.difficulty += 1;
+    if (this._autoFire) WeaponQualities.addAutoFire(this);
     AttackModifiers.reapply(this);
     ShipDefense.reapply(this);
     AimManeuver.reapply(this);
@@ -885,7 +892,7 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       this._skillDice = this._readSkillDice();
       // Declared Auto-fire is a choice made in this dialog, not part of the assembled pool, so the
       // rebuild has just dropped its difficulty die.
-      if (this._autoFire && !TalentTactics.ignoresAutoFire(this.roll.data?.document)) this.dicePool.difficulty += 1;
+      if (this._autoFire) WeaponQualities.addAutoFire(this);
       // so are the talents ticked for this attack
       AttackModifiers.reapply(this);
       ShipDefense.reapply(this);

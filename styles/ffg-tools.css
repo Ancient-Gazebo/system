@@ -515,6 +515,13 @@
   flex: 0 0 auto;
   white-space: nowrap;
 }
+.ffg-ammo-tag .ffg-ammo-stats {
+  flex: 0 0 auto;
+  cursor: pointer;
+}
+.ffg-ammo-tag .ffg-ammo-stats-before {
+  color: #c0392b;
+}
 .ffg-ammo-tag.ffg-ammo-empty {
   opacity: 1;
   font-weight: 700;

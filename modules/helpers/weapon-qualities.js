@@ -215,6 +215,14 @@ export default class WeaponQualities {
   }
 
   /**
+   * The qualities a weapon in hand attacks with: its own and those of the special ammo loaded in it
+   * (integrations/special-ammo.js, which imports this file). The copy on a card has the ammo's already.
+   */
+  static fired(item) {
+    return this.qualities(game.ffg?.SpecialAmmo?.withAmmo(item) ?? item);
+  }
+
+  /**
    * Cumbersome X: each point the wielder's Brawn falls short of X adds a difficulty die to every
    * check made with the weapon. Burly lowers X for whoever wields it (helpers/talent-automation.js).
    *
@@ -227,7 +235,7 @@ export default class WeaponQualities {
    */
   static cumbersomePenalty(item, actorData, { wielder = item?.actor, burly = true } = {}) {
     if (item?.type !== "weapon" || !this.enabled) return 0;
-    const cumbersome = this.qualities(item).cumbersome;
+    const cumbersome = this.fired(item).cumbersome;
     if (!cumbersome || cumbersome.configured) return 0;
     const brawn = Number(actorData?.characteristics?.Brawn?.value);
     if (!Number.isFinite(brawn)) return 0;
@@ -238,7 +246,7 @@ export default class WeaponQualities {
   /** Unwieldy X: as Cumbersome, for the wielder's Agility. Burly does nothing for it. */
   static unwieldyPenalty(item, actorData) {
     if (item?.type !== "weapon" || !this.enabled) return 0;
-    const unwieldy = this.qualities(item).unwieldy;
+    const unwieldy = this.fired(item).unwieldy;
     if (!unwieldy || unwieldy.configured) return 0;
     const agility = Number(actorData?.characteristics?.Agility?.value);
     return Number.isFinite(agility) ? Math.max(0, unwieldy.rank - agility) : 0;
@@ -270,9 +278,10 @@ export default class WeaponQualities {
     // .ffg-quality-panel look, so this one carries its own marker and looks only for that. An exclusion
     // list missed the Talents panel, which is drawn first, and hid Auto-fire and Cumbersome whenever a
     // talent option was offered.
-    if (!anchor || root.querySelector(".ffg-weapon-qualities")) return;
-
-    const qualities = this.qualities(item);
+    if (!anchor) return;
+    // drawn again when other ammo is picked: in the place of the old one
+    const old = root.querySelector(".ffg-weapon-qualities");
+    const qualities = this.fired(item);
     const lines = [];
     const note = (icon, text) => lines.push(`<div class="ffg-quality-line"><i class="${icon}"></i><span>${escapeHTML(text)}</span></div>`);
 
@@ -311,24 +320,34 @@ export default class WeaponQualities {
       ? `<label class="ffg-quality-autofire"><input type="checkbox" ${app._autoFire ? "checked" : ""} /> ${escapeHTML(game.i18n.localize("SWFFG.Qualities.RollDialog.AutoFire"))}</label>`
       : "";
 
-    if (!lines.length && !autofire) return;
+    if (!lines.length && !autofire) return void old?.remove();
 
     const panel = document.createElement("div");
     panel.className = "ffg-quality-panel ffg-weapon-qualities";
     panel.innerHTML = `${autofire}${lines.join("")}`;
-    anchor.before(panel);
+    if (old) old.replaceWith(panel);
+    else anchor.before(panel);
 
     panel.querySelector(".ffg-quality-autofire input")?.addEventListener("change", (event) => {
       const wanted = event.currentTarget.checked;
       if (wanted === Boolean(app._autoFire)) return;
       app._autoFire = wanted;
-      // Rain of Death: declared Auto-fire adds no difficulty this turn (helpers/talent-tactics.js)
-      if (!TalentTactics.ignoresAutoFire(app.roll?.data?.document) && !GearRules.freeAutoFire(app.options?.crewVehicle ?? item?.actor)) app.dicePool.difficulty = Math.max(0, app.dicePool.difficulty + (wanted ? 1 : -1));
-      // Poor Recoil: setback per rank on an Auto-fire attack (flags.starwarsffg.poorRecoil, helpers/item-rules.js)
-      const recoil = Math.max(0, Math.trunc(Number(item?.flags?.starwarsffg?.poorRecoil)) || 0);
-      if (recoil) app.dicePool.setback = Math.max(0, app.dicePool.setback + (wanted ? recoil : -recoil));
+      this.addAutoFire(app, wanted ? 1 : -1);
       app._initializeInputs(html);
     });
+  }
+
+  /**
+   * Declared Auto-fire's dice, on the dialog's pool or (`sign` -1) off it. A pool built again needs them once more.
+   * @param {RollBuilderFFG} app
+   */
+  static addAutoFire(app, sign = 1) {
+    const item = app.roll?.item;
+    // Rain of Death: declared Auto-fire adds no difficulty this turn (helpers/talent-tactics.js)
+    if (!TalentTactics.ignoresAutoFire(app.roll?.data?.document) && !GearRules.freeAutoFire(app.options?.crewVehicle ?? item?.actor)) app.dicePool.difficulty = Math.max(0, app.dicePool.difficulty + sign);
+    // Poor Recoil: setback per rank on an Auto-fire attack (flags.starwarsffg.poorRecoil, helpers/item-rules.js)
+    const recoil = Math.max(0, Math.trunc(Number(item?.flags?.starwarsffg?.poorRecoil)) || 0);
+    if (recoil) app.dicePool.setback = Math.max(0, app.dicePool.setback + sign * recoil);
   }
 
   /* -------------------------------------------- */

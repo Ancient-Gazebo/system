@@ -309,10 +309,11 @@ export class RollFFG extends Roll {
           this.data.system = await item.getItemDetails();
         }
       }
-      // The boosts entered for this attack in the roll dialog go over the weapon copy just rebuilt.
-      if (this.attackBoosts) this.data = AttackBoosts.applyToItemData(this.data, this.attackBoosts);
-      // the special ammo the weapon fired (integrations/special-ammo.js), the same way
+      // The special ammo the weapon fired (integrations/special-ammo.js) goes over the weapon copy just rebuilt,
+      // first: it says what the damage and Critical rating of the attack start from.
       if (this.specialAmmo) this.data = SpecialAmmo.applyToItemData(this.data, this.specialAmmo);
+      // the boosts entered for this attack in the roll dialog, the same way
+      if (this.attackBoosts) this.data = AttackBoosts.applyToItemData(this.data, this.attackBoosts);
       // a two-weapon attack's second weapon, rebuilt from the live weapon the same way
       if (this.twoWeapon) this.twoWeapon = await TwoWeapon.refresh(this.twoWeapon);
       // Sorry About the Mess: a lower Critical rating on every weapon of the attack
@@ -436,14 +437,14 @@ export class RollFFG extends Roll {
     roll.flavorText = data.flavorText;
     roll.crew = data.crew;
     if (data.twoWeapon) roll.twoWeapon = data.twoWeapon;
-    if (data.attackBoosts) {
-      roll.attackBoosts = data.attackBoosts;
-      // a message read before it is drawn (Apply Damage on a card scrolled out of the log) sees them too
-      roll.data = AttackBoosts.applyToItemData(roll.data, roll.attackBoosts);
-    }
+    // a message read before it is drawn (Apply Damage on a card scrolled out of the log) sees them too, laid as render does
     if (data.specialAmmo) {
       roll.specialAmmo = data.specialAmmo;
       roll.data = SpecialAmmo.applyToItemData(roll.data, roll.specialAmmo);
+    }
+    if (data.attackBoosts) {
+      roll.attackBoosts = data.attackBoosts;
+      roll.data = AttackBoosts.applyToItemData(roll.data, roll.attackBoosts);
     }
     // a reroll of an earlier roll: the ammo it fired is not spent again (integrations/special-ammo.js)
     if (data.rerolled) roll.rerolled = true;

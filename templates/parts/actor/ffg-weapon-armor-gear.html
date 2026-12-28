@@ -41,9 +41,7 @@
           {{/if}}
         </span>
       </div>
-      {{> "systems/starwarsffg/templates/parts/actor/ffg-adjusted-value.html" (object cls="" value=item.system.damage.value adjusted=item.system.damage.adjusted show=(ne item.system.damage.value item.system.damage.adjusted) sources=item.system.damage.sources)}}
-      {{> "systems/starwarsffg/templates/parts/actor/ffg-adjusted-value.html" (object cls="" label=item.system.range.label sources=item.system.range.sources)}}
-      {{> "systems/starwarsffg/templates/parts/actor/ffg-adjusted-value.html" (object cls="" value=item.system.crit.value adjusted=item.system.crit.adjusted show=(and (ne item.system.crit.value item.system.crit.adjusted) (or (gt item.system.crit.adjusted.length 0) (gt item.system.crit.adjusted 0))) sources=item.system.crit.sources)}}
+      {{> "systems/starwarsffg/templates/parts/actor/ffg-weapon-stats.html" (object item=item)}}
       {{#if @root.showWeaponQuantity}}
       <div class="item-quantity weapon-col-quantity">
         {{#if (or (eq item.flags.starwarsffg.config.enableQuantity true) (gt item.system.quantity.value 1))}}
@@ -286,9 +284,7 @@
       <div class="skill-roll">
         <div class="roll-button"><div class="skill-label rollable">{{#with (lookup ../this.FFG.skills item.system.skill.value)}}{{localize this.abrev}}{{/with}}</div></div>
       </div>
-      {{> "systems/starwarsffg/templates/parts/actor/ffg-adjusted-value.html" (object cls="" value=item.system.damage.value adjusted=item.system.damage.adjusted show=(ne item.system.damage.value item.system.damage.adjusted) sources=item.system.damage.sources)}}
-      {{> "systems/starwarsffg/templates/parts/actor/ffg-adjusted-value.html" (object cls="" label=item.system.range.label sources=item.system.range.sources)}}
-      {{> "systems/starwarsffg/templates/parts/actor/ffg-adjusted-value.html" (object cls="" value=item.system.crit.value adjusted=item.system.crit.adjusted show=(and (ne item.system.crit.value item.system.crit.adjusted) (or (gt item.system.crit.adjusted.length 0) (gt item.system.crit.adjusted 0))) sources=item.system.crit.sources)}}
+      {{> "systems/starwarsffg/templates/parts/actor/ffg-weapon-stats.html" (object item=item)}}
       <div class="item-controls">
         <a class="item-control item-edit" title="{{localize 'SWFFG.Tooltip.EditItem'}}"><i class="fas fa-edit"></i></a>
         <a class="item-control item-delete" title="{{localize 'SWFFG.Tooltip.DeleteItem'}}"><i class="fas fa-trash"></i></a>

@@ -457,16 +457,16 @@ export default class TwoWeapon {
     // Killer Instincts, when the second weapon is improvised or a Brawl weapon
     // and Stun Damage, when it is on its Stun Setting (helpers/weapon-timing.js)
     const boosts = await WeaponTiming.stunBoosts(app, second, await ImprovisedWeapons.secondWeaponBoosts(this._actor(app), second));
-    if (boosts) {
-      pair.boosts = boosts;
-      data = AttackBoosts.applyToItemData(data, boosts);
-    }
     // the special ammo loaded in the second weapon, with a round left (one each, when both weapons
-    // fire the same ammo)
+    // fire the same ammo); under the boosts, as on the first weapon (dice/roll.js)
     const ammo = SpecialAmmo.forRoll(second, { sharedWith: SpecialAmmo.loaded(this._primary(app))?.id ?? null });
     if (ammo) {
       pair.specialAmmo = ammo;
       data = SpecialAmmo.applyToItemData(data, ammo);
+    }
+    if (boosts) {
+      pair.boosts = boosts;
+      data = AttackBoosts.applyToItemData(data, boosts);
     }
     return { ...pair, data };
   }
@@ -515,10 +515,10 @@ export default class TwoWeapon {
       if (!item) return pair;
       let data = item.toObject();
       data.system = await item.getItemDetails();
-      // the boosts kept with the pair (Killer Instincts) go over the rebuilt copy as well
-      if (pair.boosts) data = AttackBoosts.applyToItemData(data, pair.boosts);
-      // and the special ammo it fired
+      // the special ammo it fired goes over the rebuilt copy as well
       if (pair.specialAmmo) data = SpecialAmmo.applyToItemData(data, pair.specialAmmo);
+      // and the boosts kept with the pair (Killer Instincts)
+      if (pair.boosts) data = AttackBoosts.applyToItemData(data, pair.boosts);
       return { ...pair, name: item.name, data };
     } catch (err) {
       CONFIG.logger?.debug?.("Two-weapon combat: could not refresh the second weapon", err);

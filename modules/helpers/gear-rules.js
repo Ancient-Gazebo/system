@@ -57,6 +57,8 @@ const symbolsIn = (text) => {
   return out;
 };
 const qualityRank = (item, name) => {
+  // a weapon in hand has its loaded ammo's too (integrations/special-ammo.js)
+  item = game.ffg?.SpecialAmmo?.withAmmo(item) ?? item;
   const mods = [...(item?.system?.itemmodifier ?? []).filter((mod) => mod?.system?.active !== false)];
   for (const attachment of workingAttachments(item)) for (const mod of attachment?.system?.itemmodifier ?? []) if (mod?.system?.active) mods.push(mod);
   const same = mods.filter((mod) => normalize(String(mod?.name ?? "").replace(/<[^>]*>|\s*\d+\s*$/g, "").replace(/\bquality\b/i, "")) === normalize(name));

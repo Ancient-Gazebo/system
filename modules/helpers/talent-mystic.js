@@ -154,6 +154,7 @@ function wielded(actor) {
 
 /** The rank a weapon has of a quality, its attachments' included (as weapon-qualities.js counts them); null without it. */
 function ownRank(weapon, name) {
+  weapon = game.ffg?.SpecialAmmo?.withAmmo(weapon) ?? weapon;
   let rank = null;
   const visit = (mod) => {
     if (bareName(mod?.name) === bareName(name)) rank = (rank ?? 0) + nat(mod.system?.rank);

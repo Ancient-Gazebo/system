@@ -171,7 +171,7 @@ test("destiny reroll: rolls again and pays a point", async (t) => {
 const gunnerOn = (html) => [...html.querySelectorAll("h4.item-damage")].find((line) => line.textContent.includes(game.i18n.localize("SWFFG.Crew.Card.Role")))?.querySelector("input").value ?? null;
 
 /** A ship with a gun and a gunner aboard. */
-async function gunship(t, { role = null, gunners = 1 } = {}) {
+export async function gunship(t, { role = null, gunners = 1 } = {}) {
   const roles = game.settings.get("starwarsffg", "arrayCrewRoles");
   role ??= roles.find((one) => one.role_skill === "Gunnery")?.role_name;
   t.ok(role, "no crew role uses Gunnery");

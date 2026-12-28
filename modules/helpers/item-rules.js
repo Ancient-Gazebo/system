@@ -359,12 +359,13 @@ export default class ItemRules {
         }
         return false;
       };
-      for (const s of flagsOf(live).attackSituations ?? []) if (test(s.when)) add(s.pool, `${live.name}: ${s.label ?? s.when}`);
+      const round = game.ffg?.SpecialAmmo?.loaded(live);
+      for (const one of [live, round]) for (const s of flagsOf(one).attackSituations ?? []) if (test(s.when)) add(s.pool, `${one.name}: ${s.label ?? s.when}`);
       // the weapon's setback against small targets, or its loaded round's where that is more. Through game.ffg: special ammo
       // imports this file. The size of a target needs no token of the shooter's, unlike the ranges above
       const aimed = target ?? this._target(null);
       if (aimed?.actor !== actor && this.isSmall(aimed)) {
-        const source = [game.ffg?.SpecialAmmo?.loaded(live), live].filter(Boolean)
+        const source = [round, live].filter(Boolean)
           .reduce((best, one) => (this.smallTargetSetback(one) > this.smallTargetSetback(best) ? one : best));
         const count = this.smallTargetSetback(source);
         if (count) add({ setback: count }, game.i18n.format("SWFFG.ItemRules.SmallTarget", { item: source.name, count, name: aimed.name }));

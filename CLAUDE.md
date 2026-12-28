@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `6.0.30`, compatibility minimum 14 /
+(`system.json`: id `starwarsffg`, version `6.0.31`, compatibility minimum 14 /
 verified `"14.371"` — **V14 only**; V13 support was dropped in 5.0.27). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -80,6 +80,11 @@ on purpose — they are not build output to be regenerated.
     `flags.starwarsffg.outOfAmmo` `{period, ammo}` with TalentUses' encounter period.
     A round's own rules (6.0.30, type `flechette`): `helpers/anti-vehicle.js` says what is Anti-Vehicle (the round's rides the record as
     `antiVehicle`), `config.smallTargetSetback` is read by `ItemRules.extras` from the weapon or its round, and `mismatch` is the dialog's hint.
+    What a loaded weapon amounts to (6.0.31) is `forRoll` + `applyToItemData` and nothing else: `rowStats` (sheet rows, through the
+    `weaponRowStats` Handlebars helper and `ffg-weapon-stats.html`; the eye button is `_beforeAmmo`, per client, not stored) and `fired(weapon)` go
+    through them. Code that asks which qualities a weapon IN HAND has calls `WeaponQualities.fired` / `SpecialAmmo.withAmmo`, not `qualities`
+    on the item; a card's copy has the ammo's already. `damage.wielder` holds what the wielder adds, which a round does not bring along. On a roll
+    the ammo is laid BEFORE the Attack Boosts.
     Mixed Load (6.0.17, `special-ammo.mixed` + `loads`): several kinds in one weapon, capped by its Limited Ammo. Read it through
     `loadout`, never `loads`; `roundsLeft(ammo, weapon)` is then what is IN the weapon and `carriedRounds` what is carried. Loading only
     reserves: the module calls `spendLoaded` BEFORE it takes the round off the stack (after it, the count is already cut to the stack).

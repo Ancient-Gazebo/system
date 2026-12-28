@@ -2762,7 +2762,8 @@ export class ActorSheetFFG extends FFGActorSheet {
   async _itemDisplayDetails(item, event) {
     event.preventDefault();
     let li = $(event.currentTarget);
-    const itemDetails = await item.getItemDetails();
+    // as the row shows it: with the special ammo loaded in it, or without (integrations/special-ammo.js)
+    const itemDetails = await item.getItemDetails({ ammo: SpecialAmmo.showsAmmo(item) });
 
     // Toggle summary
     if (li.hasClass("expanded")) {
@@ -2885,6 +2886,7 @@ export class ActorSheetFFG extends FFGActorSheet {
     }
 
     let itemDetails;
+    let ammo = null;
     if (talentData) {
       // The box stores no image. Take the source talent's from the pack indexes, which hold `img`
       // without loading a document from every pack. A stale itemId names another talent: look for
@@ -2915,7 +2917,9 @@ export class ActorSheetFFG extends FFGActorSheet {
       };
     } else {
       if (!item && itemId) item = await ImportHelpers.findCompendiumEntityById("Item", itemId);
-      itemDetails = await item?.getItemDetails();
+      // a weapon as its row shows it (integrations/special-ammo.js)
+      if (item && SpecialAmmo.showsAmmo(item)) ammo = SpecialAmmo.loaded(item);
+      itemDetails = await item?.getItemDetails({ ammo: Boolean(ammo) });
     }
     if (!item || !itemDetails) return;
 
@@ -2928,7 +2932,7 @@ export class ActorSheetFFG extends FFGActorSheet {
     }
 
     const template = "systems/starwarsffg/templates/chat/item-card.html";
-    const html = await foundry.applications.handlebars.renderTemplate(template, { itemDetails, item });
+    const html = await foundry.applications.handlebars.renderTemplate(template, { itemDetails, item: ammo ? SpecialAmmo.fired(item) : item, ammo: ammo?.name });
 
     const messageData = {
       user: game.user.id,

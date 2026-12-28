@@ -78,9 +78,7 @@
           {{/if}}
         </span>
       </div>
-      {{> "systems/starwarsffg/templates/parts/actor/ffg-adjusted-value.html" (object cls="wpn-col-damage" value=item.system.damage.value adjusted=item.system.damage.adjusted show=(ne item.system.damage.value item.system.damage.adjusted) sources=item.system.damage.sources)}}
-      {{> "systems/starwarsffg/templates/parts/actor/ffg-adjusted-value.html" (object cls="wpn-col-range" label=item.system.range.label sources=item.system.range.sources)}}
-      {{> "systems/starwarsffg/templates/parts/actor/ffg-adjusted-value.html" (object cls="wpn-col-crit" value=item.system.crit.value adjusted=item.system.crit.adjusted show=(and (ne item.system.crit.value item.system.crit.adjusted) (or (gt item.system.crit.adjusted.length 0) (gt item.system.crit.adjusted 0))) sources=item.system.crit.sources)}}
+      {{> "systems/starwarsffg/templates/parts/actor/ffg-weapon-stats.html" (object item=item columns=true)}}
       {{#if @root.showWeaponQuantity}}
       <div class="item-quantity weapon-col-quantity">
         {{#if (or (eq item.flags.starwarsffg.config.enableQuantity true) (gt item.system.quantity.value 1))}}
@@ -131,9 +129,7 @@
           {{/if}}
         </span>
       </div>
-      {{> "systems/starwarsffg/templates/parts/actor/ffg-adjusted-value.html" (object cls="wpn-col-damage" value=item.system.damage.value adjusted=item.system.damage.adjusted show=(ne item.system.damage.value item.system.damage.adjusted) sources=item.system.damage.sources)}}
-      {{> "systems/starwarsffg/templates/parts/actor/ffg-adjusted-value.html" (object cls="wpn-col-range" label=item.system.range.label sources=item.system.range.sources)}}
-      {{> "systems/starwarsffg/templates/parts/actor/ffg-adjusted-value.html" (object cls="wpn-col-crit" value=item.system.crit.value adjusted=item.system.crit.adjusted show=(and (ne item.system.crit.value item.system.crit.adjusted) (or (gt item.system.crit.adjusted.length 0) (gt item.system.crit.adjusted 0))) sources=item.system.crit.sources)}}
+      {{> "systems/starwarsffg/templates/parts/actor/ffg-weapon-stats.html" (object item=item columns=true)}}
       {{#if @root.showWeaponQuantity}}
       <div class="item-quantity weapon-col-quantity">
         {{#if (or (eq item.flags.starwarsffg.config.enableQuantity true) (gt item.system.quantity.value 1))}}

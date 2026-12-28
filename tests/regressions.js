@@ -1,6 +1,6 @@
 /** One test for each bug found, so that none comes back. */
 import { sleep, test, until } from "./harness.js";
-import { duel, openSheet, rootOf } from "./play.js";
+import { duel, gunship, openSheet, roll, rootOf } from "./play.js";
 
 const load = (path) => import(`../modules/${path}`);
 
@@ -449,4 +449,254 @@ test("ammo: a flechette launcher's rounds, and the hint to switch them", async (
   await until(() => !rootOf(app).querySelector("[data-ammo-swap], .ffg-item-rules"), "the hint and the notice to go");
   t.equal(SpecialAmmo.mismatch(weapon), null, "the right round");
   t.equal(ItemRules.extras(hero, "Gunnery", weapon).setback, 0, "no setback with the other round");
+});
+
+const ENHANCEMENTS = "ffg-star-wars-enhancements";
+const STAT = (mod, value, modtype = "Weapon Stat") => ({ [`attr${foundry.utils.randomID()}`]: { mod, modtype, value } });
+const QUALITY = (name, rank, attributes = {}) => ({ _id: foundry.utils.randomID(), name, type: "itemmodifier", img: "icons/svg/item-bag.svg", system: { rank, description: "", attributes } });
+const AMMO = (name, system) => ({ name, system, flags: { [ENHANCEMENTS]: { "ammo-data": { canBeUsedAsAmmo: true } } } });
+/** The text of a weapon's three stat cells on an open sheet. */
+const cells = (root, weapon) => [...root.querySelectorAll(`li.item[data-item-id="${weapon.id}"] > .adjusted-value`)].map((cell) => [...cell.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.textContent.trim()).join("").trim());
+
+/** A launcher (8 damage, crit 3, Medium; Superior +1 damage and crit -1, Blast 6, Cumbersome 1) with a skill damage of 1. */
+async function launcherFor(t) {
+  const { default: SpecialAmmo } = await load("integrations/special-ammo.js");
+  if (!SpecialAmmo.enabled) return null; // needs FFG Star Wars Enhancements' Special Ammo
+  const place = await duel(t);
+  const { hero, weapon } = place;
+  await weapon.update({
+    system: {
+      skill: { value: "Gunnery" }, damage: { value: 8 }, crit: { value: 3 }, range: { value: "Medium" }, characteristic: { value: "" }, attributes: {},
+      itemmodifier: [QUALITY("Superior", 1, { ...STAT("damage", 1), ...STAT("critical", -1) }), QUALITY("Blast", 6), QUALITY("Cumbersome", 1)],
+    },
+    [`flags.${ENHANCEMENTS}.special-ammo`]: { hasSpecialAmmo: true },
+  });
+  await hero.createEmbeddedDocuments("ActiveEffect", [{ name: "Test Skill Damage", system: { changes: [{ key: "system.skills.Gunnery.damage", type: "add", value: "1" }] } }]);
+  await until(() => weapon.system.damage.adjusted === 10, "the launcher's own 8 + 1 + 1");
+  return { SpecialAmmo, ...place };
+}
+
+test("ammo: a round's figures count once, with what the launcher and its wielder add", async (t) => {
+  const setup = await launcherFor(t);
+  if (!setup) return;
+  const { SpecialAmmo, hero, weapon } = setup;
+  const { shownStat } = await load("helpers/shown-stat.js");
+  const shown = () => {
+    const { system } = SpecialAmmo.fired(weapon);
+    return [shownStat(system.damage), shownStat(system.crit), system.range.adjusted];
+  };
+  const fire = async (type, name, system) => {
+    const ammo = await t.owned(hero, type, AMMO(name, system));
+    await SpecialAmmo.load(weapon, ammo.id);
+    return ammo;
+  };
+  t.equal(shown(), [10, 2, "Medium"], "standard rounds");
+  // the round is rolled with Gunnery as well: the wielder's +1 is on it and on the launcher
+  const missile = await fire("weapon", "Missile", { skill: { value: "Gunnery" }, characteristic: { value: "" }, attributes: {}, damage: { value: 20 }, crit: { value: 2 }, range: { value: "Extreme" }, itemmodifier: [QUALITY("Blast", 4), QUALITY("Prepare", 1)] });
+  t.equal(missile.system.damage.adjusted, 21, "the missile in hand");
+  t.equal(shown(), [22, 1, "Medium"], "20 + Superior 1 + skill 1");
+  // a quality both have counts once, in its numbers as well
+  await missile.update({ "system.itemmodifier": [QUALITY("Superior", 1, STAT("damage", 1)), QUALITY("Blast", 4)] });
+  t.equal(shown(), [22, 2, "Medium"], "one Superior, the round's");
+  // a box of rounds adds to the weapon: damage, Critical, range, and damage for the skill
+  await fire("gear", "Hot Loads", { attributes: { ...STAT("damage", 2), ...STAT("critical", 1), ...STAT("range", 1), ...STAT("Gunnery", 1, "Skill Damage"), ...STAT("Melee", 5, "Skill Damage") } });
+  t.equal(shown(), [13, 3, "Long"], "10 + 2 + 1, crit 2 + 1, one band further");
+  // the boosts of one attack go on top of the round's rating, not under it
+  const { default: AttackBoosts } = await load("helpers/attack-boosts.js");
+  await missile.update({ "system.crit.value": 4 });
+  await SpecialAmmo.load(weapon, missile.id);
+  t.equal(shownStat(AttackBoosts.applyToItemData(SpecialAmmo.fired(weapon), { crit: -1 }).system.crit), 3, "4 - 1");
+});
+
+test("ammo: the round's qualities and skill dice reach the check", async (t) => {
+  const setup = await launcherFor(t);
+  if (!setup) return;
+  const { SpecialAmmo, hero, weapon } = setup;
+  const { default: DiceHelpers } = await load("helpers/dice-helpers.js");
+  const { default: WeaponQualities } = await load("helpers/weapon-qualities.js");
+  const { default: WeaponTiming } = await load("helpers/weapon-timing.js");
+  const pool = async () => {
+    const { dicePool } = await DiceHelpers.assemblePool({ actorData: hero.system, baseSkillKey: "Gunnery", item: weapon });
+    return { boost: dicePool.boost, difficulty: dicePool.difficulty };
+  };
+  const before = await pool();
+  const round = await t.owned(hero, "weapon", AMMO("Guided Round", {
+    skill: { value: "Gunnery" }, characteristic: { value: "" }, damage: { value: 12 }, crit: { value: 3 }, equippable: { equipped: false, carried: true },
+    attributes: {}, itemmodifier: [QUALITY("Guided", 2, STAT("Gunnery", 1, "Skill Boost")), QUALITY("Cumbersome", 5), QUALITY("Prepare", 2), QUALITY("Auto-fire", null)],
+  }));
+  t.equal(await pool(), before, "a round that is only carried");
+  await SpecialAmmo.load(weapon, round.id);
+  t.equal(await pool(), { boost: before.boost + 2, difficulty: before.difficulty + 2 }, "a boost per rank, and Cumbersome 5 for Brawn 3");
+  const fired = WeaponQualities.fired(weapon);
+  t.equal([Boolean(fired.autofire), fired.prepare?.rank, fired.cumbersome?.rank, fired.blast?.rank], [true, 2, 5, 6], "the qualities");
+  if (WeaponQualities.enabled) t.equal(WeaponTiming.preparation(weapon)?.rank, 2, "Prepare");
+  t.ok(!WeaponQualities.qualities(weapon).autofire, "the launcher itself was changed");
+});
+
+test("ammo: the sheet shows a weapon as it is loaded, and before ammo with its eye button", async (t) => {
+  const setup = await launcherFor(t);
+  if (!setup) return;
+  const { SpecialAmmo, hero, weapon } = setup;
+  const round = await t.owned(hero, "weapon", AMMO("Shot Round", { skill: { value: "Gunnery" }, characteristic: { value: "" }, attributes: {}, damage: { value: 12 }, crit: { value: 4 }, itemmodifier: [QUALITY("Pierce", 3)] }));
+  const root = await openSheet(hero);
+  const bare = ["8 (10)", "Medium", "3 (2)"];
+  t.equal(cells(root, weapon), bare, "standard rounds");
+  const row = () => root.querySelector(`li.item[data-item-id="${weapon.id}"]`);
+  t.ok(!row().querySelector(".ffg-ammo-stats"), "a button with nothing to compare");
+  await SpecialAmmo.load(weapon, round.id);
+  await until(() => row().querySelector(".ffg-ammo-stats"), "the eye button");
+  t.equal(cells(root, weapon), ["12 (14)", "Medium", "4 (3)"], "with the round");
+  const details = async () => {
+    row().querySelector(".item-name .hover, .item-name").click();
+    const box = await until(() => row().querySelector(".item-details .item-properties"), "the details");
+    return [/Pierce\s*3/.test(box.textContent), /Shot Round/.test(box.textContent)];
+  };
+  t.equal(await details(), [true, true], "the round's quality and name in the details");
+  row().querySelector(".ffg-ammo-stats").click();
+  await until(() => row().querySelector(".ffg-ammo-stats-before"), "the stats before ammo");
+  t.equal(cells(root, weapon), bare, "before ammo");
+  t.equal(await details(), [false, false], "the details before ammo");
+  row().querySelector(".ffg-ammo-stats").click();
+  await until(() => !row().querySelector(".ffg-ammo-stats-before"), "the stats with ammo");
+  t.equal(cells(root, weapon), ["12 (14)", "Medium", "4 (3)"], "with the round again");
+});
+
+test("ammo: the attack's card says what the sheet said, and the dialog follows other ammo", async (t) => {
+  const setup = await launcherFor(t);
+  if (!setup) return;
+  const { SpecialAmmo, hero, weapon } = setup;
+  const { shownStat } = await load("helpers/shown-stat.js");
+  const plain = { skill: { value: "Gunnery" }, characteristic: { value: "" }, attributes: {} };
+  const burst = await t.owned(hero, "weapon", AMMO("Burst Round", { ...plain, damage: { value: 6 }, crit: { value: 5 }, itemmodifier: [QUALITY("Auto-fire", null)] }));
+  const heavy = await t.owned(hero, "weapon", AMMO("Heavy Round", { ...plain, damage: { value: 15 }, crit: { value: 3 }, itemmodifier: [QUALITY("Breach", 1)] }));
+  await SpecialAmmo.load(weapon, burst.id);
+  const root = await openSheet(hero);
+  root.querySelector(`.item[data-item-id="${weapon.id}"] .roll-button .skill-label, .item[data-item-id="${weapon.id}"] .roll-button`).click();
+  const app = await until(() => foundry.applications.instances.get("roll-builder"), "the roll window");
+  const box = await until(() => rootOf(app)?.querySelector(".ffg-quality-autofire input"), "Auto-fire");
+  const difficulty = app.dicePool.difficulty;
+  box.click();
+  t.equal(app.dicePool.difficulty, difficulty + 1, "declared");
+  const select = rootOf(app).querySelector("select[data-ammo-weapon]");
+  select.value = heavy.id;
+  select.dispatchEvent(new Event("change", { bubbles: true }));
+  await until(() => !rootOf(app).querySelector(".ffg-weapon-qualities .ffg-quality-autofire"), "Auto-fire to go with its round");
+  await until(() => app.dicePool.difficulty === difficulty, "its difficulty die to go");
+  const before = new Set(game.messages.keys());
+  rootOf(app).querySelector(".roll-button .btn").click();
+  const message = await until(() => game.messages.find((one) => !before.has(one.id) && one.rolls?.[0]?.hasFFG), "the card", 8000);
+  await sleep(400);
+  const { system } = message.rolls[0].data;
+  t.equal([shownStat(system.damage), shownStat(system.crit)], [17, 2], "the card");
+  t.equal(cells(rootOf(hero.sheet), weapon), ["15 (17)", "Medium", "3 (2)"], "the sheet");
+  t.ok(system.doNotSubmit.qualities.some((quality) => quality.name === "Breach"), "the round's quality on the card");
+  t.track(message);
+});
+
+test("ammo: a Slow-Firing round makes its weapon wait, its last one too", async (t) => {
+  const setup = await launcherFor(t);
+  if (!setup) return;
+  const { SpecialAmmo, hero, weapon, own, other } = setup;
+  const { default: WeaponTiming } = await load("helpers/weapon-timing.js");
+  if (!WeaponTiming.enabled) return;
+  const round = await t.owned(hero, "weapon", AMMO("Slow Round", { skill: { value: "Gunnery" }, characteristic: { value: "" }, attributes: {}, damage: { value: 12 }, crit: { value: 3 }, itemmodifier: [QUALITY("Slow-Firing", 2), QUALITY("Limited Ammo", 1)] }));
+  await SpecialAmmo.load(weapon, round.id);
+  const combat = await t.make(Combat.implementation, { scene: canvas.scene.id, active: true });
+  await combat.createEmbeddedDocuments("Combatant", [own, other].map((token, index) => ({ tokenId: token.id, sceneId: canvas.scene.id, actorId: token.actorId, initiative: 3 - index })));
+  await combat.startCombat();
+  await sleep(200);
+  t.equal(WeaponTiming.waiting(weapon), 0, "before the shot");
+  const root = await openSheet(hero);
+  await roll(t, () => root.querySelector(`.item[data-item-id="${weapon.id}"] .roll-button`).click());
+  await sleep(300);
+  t.ok(!SpecialAmmo.loaded(weapon), "the round is still there");
+  t.equal(WeaponTiming.waiting(weapon), 3, "after the shot");
+  await combat.delete();
+});
+
+test("ammo: an equipped missile's skill dice count once", async (t) => {
+  const setup = await launcherFor(t);
+  if (!setup) return;
+  const { SpecialAmmo, hero, weapon } = setup;
+  const { default: DiceHelpers } = await load("helpers/dice-helpers.js");
+  const boosts = async () => (await DiceHelpers.assemblePool({ actorData: hero.system, baseSkillKey: "Gunnery", item: weapon })).dicePool.boost;
+  const before = await boosts();
+  const round = await t.owned(hero, "weapon", AMMO("Aimed Round", { skill: { value: "Gunnery" }, characteristic: { value: "" }, damage: { value: 12 }, crit: { value: 3 }, equippable: { equipped: false, carried: true }, attributes: STAT("Gunnery", 1, "Skill Boost"), itemmodifier: [] }));
+  await SpecialAmmo.load(weapon, round.id);
+  t.equal(await boosts(), before + 1, "carried");
+  await round.update({ "system.equippable.equipped": true });
+  await sleep(100);
+  t.equal(await boosts(), before + 1, "equipped");
+});
+
+test("ammo: a second weapon, a ship's gun and a reroll have the round's figures", async (t) => {
+  const setup = await launcherFor(t);
+  if (!setup) return;
+  const { SpecialAmmo, hero, weapon } = setup;
+  const { shownStat } = await load("helpers/shown-stat.js");
+  const { buildReroll } = await load("dice/reroll.js");
+  const { default: TwoWeapon } = await load("helpers/two-weapon.js");
+  const figures = (data) => [shownStat(data.system.damage), shownStat(data.system.crit), data.system.doNotSubmit.qualities.some((quality) => quality.name === "Pierce")];
+  const plain = { skill: { value: "Gunnery" }, characteristic: { value: "" }, attributes: {}, crit: { value: 4 }, itemmodifier: [QUALITY("Pierce", 3)] };
+  const round = await t.owned(hero, "weapon", AMMO("Pierce Round", { ...plain, damage: { value: 12 } }));
+  await SpecialAmmo.load(weapon, round.id);
+  // the launcher as the second weapon of a pistol
+  const pistol = await t.owned(hero, "weapon", { name: "Pistol", system: { skill: { value: "Gunnery" }, damage: { value: 5 }, crit: { value: 3 } } });
+  const root = await openSheet(hero);
+  root.querySelector(`.item[data-item-id="${pistol.id}"] .roll-button`).click();
+  const app = await until(() => foundry.applications.instances.get("roll-builder"), "the roll window");
+  if (TwoWeapon.enabled) {
+    const select = await until(() => rootOf(app)?.querySelector("select[data-two-weapon]"), "the second weapon's dropdown");
+    select.value = weapon.id;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await until(() => rootOf(app).querySelector(`select[data-ammo-weapon="${weapon.id}"]`), "the second weapon's ammo");
+    await sleep(200);
+  }
+  const message = await roll(t, () => {});
+  if (TwoWeapon.enabled) t.equal(figures(message.rolls[0].twoWeapon.data), [14, 3, true], "the second weapon");
+  t.equal(shownStat(message.rolls[0].data.system.damage), 6, "the pistol");
+  // the launcher itself, and the same attack rolled again
+  const first = await roll(t, () => root.querySelector(`.item[data-item-id="${weapon.id}"] .roll-button`).click());
+  t.equal(figures(first.rolls[0].data), [14, 3, true], "the launcher");
+  const again = buildReroll(first.rolls[0]);
+  await again.evaluate();
+  const second = t.track(await again.toMessage({ speaker: first.speaker }));
+  await sleep(200);
+  t.equal(figures(second.rolls[0].data), [14, 3, true], "the reroll");
+  // a gun on a ship, fired by its gunner
+  const { ship, gun, root: shipRoot } = await gunship(t);
+  await gun.update({ [`flags.${ENHANCEMENTS}.special-ammo`]: { hasSpecialAmmo: true } });
+  const shell = await t.owned(ship, "weapon", AMMO("Shell", { ...plain, damage: { value: 9 } }));
+  await SpecialAmmo.load(gun, shell.id);
+  await until(() => shipRoot.querySelector(`li.item[data-item-id="${gun.id}"] .ffg-ammo-stats`), "the ship's eye button");
+  t.equal(cells(shipRoot, gun), ["9", "Close", "4"], "the ship's sheet");
+  const shot = await roll(t, () => shipRoot.querySelector(".roll-button-weapon").click());
+  t.equal(figures(shot.rolls[0].data), [9, 4, true], "the gunner's card");
+});
+
+test("ammo: a weapon sent to chat reads as its row does", async (t) => {
+  const setup = await launcherFor(t);
+  if (!setup) return;
+  const { SpecialAmmo, hero, weapon } = setup;
+  const round = await t.owned(hero, "weapon", AMMO("Chat Round", { skill: { value: "Gunnery" }, characteristic: { value: "" }, attributes: {}, damage: { value: 12 }, crit: { value: 4 }, itemmodifier: [QUALITY("Pierce", 3)] }));
+  await SpecialAmmo.load(weapon, round.id);
+  await openSheet(hero);
+  const sent = async () => {
+    const before = new Set(game.messages.keys());
+    await hero.sheet._itemDetailsToChat(weapon.id, weapon.name);
+    const message = t.track(await until(() => game.messages.find((one) => !before.has(one.id)), "the card"));
+    const box = document.createElement("div");
+    box.innerHTML = message.content;
+    return [[...box.querySelectorAll(".basic-stats .stat")].map((stat) => stat.textContent.trim()), /Pierce/.test(box.textContent)];
+  };
+  t.equal(await sent(), [["14", "3", "Medium"], true], "with the round");
+  rootOf(hero.sheet).querySelector(`li.item[data-item-id="${weapon.id}"] .ffg-ammo-stats`).click();
+  await sleep(200);
+  t.equal(await sent(), [["10", "2", "Medium"], false], "before ammo");
+});
+
+test("weapons: a Critical modifier on the weapon itself counts", async (t) => {
+  const actor = await t.actor("character");
+  const weapon = await t.owned(actor, "weapon", { system: { crit: { value: 4 }, attributes: STAT("critical", -1) } });
+  t.equal(weapon.system.crit.adjusted, 3, "rating");
 });

@@ -329,7 +329,7 @@ export default class CrewActions {
       }
       let upgrades = 0;
       let easier = 0;
-      const guided = [...Object.values(weapon?.system?.itemmodifier ?? {})].some((quality) => normalize(quality?.name).startsWith("guided"));
+      const guided = [...Object.values((game.ffg?.SpecialAmmo?.withAmmo(weapon) ?? weapon)?.system?.itemmodifier ?? {})].some((quality) => normalize(quality?.name).startsWith("guided"));
       for (const { actor, name } of targetsOf(vehicle)) {
         const spoof = guided ? count(actor, KEY.spoof) : 0;
         const blanket = silhouette(vehicle) <= 4 ? count(actor, KEY.blanket) : 0;

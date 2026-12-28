@@ -135,6 +135,8 @@ function skillRank(actor, name) {
 
 /** Whether a weapon (or its attachments) has a quality, by name. */
 function hasQuality(item, ...names) {
+  // with the special ammo loaded in it (integrations/special-ammo.js)
+  item = game.ffg?.SpecialAmmo?.withAmmo(item) ?? item;
   const wanted = names.map(normalize);
   const mods = [...(item?.system?.itemmodifier ?? [])];
   for (const attachment of workingAttachments(item)) {

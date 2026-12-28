@@ -488,6 +488,7 @@ export class ItemFFG extends ItemBaseFFG {
 
         data.adjusteditemmodifier = [];
         data.damage.sources = [];
+        data.damage.wielder = {};
         data.crit.sources = [];
         data.range.sources = [];
         data.hardpoints.sources = [];
@@ -498,6 +499,9 @@ export class ItemFFG extends ItemBaseFFG {
         // band is walked once, after the loops. Each source used to restart from the base band, so
         // only the last one counted, and a range modifier set on the weapon itself was ignored.
         let rangeSteps = record(data.range, this.name, ModifierHelpers.getCalculatedValueFromCurrentAndArray(this, [], "range", "Weapon Stat"));
+
+        // a Critical modifier set directly on the weapon (its damage one is added further down)
+        apply(data.crit, this.name, ModifierHelpers.getCalculatedValueFromCurrentAndArray(this, [], "critical", "Weapon Stat"));
 
         if (data?.itemmodifier) {
           data.itemmodifier.forEach((modifier) => {
@@ -867,8 +871,11 @@ export class ItemFFG extends ItemBaseFFG {
 
   /**
    * Prepare and return details of the item for display in inventory or chat.
+   * @param {object} [options]
+   * @param {boolean} [options.ammo]  with the special ammo loaded in a weapon (integrations/special-ammo.js). Never for a
+   *   roll's copy: the roll keeps its ammo beside it and lays it over by itself
    */
-  async getItemDetails() {
+  async getItemDetails({ ammo = false } = {}) {
     // Must copy the LIVE prepared system, not foundry.utils.duplicate(this.system).
     // `duplicate` is JSON.parse(JSON.stringify(...)), and DataModel#toJSON() returns toObject(true)
     // -- the _source -- so every value prepareData() derives is replaced by whatever was last
@@ -899,6 +906,11 @@ export class ItemFFG extends ItemBaseFFG {
       data.doNotSubmit = this.sheet._getSummarizedQualities({ data: lists }).data.doNotSubmit;
       // the copy a roll keeps has no owner to ask, so attachments that do nothing for this one are left out of it
       if (data.itemattachment) data.itemattachment = workingAttachments(this, data.itemattachment);
+      const record = ammo ? game.ffg?.SpecialAmmo?.forRoll(this) : null;
+      if (record) {
+        game.ffg.SpecialAmmo.applyToItemData({ type: this.type, flags: {}, system: data }, record);
+        props.push(`${game.i18n.localize("SWFFG.SpecialAmmo.Label")}: ${foundry.utils.escapeHTML(record.name)}`);
+      }
     }
 
     if (["talent"].includes(this.type) && data.longDesc) {

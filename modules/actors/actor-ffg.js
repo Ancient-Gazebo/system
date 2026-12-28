@@ -638,6 +638,8 @@ export class ActorFFG extends Actor {
       const charValue = parseInt(data.characteristics?.[idata.characteristic.value]?.value, 10);
       if (Number.isNaN(charValue)) continue;
       idata.damage.adjusted = parseInt(idata.damage.adjusted, 10) + charValue;
+      // what is the wielder's and not the weapon's (a round fired from another weapon, integrations/special-ammo.js)
+      (idata.damage.wielder ??= {}).characteristic = charValue;
       if (charValue) {
         const label = CONFIG.FFG.characteristics?.[idata.characteristic.value]?.label;
         (idata.damage.sources ??= []).push({
@@ -669,6 +671,7 @@ export class ActorFFG extends Actor {
       const bonus = parseInt(data.skills?.[skillKey]?.damage, 10);
       if (Number.isNaN(bonus) || bonus === 0) continue;
       idata.damage.adjusted = parseInt(idata.damage.adjusted, 10) + bonus;
+      (idata.damage.wielder ??= {}).skill = bonus;
       (idata.damage.sources ??= []).push({
         name: data.skills?.[skillKey]?.label ?? skillKey,
         value: bonus > 0 ? `+${bonus}` : `${bonus}`,

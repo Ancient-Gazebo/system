@@ -206,8 +206,8 @@ async function performApply(actor, op) {
     const item = actor.items.get(op.itemId);
     if (item && ["weapon", "shipweapon"].includes(item.type) && op.timing && typeof op.timing === "object") {
       const count = (value) => Math.max(0, Math.trunc(Number(value)) || 0);
-      const { encounter, prepared, combat, fired } = op.timing;
-      await item.update({ "flags.starwarsffg.timing": { encounter: count(encounter), prepared: count(prepared), combat: String(combat ?? ""), fired: count(fired) } });
+      const { encounter, prepared, combat, fired, slow } = op.timing;
+      await item.update({ "flags.starwarsffg.timing": { encounter: count(encounter), prepared: count(prepared), combat: String(combat ?? ""), fired: count(fired), slow: count(slow) } });
     }
   } else if (op.type === "drop-weapon") {
     // a disarmed weapon (helpers/talent-swashbuckler.js): no longer in hand, nothing else changes

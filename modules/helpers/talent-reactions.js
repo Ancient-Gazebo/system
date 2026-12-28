@@ -130,7 +130,9 @@ function crewWith(vehicle, talent) {
  * @returns {Promise<{damage: number, applied: number, pierce: number}>}
  */
 export async function hitWith(weapon, foe, extra = 0) {
-  return hitFor(shownStat(weapon?.system?.damage) + extra, { type: weapon?.type, name: weapon?.name, flags: weapon?.flags, system: { doNotSubmit: summarizedQualities(weapon) } }, foe);
+  // with the special ammo loaded in it (integrations/special-ammo.js)
+  const shot = game.ffg?.SpecialAmmo?.fired(weapon) ?? weapon;
+  return hitFor(shownStat(shot?.system?.damage) + extra, { type: weapon?.type, name: weapon?.name, flags: shot?.flags, system: { doNotSubmit: shot === weapon ? summarizedQualities(weapon) : shot.system.doNotSubmit } }, foe);
 }
 
 /** One hit for a given damage, with the qualities of a weapon as a chat card carries them. As {@link hitWith}. */

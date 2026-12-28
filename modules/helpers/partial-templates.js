@@ -9,6 +9,7 @@ export default class TemplateHelpers {
       "systems/starwarsffg/templates/parts/actor/ffg-weapon-armor-gear.html",
       "systems/starwarsffg/templates/parts/actor/ffg-weapons-armor.html",
       "systems/starwarsffg/templates/parts/actor/ffg-adjusted-value.html",
+      "systems/starwarsffg/templates/parts/actor/ffg-weapon-stats.html",
       "systems/starwarsffg/templates/parts/actor/ffg-gear.html",
       "systems/starwarsffg/templates/parts/actor/ffg-vital-block.html",
       "systems/starwarsffg/templates/parts/actor/ffg-mount.html",

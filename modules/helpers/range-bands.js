@@ -195,6 +195,8 @@ export default class RangeBands {
 
   /** @returns {?string} the farthest band a weapon reaches, from its (modified) range */
   static weaponReach(item) {
+    // the loaded ammo may carry further (integrations/special-ammo.js)
+    item = game.ffg?.SpecialAmmo?.fired(item) ?? item;
     const raw = String(item?.system?.range?.adjusted || item?.system?.range?.value || "").toLowerCase();
     return BANDS.find((band) => raw === band) ?? BANDS.find((band) => raw.includes(band)) ?? null;
   }

@@ -290,7 +290,7 @@ export default class PcAbilities {
     if (weapon && ["melee", "brawl"].includes(skill)) {
       if (marker(actor, UMARK.dash)) {
         out.consumeOwn.push(UMARK.dash);
-        const owned = (weapon.system?.itemmodifier ?? []).some((quality) => normalize(quality?.name) === "knockdown");
+        const owned = ((game.ffg?.SpecialAmmo?.withAmmo(weapon) ?? weapon).system?.itemmodifier ?? []).some((quality) => normalize(quality?.name) === "knockdown");
         if (!owned) {
           out.qualities ??= [];
           out.qualities.push({ name: "Knockdown", rank: 0 });

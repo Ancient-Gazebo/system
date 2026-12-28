@@ -36,6 +36,7 @@ import { applyToTargetActor } from "./gm-bridge.js";
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
 import { escapeHTML, loc } from "./html.js";
 import { strainTrack } from "./status-effects.js";
+import CheckOutcome from "../dice/check-outcome.js";
 
 const SETTING = "enableMedicine";
 /** Message flag marking a Medicine check's card. */
@@ -599,13 +600,24 @@ export default class Medicine {
       {
         profile: DiceHelpers.buildProfileOptions(healer.system, null, rolled, assemble),
         messageFlags: { [FLAG]: { healerUuid: healer.uuid, ...plan } },
-        onRolled: (message, roll) => this._onRolled(healer, plan, message, roll),
+        outcome: { type: "medicine", data: { actorUuid: healer.uuid, plan } },
       }
     );
   }
 
-  /** Apply the result to the patient, and say what it did. */
-  static async _onRolled(healer, plan, message, roll) {
+  /** Call once at ready. */
+  static register() {
+    CheckOutcome.define("medicine", async ({ actorUuid, plan }, ctx) => {
+      const healer = await fromUuid(actorUuid);
+      if (healer) await this._onRolled(healer, ctx.rerolled ? { ...plan, override: true } : plan, ctx);
+    });
+  }
+
+  /**
+   * Apply the result to the patient, and say what it did.
+   * @param {object} ctx  see CheckOutcome.define
+   */
+  static async _onRolled(healer, plan, { message, roll, memo }) {
     const patient = await fromUuid(plan.patientUuid);
     if (!patient) return;
     const ffg = (roll ?? message?.rolls?.[0])?.ffg ?? {};
@@ -693,14 +705,15 @@ export default class Medicine {
       try {
         const { default: TalentReactions } = await import("./talent-reactions.js");
         const fresh = (await fromUuid(patient.uuid)) ?? patient;
-        await TalentReactions.knowledgeableHealing(healer, fresh, { remaining: Math.max(0, n(fresh.system?.stats?.wounds?.value)) });
+        // the Destiny Points these ask for are paid once, however often the check is rerolled
+        memo.knowledge = Boolean(await TalentReactions.knowledgeableHealing(healer, fresh, { remaining: Math.max(0, n(fresh.system?.stats?.wounds?.value)), paid: memo.knowledge })) || memo.knowledge;
       } catch (err) {
         CONFIG.logger?.warn?.("Knowledgeable Healing failed", err);
       }
       // Naturopath (Improved): a Destiny Point for healing every turn (helpers/talent-mystic.js)
       try {
         const { default: TalentMystic } = await import("./talent-mystic.js");
-        await TalentMystic.naturopathOffer(healer, (await fromUuid(patient.uuid)) ?? patient);
+        memo.naturopath = Boolean(await TalentMystic.naturopathOffer(healer, (await fromUuid(patient.uuid)) ?? patient, { paid: memo.naturopath })) || memo.naturopath;
       } catch (err) {
         CONFIG.logger?.warn?.("Naturopath (Improved) failed", err);
       }

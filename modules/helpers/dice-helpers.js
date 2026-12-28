@@ -526,11 +526,12 @@ export default class DiceHelpers {
     // An Actor may be passed in place of its id: an unlinked token's actor is not in game.actors,
     // so it cannot be reached by id at all.
     const actor = actorId instanceof Actor ? actorId : game.actors.get(actorId);
-    const actorSheet = await actor.sheet.getData();
-
-    const item = actor.items.get(itemId);
+    const item = actor?.items.get(itemId);
+    // a hotbar macro can outlive the actor or the weapon it was made for
+    if (!item) return void ui.notifications.warn(game.i18n.localize("SWFFG.Notifications.ItemMissing"));
     if (SpecialAmmo.refuse(item)) return;
-    await item.setFlag("starwarsffg", "uuid", item.uuid);
+    const actorSheet = await actor.sheet.getData();
+    if (item.isOwner) await item.setFlag("starwarsffg", "uuid", item.uuid);
 
     const status = this.getWeaponStatus(item);
     // getWeaponStatus returns null when the item is too damaged to use (Major); abort the
@@ -616,9 +617,11 @@ export default class DiceHelpers {
     }
 
     if ((item.type === "weapon" || item.type === "shipweapon" ) && item?.system?.status && item.system.status !== "None") {
-      const status = CONFIG.FFG.itemstatus[item.system.status].attributes.find((i) => i.mod === "Setback");
+      const status = CONFIG.FFG.itemstatus[item.system.status]?.attributes.find((i) => i.mod === "Setback");
 
-      if (status.value < 99) {
+      if (!status) {
+        CONFIG.logger.warn(`Unknown item status "${item.system.status}" on ${item.name}`);
+      } else if (status.value < 99) {
         if (status.value === 1) {
           setback = status.value;
         } else {

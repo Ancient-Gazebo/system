@@ -213,10 +213,7 @@ export default class SettingsHelpers {
         owned: game.i18n.localize("SWFFG.SettingsPCListModeOwned"),
       },
       onChange: (rule) => {
-        const groupmanager = canvas?.groupmanager?.window;
-        if (groupmanager) {
-          groupmanager.render();
-        }
+        foundry.applications.instances.get("group-manager")?.render();
       },
     });
 
@@ -228,13 +225,11 @@ export default class SettingsHelpers {
       config: false,
       type: Number,
       onChange: (rule) => {
-        const groupmanager = canvas?.groupmanager?.window;
-        if (groupmanager) {
-          groupmanager.render();
-        }
-        let destinyLight = game.settings.get("starwarsffg", "dPoolLight");
-        document.getElementById("destinyLight").setAttribute("data-value", destinyLight);
-        document.getElementById("destinyLight").innerHTML = destinyLight + `<span>${game.i18n.localize(game.settings.get("starwarsffg", "destiny-pool-light"))}</span>`;
+        foundry.applications.instances.get("group-manager")?.render();
+        const points = document.getElementById("destinyLight");
+        if (!points) return;
+        points.dataset.value = rule;
+        points.innerHTML = `${rule}<span>${game.i18n.localize(game.settings.get("starwarsffg", "destiny-pool-light"))}</span>`;
       },
     });
     game.settings.register("starwarsffg", "dPoolDark", {
@@ -244,13 +239,11 @@ export default class SettingsHelpers {
       config: false,
       type: Number,
       onChange: (rule) => {
-        const groupmanager = canvas?.groupmanager?.window;
-        if (groupmanager) {
-          groupmanager.render();
-        }
-        let destinyDark = game.settings.get("starwarsffg", "dPoolDark");
-        document.getElementById("destinyDark").setAttribute("data-value", destinyDark);
-        document.getElementById("destinyDark").innerHTML = destinyDark + `<span>${game.i18n.localize(game.settings.get("starwarsffg", "destiny-pool-dark"))}</span>`;
+        foundry.applications.instances.get("group-manager")?.render();
+        const points = document.getElementById("destinyDark");
+        if (!points) return;
+        points.dataset.value = rule;
+        points.innerHTML = `${rule}<span>${game.i18n.localize(game.settings.get("starwarsffg", "destiny-pool-dark"))}</span>`;
       },
     });
 
@@ -392,17 +385,6 @@ export default class SettingsHelpers {
         }
         return this.debouncedReload();
       },
-    });
-
-    // Increase compatibility with old versions (likely to make new games kinda weird as it updates items from chat data)
-    game.settings.register("starwarsffg", "oldWorldCompatability", {
-      name: game.i18n.localize("SWFFG.OldWorld.CompatLabel"),
-      hint: game.i18n.localize("SWFFG.OldWorld.CompatHint"),
-      scope: "world",
-      config: false,
-      default: false,
-      type: Boolean,
-      onChange: this.debouncedReload,
     });
 
     game.settings.register("starwarsffg", "RivalTokenPrepend", {

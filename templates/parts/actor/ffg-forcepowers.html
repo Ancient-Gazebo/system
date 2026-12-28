@@ -8,10 +8,10 @@
 </div>
 {{else}}
 <div class="force-conflict">
-  <span>Conflict: Unit has Force Powers but the Force Dice Pool is disabled</span>
+  <span>{{localize "SWFFG.PowerCards.PoolOff"}}</span>
   <div>
-    <input type="button" class="enable-dice-pool" value="Enable Dice Pool"/>
-    <input type="button" class="remove-force-powers" value="Remove Force Powers"/>
+    <input type="button" class="enable-dice-pool" value="{{localize 'SWFFG.PowerCards.EnablePool'}}"/>
+    <input type="button" class="remove-force-powers" value="{{localize 'SWFFG.PowerCards.RemoveAll'}}"/>
   </div>
 </div>
 {{/if}}

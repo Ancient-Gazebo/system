@@ -35,6 +35,11 @@ export class GuardedDialogV2 extends foundry.applications.api.DialogV2 {
     }
     return initialized;
   }
+
+  /** Nothing to raise while the dialog is still being drawn or once it has closed; core throws there. */
+  bringToFront() {
+    if (this.element) super.bringToFront();
+  }
 }
 
 /**

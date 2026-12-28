@@ -85,8 +85,8 @@
       <div class="item-controls gear-col-actions">
         {{#iff item.system.quantity.value '>' '1'}}<a class="item-control item-split" title="{{localize "SWFFG.Stacks.SplitTitle"}}"><i class="fas fa-divide"></i></a>{{/iff}}
         {{#if @root.showTradeIcon}}<a class="item-control item-give" title="{{localize "SWFFG.Stacks.TradeTitle"}}"><i class="fas fa-handshake"></i></a>{{/if}}
-        <a class="item-control item-edit" title="Edit Item"><i class="fas fa-edit"></i></a>
-        <a class="item-control item-delete" title="Delete Item"><i class="fas fa-trash"></i></a>
+        <a class="item-control item-edit" title="{{localize 'SWFFG.Tooltip.EditItem'}}"><i class="fas fa-edit"></i></a>
+        <a class="item-control item-delete" title="{{localize 'SWFFG.Tooltip.DeleteItem'}}"><i class="fas fa-trash"></i></a>
       </div>
     </li>
     {{/each}}
@@ -135,8 +135,8 @@
       <div class="item-controls gear-col-actions">
         {{#iff item.system.quantity.value '>' '1'}}<a class="item-control item-split" title="{{localize "SWFFG.Stacks.SplitTitle"}}"><i class="fas fa-divide"></i></a>{{/iff}}
         {{#if @root.showTradeIcon}}<a class="item-control item-give" title="{{localize "SWFFG.Stacks.TradeTitle"}}"><i class="fas fa-handshake"></i></a>{{/if}}
-        <a class="item-control item-edit" title="Edit Item"><i class="fas fa-edit"></i></a>
-        <a class="item-control item-delete" title="Delete Item"><i class="fas fa-trash"></i></a>
+        <a class="item-control item-edit" title="{{localize 'SWFFG.Tooltip.EditItem'}}"><i class="fas fa-edit"></i></a>
+        <a class="item-control item-delete" title="{{localize 'SWFFG.Tooltip.DeleteItem'}}"><i class="fas fa-trash"></i></a>
       </div>
     </li>
     {{/iff}} {{/each}}

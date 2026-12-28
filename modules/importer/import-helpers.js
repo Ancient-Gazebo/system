@@ -182,9 +182,7 @@ export default class ImportHelpers {
    * @returns {object} - Entity Object Data
    */
   static findEntityByImportId(type, id) {
-    return game.data[type].find((item) => {
-      return item.flags.starwarsffg.ffgimportid === id;
-    });
+    return game[type].find((item) => item.flags?.starwarsffg?.ffgimportid === id)?.toObject();
   }
 
   /**
@@ -198,7 +196,7 @@ export default class ImportHelpers {
     for (let i = 0; i < packs.length; i += 1) {
       let packId = packs[i];
       const pack = await game.packs.get(packId);
-      if (pack.documentName === type) {
+      if (pack.documentName === type && pack.index.has(id)) {
         const entity = await pack.getDocument(id);
         if (entity) {
           return entity;
@@ -782,8 +780,6 @@ export default class ImportHelpers {
       },
       experience: {
       },
-      obligationlist: {},
-      dutylist: {},
       morality: {},
       biography: "",
       general: {},
@@ -816,12 +812,63 @@ export default class ImportHelpers {
   };
 
   static stringToXml = (s) => {
-    let data = s.replace(/^\uFEFF/, "");
+    // A character XML does not allow (OggDude writes "&#x1F;" from pasted text) ends the browser's reading of
+    // the file there, and every entry after it would be missing.
+    const illegal = (code) => (code < 0x20 && ![0x9, 0xa, 0xd].includes(code)) || (code >= 0xd800 && code <= 0xdfff) || code === 0xfffe || code === 0xffff || code > 0x10ffff;
+    const data = s
+      .replace(/^\uFEFF/, "")
+      .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g, "")
+      .replace(/&#(?:x([0-9a-f]+)|(\d+));/gi, (match, hex, dec) => (illegal(hex ? parseInt(hex, 16) : parseInt(dec, 10)) ? "" : match));
     const parser = new DOMParser();
     const xmlDoc = parser.parseFromString(data, "text/xml");
+    const broken = xmlDoc.querySelector("parsererror");
+    if (broken) {
+      const root = [...xmlDoc.documentElement.children].find((child) => child !== broken)?.nodeName ?? xmlDoc.documentElement.nodeName;
+      CONFIG.logger.warn(`Part of an XML file could not be read (${root}): ${broken.textContent}`);
+      ui.notifications.error(game.i18n.format("SWFFG.Notifications.Import.BrokenXml", { entry: root }), { permanent: true });
+    }
 
     return xmlDoc;
   };
+
+  /** <Custom> values, ranked by how much of the record the data set's author wrote. */
+  static AUTHORED = { AddedItem: 3, CustomItem: 2, DescOnly: 1 };
+
+  /**
+   * One file per OggDude key, for the types kept one record to a file. An export can carry several records with the
+   * same key (the stock one and a reworked copy, or earlier versions left behind under their old names), and the
+   * compendium keeps one entry per key, so whichever was read last won, and every import wrote one version over the
+   * other. Keep one that is not marked "REMOVE ..." (OggDude cannot delete a record, so authors rename it), then
+   * the most authored one, then the highest version in the name ("Bind (reSpecialized) 1.22"), then the newest file.
+   * @param {object} zip
+   * @param {object[]} files
+   * @returns {Promise<object[]>}
+   */
+  static async onePerKey(zip, files) {
+    const chosen = new Map();
+    for (const file of files) {
+      let key = file.name;
+      let rank = [0, 0, 0, 0];
+      try {
+        const record = this.stringToXml(await zip.file(file.name).async("text")).documentElement;
+        const child = (name) => [...record.children].find((node) => node.nodeName === name)?.textContent?.trim() ?? "";
+        const name = child("Name");
+        key = child("Key") || file.name;
+        rank = [/^REMOVE\b/.test(name) ? 0 : 1, this.AUTHORED[child("Custom")] ?? 0, Number(name.match(/\s(\d+\.\d+)$/)?.[1] ?? 0), file.date?.getTime?.() ?? 0];
+      } catch (err) {
+        CONFIG.logger.warn(`Could not read ${file.name}`, err);
+      }
+      const best = chosen.get(key);
+      if (best) {
+        const at = rank.findIndex((value, index) => value !== best.rank[index]);
+        const replace = at < 0 || rank[at] > best.rank[at];
+        CONFIG.logger.debug(`${best.file.name} and ${file.name} share the key ${key}; importing ${replace ? file.name : best.file.name}`);
+        if (!replace) continue;
+      }
+      chosen.set(key, { file, rank });
+    }
+    return [...chosen.values()].map((entry) => entry.file);
+  }
 
   /**
    * Read data from a user provided File object
@@ -1230,119 +1277,38 @@ export default class ImportHelpers {
     return pack;
   }
 
+  /** Which folder a pack goes into, below "OggDude Import". Packs that are not listed go directly into it. */
+  static PACK_FOLDERS = [
+    { path: ["Actor Items"], packs: ["Careers", "ForcePowers", "SignatureAbilities", "Specializations", "Species", "Talents"] },
+    { path: ["Equipment"], packs: ["Armor", "Gear", "Weapons"] },
+    { path: ["Equipment", "Attachments"], packs: ["ArmorAttachments", "GenericAttachments", "WeaponAttachments"] },
+    { path: ["Equipment", "Mods"], packs: ["ArmorMods", "GenericMods", "WeaponMods"] },
+    { path: ["Character Creator"], packs: ["Backgrounds", "Obligations", "Motivations"] },
+    { path: ["Vehicles"], packs: ["VehicleWeapons", "VehicleAttachments", "VehicleMods", "Planetary", "Space"] },
+  ];
+
+  /** Folders being created: the importers of a phase run side by side and must not each make their own. */
+  static _folders = {};
+
   /**
    * Creates the folder structure for an oggdude import (based on what's being imported).
-   * Yes, it's ugly. It can probably be refactored to be more simple. But it works, and I want to get the other
-   * changes out.
+   * Only compendium folders are looked at: a world's own item folder may well be called "Equipment".
    * @param packName
    * @returns {Promise<*>}
    */
   static async lookupOrCreateFolder(packName) {
-    const parentFolderName = "OggDude Import";
-    let parentFolder = game.folders.find((f) => f.name === parentFolderName);
-    if (!parentFolder) {
-      await Folder.create({
-        name: parentFolderName,
-        type: "Compendium",
-      });
-      parentFolder = game.folders.find((f) => f.name === parentFolderName);
-    }
+    const lookup = async (name, parent) => {
+      const existing = game.folders.find((f) => f.type === "Compendium" && f.name === name);
+      if (existing) return existing;
+      ImportHelpers._folders[name] ??= Folder.create({ name, type: "Compendium", folder: parent?.id ?? null })
+        .finally(() => delete ImportHelpers._folders[name]);
+      return ImportHelpers._folders[name];
+    };
 
-    const actorItemFolder = "Actor Items";
-    const equipmentItemFolder = "Equipment";
-    const vehicleItemFolder = "Vehicles";
-    const characterCreatorFolderName = "Character Creator";
-
-    if (["Careers", "ForcePowers", "SignatureAbilities", "Specializations", "Species", "Talents"].includes(packName)) {
-      // create the actor item folder
-      let actorFolder = game.folders.find((f) => f.name === actorItemFolder);
-      if (!actorFolder) {
-        await Folder.create({
-          name: actorItemFolder,
-          type: "Compendium",
-        });
-        actorFolder = game.folders.find((f) => f.name === actorItemFolder);
-        await actorFolder.update({
-          folder: parentFolder.id,
-        });
-      }
-      return actorFolder;
-    } else if (["ArmorAttachments", "GenericAttachments", "WeaponAttachments", "ArmorMods", "GenericMods", "WeaponMods", "Armor", "Gear", "Weapons"].includes(packName)) {
-      // create or locate the top-level equipment folder
-      let equipmentFolder = game.folders.find((f) => f.name === equipmentItemFolder);
-      if (!equipmentFolder) {
-        await Folder.create({
-          name: equipmentItemFolder,
-          type: "Compendium",
-        });
-        equipmentFolder = game.folders.find((f) => f.name === equipmentItemFolder);
-        await equipmentFolder.update({
-          folder: parentFolder.id,
-        });
-      }
-      if (["ArmorAttachments", "GenericAttachments", "WeaponAttachments"].includes(packName)) {
-        // create and move sub-folder
-        let attachmentFolder = game.folders.find((f) => f.name === "Attachments");
-        if (!attachmentFolder) {
-          await Folder.create({
-            name: "Attachments",
-            type: "Compendium",
-          });
-          attachmentFolder = game.folders.find((f) => f.name === "Attachments");
-          await attachmentFolder.update({
-            folder: equipmentFolder.id,
-          });
-        }
-        // we want to return the attachment folder
-        equipmentFolder = attachmentFolder;
-      } else if (["ArmorMods", "GenericMods", "WeaponMods"].includes(packName)) {
-        // create and move sub-folder
-        // create and move sub-folder
-        let modFolder = game.folders.find((f) => f.name === "Mods");
-        if (!modFolder) {
-          await Folder.create({
-            name: "Mods",
-            type: "Compendium",
-          });
-          modFolder = game.folders.find((f) => f.name === "Mods");
-          await modFolder.update({
-            folder: equipmentFolder.id,
-          });
-        }
-        // we want to return the mod folder
-        equipmentFolder = modFolder;
-      }
-      return equipmentFolder;
-    } else if (["Backgrounds", "Obligations", "Motivations"].includes(packName)) {
-      // create or locate the top-level equipment folder
-      let characterCreatorFolder = game.folders.find((f) => f.name === characterCreatorFolderName);
-      if (!characterCreatorFolder) {
-        await Folder.create({
-          name: characterCreatorFolderName,
-          type: "Compendium",
-        });
-        characterCreatorFolder = game.folders.find((f) => f.name === characterCreatorFolderName);
-        await characterCreatorFolder.update({
-          folder: parentFolder.id,
-        });
-      }
-      return characterCreatorFolder;
-    } else if (["VehicleWeapons", "VehicleAttachments", "VehicleMods", "Planetary", "Space"].includes(packName)) {
-        // create the actor item folder
-        let actorFolder = game.folders.find((f) => f.name === vehicleItemFolder);
-        if (!actorFolder) {
-          await Folder.create({
-            name: vehicleItemFolder,
-            type: "Compendium",
-          });
-          actorFolder = game.folders.find((f) => f.name === vehicleItemFolder);
-          await actorFolder.update({
-            folder: parentFolder.id,
-          });
-        }
-        return actorFolder;
-      }
-    return parentFolder;
+    let folder = await lookup("OggDude Import");
+    const path = ImportHelpers.PACK_FOLDERS.find((entry) => entry.packs.includes(packName))?.path ?? [];
+    for (const name of path) folder = await lookup(name, folder);
+    return folder;
   }
 
   /**

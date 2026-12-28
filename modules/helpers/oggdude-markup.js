@@ -39,7 +39,7 @@ function splitInline(text, tag) {
 }
 
 /**
- * A [b] that closes nothing, or a [B] that is never closed, would show as a raw tag: drop it. Data set
+ * A [b] that closes nothing, or a [B] that is never closed (headings as well), would show as a raw tag: drop it. Data set
  * typos ("Ranged (Light),[b] and [b]Vigilance[b]") and older copies that lost a closing tag both do this,
  * and Review Updates compares text without markup, so a fixed data set never reaches those copies.
  */
@@ -57,7 +57,7 @@ function dropUnmatched(text, tag) {
     }
   }
   if (open >= 0) drop.push(open);
-  for (const index of drop.sort((a, b) => b - a)) text = text.slice(0, index) + text.slice(index + 3);
+  for (const index of drop.sort((a, b) => b - a)) text = text.slice(0, index) + text.slice(index + tag.length + 2);
   return text;
 }
 
@@ -78,7 +78,8 @@ export function normalizeOggDudeBreaks(text) {
   const repaired = broken
     .replace(/\[([BI])\[(?=[A-Z])/g, "[$1]")
     .replace(/\[([BI])([A-Z][a-z]+)(?=[^\]a-z])/g, "[$1]$2");
-  return splitInline(splitInline(dropUnmatched(dropUnmatched(repaired, "B"), "I"), "B"), "I")
+  const paired = ["B", "I", "H1", "H2", "H3", "H4"].reduce(dropUnmatched, repaired);
+  return splitInline(splitInline(paired, "B"), "I")
     .replace(LONG_RUN_RE, "<br><br>")
     // nothing to break away from at the very start
     .replace(LEADING_RE, (match, open) => open ?? "");

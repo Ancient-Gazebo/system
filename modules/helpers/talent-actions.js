@@ -64,6 +64,7 @@ import { applyToTargetActor } from "./gm-bridge.js";
 import { markDeleted } from "./update-operators.js";
 import { AE_TYPES } from "../config/ffg-active-effect-types.js";
 import { escapeHTML } from "./html.js";
+import CheckOutcome from "../dice/check-outcome.js";
 
 const { DialogV2 } = foundry.applications.api;
 
@@ -393,7 +394,7 @@ export default class TalentActions {
   /** The talent check a card is, and whether its Apply button is still due. */
   static _cardAction(message) {
     const flag = message?.flags?.starwarsffg?.[FLAG];
-    if (!this.enabled || !flag || flag.done || message.flags?.starwarsffg?.destinyRerolledAs) return null;
+    if (!this.enabled || !flag || flag.done || message.flags?.starwarsffg?.destinyRerolledAs || CheckOutcome.replaced(message)) return null;
     // a talent whose check gives nothing the system could put on anybody: its card shows the text
     if (flag.place === false) return null;
     if (message.isContentVisible === false) return null;
@@ -450,7 +451,17 @@ export default class TalentActions {
     const action = this._cardAction(message);
     if (!action) return;
     const { flag, actor } = action;
-    const ffg = ffgOf(message) ?? {};
+    // written down on the card, so a reroll takes it back (dice/check-outcome.js)
+    const done = await CheckOutcome.extend(message.id, async () => {
+      const result = await this._applyAction(message, flag, actor, ffgOf(message) ?? {});
+      if (result) await postLines(result.lines, { speaker: ChatMessage.getSpeaker({ actor }), whisperLike: message });
+      return result;
+    });
+    if (done && message.isOwner) await message.update({ [`flags.starwarsffg.${FLAG}.done`]: true, ...(done.flags ?? {}) });
+  }
+
+  /** What a talent check's Apply button does. @returns {Promise<?{lines: string[], flags?: object}>} null when it came to nothing */
+  static async _applyAction(message, flag, actor, ffg) {
     let done = null;
     switch (flag.key) {
       case "masterOfArms":
@@ -460,7 +471,7 @@ export default class TalentActions {
         done = await this._applyStim(message, actor, flag, ffg);
         break;
       case "negativeReinforcement":
-        done = await this._applyNegativeReinforcement(actor);
+        done = await this._applyNegativeReinforcement(actor, ffg);
         break;
       case "veiledThreats":
         done = await this._applyVeiledThreats(actor, ffg);
@@ -488,9 +499,7 @@ export default class TalentActions {
         else if (Substances.handles(flag.key)) done = { lines: await Substances.applyCheck(actor, Number(ffg.success) > 0) };
         else if (ForceTalents.handles(flag.key)) done = await ForceTalents.apply(message, actor, flag, ffg);
     }
-    if (!done) return;
-    if (message.isOwner) await message.update({ [`flags.starwarsffg.${FLAG}.done`]: true, ...(done.flags ?? {}) });
-    await postLines(done.lines, { speaker: ChatMessage.getSpeaker({ actor }), whisperLike: message });
+    return done;
   }
 
   /** Pick a weapon within engaged range and one of its rated qualities; +2 until the encounter ends. */
@@ -623,12 +632,12 @@ export default class TalentActions {
       await chargeStrain(token.actor, 1);
       await this._mark(token.actor, {
         key: KEYS.negativeReinforcement,
-        name: t(ally ? "Marker.NegativeReinforcementAlly" : "Marker.NegativeReinforcementFoe"),
+        name: t(ally ? "Marker.NegativeReinforcementAlly" : "Marker.NegativeReinforcementFoe", { count: each }),
         img: IMG.negativeReinforcement,
         changes: skillChanges(token.actor, ally ? "advantage" : "threat", each),
         duration: "once",
       });
-      lines.push(t(ally ? "Done.NegativeReinforcementAlly" : "Done.NegativeReinforcementFoe", { name: token.name }));
+      lines.push(t(ally ? "Done.NegativeReinforcementAlly" : "Done.NegativeReinforcementFoe", { name: token.name, count: each }));
     }
     return { lines };
   }

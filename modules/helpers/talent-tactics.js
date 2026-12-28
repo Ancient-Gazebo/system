@@ -257,9 +257,10 @@ export async function askAmounts({ title, hint = "", tokens, rows, extra = 0, ex
 /**
  * Roll a talent's check through the roll dialog, flagged so its card gets the Apply button. An opposed check
  * takes its difficulty from the opponent's characteristic and ranks. `swap` lets the dialog change the skill or
- * characteristic (Force of Personality), `after` runs once the check is rolled.
+ * characteristic (Force of Personality), `after` runs once the check is rolled, `outcome` (dice/check-outcome.js) is
+ * what its result does, applied again to a reroll.
  */
-export async function rollTalentCheck(actor, { key, talent, skills, difficulty = 2, opposed = null, characteristic = null, force = 0, period = null, pilot = {}, data = {}, asManeuver = false, swap = false, after = null, downgrade = 0, boost = 0 }) {
+export async function rollTalentCheck(actor, { key, talent, skills, difficulty = 2, opposed = null, characteristic = null, force = 0, period = null, pilot = {}, data = {}, asManeuver = false, swap = false, after = null, outcome = null, downgrade = 0, boost = 0 }) {
   // alternatives may name the same skill ("Knowledge (Science)" and "Science"): offer it once
   const keys = [...new Set(skills.flatMap((name) => skillKeysOf(actor, name)))];
   let chosen = keys[0] ?? null;
@@ -309,6 +310,7 @@ export async function rollTalentCheck(actor, { key, talent, skills, difficulty =
     talentCombat: talentExtras,
     rangeNotice: TalentMystic.notice(talentExtras),
     messageFlags: { [FLAG]: { key, talent, actorUuid: actor.uuid, ...(asManeuver ? { asManeuver: true } : {}), ...data } },
+    outcome,
     onRolled: async (message, roll) => {
       if (period) await stampUse(actor, talent, period);
       if (after) await after(message, roll);

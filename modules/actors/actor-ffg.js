@@ -27,7 +27,7 @@ export class ActorFFG extends Actor {
   verifyEditModeIsNotEnabled(sendWarn = true){
     const result = !this.getFlag("starwarsffg", "config.enableEditMode");
     if(sendWarn && !result) {
-      ui.notifications.warn("Can't do this while EditMode is enabled");
+      ui.notifications.warn(game.i18n.localize("SWFFG.Notifications.EditMode"));
     }
       return result;
   }
@@ -845,7 +845,7 @@ export class ActorFFG extends Actor {
       });
     }
     this._addGrantedTalents(globalTalentList, actorData);
-    actorData.talentList = globalTalentList;
+    actorData.talentList = this._orderTalents(globalTalentList);
   }
 
   /**
@@ -1003,36 +1003,9 @@ export class ActorFFG extends Actor {
       });
     }
 
-    // enable talent sorting if global to true and sheet is set to inherit or sheet is set to true.
     this._addGrantedTalents(globalTalentList, this);
-    if ((game.settings.get("starwarsffg", "talentSorting") && (!actorData.flags?.config?.talentSorting || actorData.flags?.config?.talentSorting === "0")) || actorData.flags?.config?.talentSorting === "1") {
-      data.talentList = globalTalentList.slice().reverse().sort(this._sortTalents);
-    } else {
-      data.talentList = globalTalentList;
-    }
+    data.talentList = this._orderTalents(globalTalentList);
 
-    if (data?.obligationlist && Object.keys(data.obligationlist).length > 0) {
-      let obligation = 0;
-      Object.keys(data.obligationlist).forEach((element) => {
-        const item = data.obligationlist[element];
-
-        if (parseInt(item.magnitude, 10)) {
-          obligation += parseInt(item.magnitude, 10);
-        }
-      });
-      data.obligations.value = obligation;
-    }
-
-    if (data?.dutylist && Object.keys(data.dutylist).length > 0) {
-      let duty = 0;
-      Object.keys(data.dutylist).forEach((element) => {
-        const item = data.dutylist[element];
-        if (parseInt(item.magnitude, 10)) {
-          duty += parseInt(item.magnitude, 10);
-        }
-      });
-      data.duty.value = duty;
-    }
   }
 
   /**
@@ -1101,13 +1074,23 @@ export class ActorFFG extends Actor {
    * @private
    */
   _prepareSources(actorData) {
+    const skills = actorData.system.skills;
+    // the skill a change is about, as this actor keys it; an effect may name one the actor does not have
+    const skillOf = (change) => {
+      const name = change.key.split(".")[2] ?? "";
+      return [name, name.capitalize()].find((key) => key in skills) ?? null;
+    };
+
     // handle direct active effects - which only come from statuses
     const actorActiveEffects = actorData.getEmbeddedCollection("ActiveEffect");
     for (const effect of actorActiveEffects) {
+      // suppressed as well as disabled effects add nothing to the pool, so they are no source of it
+      if (!effect.active) continue;
       for (const change of effect.changes) {
         if (effect.isConditionalChange?.(change)) continue;
         if (change.key.includes("system.skills")) {
-          const skillName = change.key.split('.')[2].capitalize();
+          const skillName = skillOf(change);
+          if (!skillName) continue;
           const skillMod = change.key.split('.')[3];
           const modType = ModifierHelpers.getModTypeByModPath(change.key);
           if (!Object.keys(actorData.system.skills[skillName]).includes(`${skillMod}source`)) {
@@ -1123,13 +1106,12 @@ export class ActorFFG extends Actor {
             actorData.system.skills[skillName][`${skillMod}source`].push({
               modtype: modType,
               key: "purchased",
-              name: "User Action",
+              name: game.i18n.localize("SWFFG.ModifierSource.UserAction"),
               value: sourceValue,
-              type: "XP Purchase",
+              type: game.i18n.localize("SWFFG.ModifierSource.XPPurchase"),
             });
           } else if (effect.flags?.starwarsffg?.actorModifier) {
             // a row of the actor's own Modifiers tab (ModifierHelpers.syncActorModifierEffects)
-            if (effect.disabled) continue;
             actorData.system.skills[skillName][`${skillMod}source`].push({
               modtype: modType,
               key: "purchased",
@@ -1141,7 +1123,7 @@ export class ActorFFG extends Actor {
             actorData.system.skills[skillName][`${skillMod}source`].push({
               modtype: modType,
               key: "purchased",
-              name: "Status Effect",
+              name: game.i18n.localize("SWFFG.ModifierSource.StatusEffect"),
               value: sourceValue,
               type: effect.name,
             });
@@ -1160,10 +1142,10 @@ export class ActorFFG extends Actor {
             if (effect.isConditionalChange?.(change)) continue;
             if (change.key.includes("system.skills")) {
               // system.skills.Astrogation.value
-              const skillName = change.key.split('.')[2].capitalize();
+              const skillName = skillOf(change);
               const skillMod = change.key.split('.')[3];
               const modType = ModifierHelpers.getModTypeByModPath(change.key);
-              if (Object.keys(actorData.system.skills).includes(skillName)) {
+              if (skillName) {
                 if (!Object.keys(actorData.system.skills[skillName]).includes(`${skillMod}source`)) {
                   actorData.system.skills[skillName][`${skillMod}source`] = [];
                 }
@@ -1303,45 +1285,23 @@ export class ActorFFG extends Actor {
     return s.charAt(0).toUpperCase() + s.slice(1);
   }
 
-  // group talents
-  _sortTalents(a, b) {
-    /*
-        Active (Out)
-        Active (Maneuver)
-        Active (Incidental)
-        Active
-        Passive
-    */
-    if (a.activation.includes("Active") && a.activation.includes("Out")) {
-      return -1;
-    } else if (b.activation.includes("Active") && b.activation.includes("Out")) {
-      return 1;
-    }
-    if (a.activation.includes("Active") && a.activation.includes("Maneuver")) {
-      return -1;
-    } else if (b.activation.includes("Active") && b.activation.includes("Maneuver")) {
-      return 1;
-    }
-    if (a.activation.includes("Active") && a.activation.includes("Incidental")) {
-      return -1;
-    } else if (b.activation.includes("Active") && b.activation.includes("Incidental")) {
-      return 1;
-    }
-    if (a.activation.includes("Active") && a.activation.includes("Incidental")) {
-      return -1;
-    } else if (b.activation.includes("Active") && b.activation.includes("Incidental")) {
-      return 1;
-    }
-    if (a.activation.includes("Active")) {
-      return -1;
-    } else if (b.activation.includes("Active")) {
-      return 1;
-    }
-    if (a.activation.includes("Passive")) {
-      return -1;
-    } else if (b.activation.includes("Passive")) {
-      return 1;
-    }
+  /**
+   * The talent list in the order the actor's sheet asks for: as built, or grouped by activation (out of turn, maneuver,
+   * incidental, other active, passive). The sheet option comes first, then the world setting.
+   */
+  _orderTalents(list) {
+    const own = this.flags?.starwarsffg?.config?.talentSorting;
+    const grouped = !own || String(own) === "0" ? game.settings.get("starwarsffg", "talentSorting") : String(own) === "1";
+    if (!grouped) return list;
+    const place = (talent) => {
+      const activation = String(talent.activation ?? "");
+      if (activation.includes("Active")) {
+        const index = ["Out", "Maneuver", "Incidental"].findIndex((word) => activation.includes(word));
+        return index < 0 ? 3 : index;
+      }
+      return activation.includes("Passive") ? 4 : 5;
+    };
+    return list.slice().sort((a, b) => place(a) - place(b));
   }
 
   /** @override **/

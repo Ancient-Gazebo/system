@@ -15,11 +15,12 @@
  * it, with the old card's speaker and visibility, and says what was spent. The old card is marked as
  * replaced and cannot be destiny-rerolled a second time.
  */
-import { buildReroll, carriedFlags } from "../dice/reroll.js";
+import { buildReroll, rerollFlags } from "../dice/reroll.js";
 import SpendResults from "./spend-results.js";
 import DestinySession from "./destiny-session.js";
 import { escapeHTML, loc } from "./html.js";
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
+import CheckOutcome from "../dice/check-outcome.js";
 
 const SOCKET = "system.starwarsffg";
 const REQUEST_EVENT = "ffgDestinyRerollRequest";
@@ -167,7 +168,7 @@ export default class DestinyReroll {
         author: user.id,
         speaker: message.speaker,
         flavor: message.flavor ? `${message.flavor} (${tag})` : tag,
-        flags: { starwarsffg: { ...carriedFlags(message), [FLAG]: { of: message.id, side, userId: user.id, pool: DestinySession.afterSpend(side), used, limit: this.limit } } },
+        flags: { starwarsffg: { ...rerollFlags(message), [FLAG]: { of: message.id, side, userId: user.id, pool: DestinySession.afterSpend(side), used, limit: this.limit } } },
       };
       const draft = await reroll.toMessage(data, { create: false });
       // Same visibility as the roll it replaces, not the GM's current roll mode.
@@ -178,6 +179,8 @@ export default class DestinyReroll {
       await message.update({ [`flags.starwarsffg.${REPLACED_FLAG}`]: created.id });
       await DestinySession.spend(side);
       await DestinySession.record(actor, "reroll", { messageId: message.id, rerollId: created.id });
+      // what the check did by itself, on the client of whoever rerolls it: it may ask them something
+      CheckOutcome.handOver(user, message, created);
     } catch (err) {
       console.error("Star Wars FFG | Destiny Reroll failed", err);
       this._feedback(user.id, game.i18n.localize("SWFFG.DestinyReroll.Errors.Failed"), "error");

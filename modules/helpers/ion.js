@@ -47,6 +47,7 @@ import { attackTarget, ownTargetsOnly, playersMayApply } from "./attack-target.j
 import { strainTrack } from "./status-effects.js";
 import { escapeHTML } from "./html.js";
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
+import CheckOutcome from "../dice/check-outcome.js";
 
 const SETTING = "enableIonRules";
 const STATE_FLAG = "ion";
@@ -440,13 +441,13 @@ export default class IonRules {
       {
         rollMode: request.rollMode,
         messageFlags: { ionRoll: { actorUuid: actor.uuid, itemId: item.id } },
-        onRolled: (message, roll) => this.resolve(actor, { ...ion, itemId: item.id, itemName: item.name }, roll ?? message?.rolls?.[0]),
+        outcome: { type: "ion", data: { actorUuid: actor.uuid, ion: { ...ion, itemId: item.id, itemName: item.name } } },
       }
     );
   }
 
   /** Apply an Ion check's result. Runs on the roller's client, which owns the actor. */
-  static async resolve(actor, ion, roll) {
+  static async resolve(actor, ion, roll, message = null) {
     actor = (await fromUuid(actor.uuid)) ?? actor;
     const item = actor.items.get(ion.itemId);
     const ffg = roll?.ffg ?? {};
@@ -471,7 +472,7 @@ export default class IonRules {
       title: t("Card.ResultTitle", { item: ion.itemName }),
       lines,
       actions,
-      flags: { [RESULT_FLAG]: { actorUuid: actor.uuid, itemId: ion.itemId, success, used: [] } },
+      flags: { [RESULT_FLAG]: { actorUuid: actor.uuid, itemId: ion.itemId, success, used: [], checkId: message?.id ?? null } },
     });
   }
 
@@ -589,7 +590,6 @@ export default class IonRules {
     const description = `<p><strong>${escapeHTML(t("CritPrefix", { component: componentName }))}</strong> ${escapeHTML(effect)}</p>`;
     foundry.utils.setProperty(data, "system.description", `${description}${data.system?.description ?? ""}`);
     foundry.utils.setProperty(data, "flags.starwarsffg.critContext", { appliedBy: game.user.id, sourceMessageId: sourceMessage?.id ?? null });
-    foundry.utils.setProperty(data, "flags.starwarsffg.ionComponent", component);
     if (data.flags?.starwarsffg) {
       delete data.flags.starwarsffg.critState;
       delete data.flags.starwarsffg.critSuppressed;
@@ -682,7 +682,8 @@ export default class IonRules {
     this._spending.add(key);
     try {
       if (message.canUserModify(game.user, "update")) await message.update({ [`flags.starwarsffg.${RESULT_FLAG}.used`]: [...used, action] });
-      await this._spendDespair(message, result, actor, action);
+      // undone with the rest of the check when it is rerolled
+      await CheckOutcome.extend(result.checkId, () => this._spendDespair(message, result, actor, action));
     } finally {
       this._spending.delete(key);
     }
@@ -789,18 +790,22 @@ export default class IonRules {
       t("Repair.Flavor", { item: item.name, target: actor.name }),
       undefined,
       {
-        onRolled: async (_message, roll) => {
-          const success = n(roll?.ffg?.success) > 0;
-          const fresh = (await fromUuid(actor.uuid)) ?? actor;
-          const current = fresh.items.get(item.id);
-          if (success && current) await this.setDisabled(fresh, current, false);
-          await this._card(fresh, {
-            title: t("Card.RepairTitle", { item: item.name }),
-            lines: [t(success ? "Repair.Success" : "Repair.Failure", { item: item.name, target: fresh.name, repairer: repairer.name })],
-          });
-        },
+        outcome: { type: "ionRepair", data: { actorUuid: repairer.uuid, targetUuid: actor.uuid, itemId: item.id } },
       }
     );
+  }
+
+  /** What a check to repair a shut-down item came to. */
+  static async _repairResult({ actorUuid, targetUuid, itemId }, { ffg }) {
+    const [repairer, actor] = await Promise.all([fromUuid(actorUuid), fromUuid(targetUuid)]);
+    const item = actor?.items.get(itemId);
+    if (!item) return;
+    const success = n(ffg.success) > 0;
+    if (success) await this.setDisabled(actor, item, false);
+    await this._card(actor, {
+      title: t("Card.RepairTitle", { item: item.name }),
+      lines: [t(success ? "Repair.Success" : "Repair.Failure", { item: item.name, target: actor.name, repairer: repairer?.name ?? "" })],
+    });
   }
 
   /* -------------------------------------------- */
@@ -895,6 +900,11 @@ export default class IonRules {
 
   /** Hooks and the page-wide button listener. Call once at ready. */
   static register() {
+    CheckOutcome.define("ion", async ({ actorUuid, ion }, { message, roll }) => {
+      const actor = await fromUuid(actorUuid);
+      if (actor) await this.resolve(actor, ion, roll, message);
+    });
+    CheckOutcome.define("ionRepair", (data, ctx) => this._repairResult(data, ctx));
     if (!this.enabled) return;
     const onClick = (event) => {
       const button = typeof event.target?.closest === "function" ? event.target.closest(".ffg-ion-action") : null;

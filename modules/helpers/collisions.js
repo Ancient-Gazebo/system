@@ -121,7 +121,7 @@ export default class Collisions {
       return applyToTargetActor(actor, { type: "destroy-ship" });
     }
     const critical = await roller._resolveTableCritical(table, roll.total);
-    if (!critical) return ui.notifications.warn(game.i18n.localize("SWFFG.ApplyCrit.NoTable"));
+    if (!critical) return ui.notifications.warn(game.i18n.localize("SWFFG.ApplyCrit.NoItem"));
     await ChatMessage.create({ speaker: { alias: name }, content: `<i>${escapeHTML(title)}</i>` });
     const ok = await CriticalRollerFFG.applyCriticalTo(actor.uuid, critical);
     return CriticalRollerFFG.postResults({

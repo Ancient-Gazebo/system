@@ -9,7 +9,7 @@ export default class SWAImporter extends HandlebarsApplicationMixin(ApplicationV
     classes: ["starwarsffg", "data-import"],
     tag: "div",
     window: {
-      title: "Adversaries Importer",
+      title: "SWFFG.Importer.Adversaries.Title",
       contentTag: "form",
       contentClasses: ["data-importer-window"],
     },
@@ -44,7 +44,9 @@ export default class SWAImporter extends HandlebarsApplicationMixin(ApplicationV
     await super._onRender(context, options);
     const html = $(this.form);
 
-    $(`<span class="debug"><label><input type="checkbox" /> Generate Log</label></span>`).insertBefore("#swa-importer header a");
+    if (!this.element.querySelector("header .debug")) {
+      $(`<span class="debug"><label><input type="checkbox" /> ${game.i18n.localize("SWFFG.Importer.GenerateLog")}</label></span>`).insertBefore($(this.element).find("header button[data-action='close']").first());
+    }
 
     html.find(".dialog-button").on("click", this._dialogButton.bind(this));
   }
@@ -62,7 +64,8 @@ export default class SWAImporter extends HandlebarsApplicationMixin(ApplicationV
       CONFIG.logger.debug("Importing SW Adversaries Data Files");
       this._importLogger(`Starting SW Adversaries import`);
 
-      const form = $("form.data-importer-window")[0];
+      // this window's own form: another importer may be open
+      const form = this.form;
 
       let zip;
       if (form.data.files.length) {
@@ -70,6 +73,7 @@ export default class SWAImporter extends HandlebarsApplicationMixin(ApplicationV
       }
       let filter = $(form).find("[name=tag-filter]").val();
 
+      if (!zip) return void ui.notifications.warn(game.i18n.localize("SWFFG.Notifications.Import.NoFileWarning"));
       if (zip) {
         // load ancillary files
         let filesToCache = [];
@@ -90,7 +94,7 @@ export default class SWAImporter extends HandlebarsApplicationMixin(ApplicationV
           try {
             file = await zip.file(f.file).async("text");
           } catch(e) {
-            ui.notifications.error(`Failed to process data file ${f.name}! Import failed.`);
+            ui.notifications.error(game.i18n.format("SWFFG.Importer.Adversaries.FileFailed", { file: `${f.name}.json` }));
             console.error(e);
             return;
           }
@@ -116,6 +120,7 @@ export default class SWAImporter extends HandlebarsApplicationMixin(ApplicationV
 
     CONFIG.logger.debug(`Completed Importing SW Adversaries Data Files`);
     this._importLogger(`Completed Importing SW Adversaries Data Files`);
+    if (this._importLog.length) foundry.utils.saveDataToFile(this._importLog.join("\n"), "text/plain", "import-log.txt");
     this.close();
   }
 
@@ -143,6 +148,19 @@ export default class SWAImporter extends HandlebarsApplicationMixin(ApplicationV
 
   static get _characteristicNames() {
     return ["Brawn", "Agility", "Intellect", "Cunning", "Willpower", "Presence"];
+  }
+
+  /**
+   * The entry of a data file that a stat block's text means: the exact name, else the longest name in it
+   * ("Heavy Blaster Pistol" holds "Blaster Pistol" too, and the shorter one is a different weapon).
+   * @param {object} entries  a cached data file, by name
+   * @param {string} text
+   * @returns {string|undefined}
+   */
+  static _bestKey(entries, text) {
+    const names = Object.keys(entries ?? {});
+    if (names.includes(text)) return text;
+    return names.filter((name) => text.includes(name)).sort((a, b) => b.length - a.length)[0];
   }
 
   /**
@@ -329,7 +347,7 @@ export default class SWAImporter extends HandlebarsApplicationMixin(ApplicationV
 
       let compendiumName = `Star Wars Adversaries`;
 
-      const filename = $("form.data-importer-window")[0].data.files[0].name;
+      const filename = this.form.data.files[0].name;
 
       if (!filename.includes("sw-adversaries")) {
         compendiumName = filename.replace(/\.[^/.]+$/, "");
@@ -357,7 +375,7 @@ export default class SWAImporter extends HandlebarsApplicationMixin(ApplicationV
 
             await ImportHelpers.asyncForEach(fileData, async (item) => {
               try {
-                if (filter.length > 0 && !item.tags.includes(filter)) {
+                if (filter.length > 0 && !item.tags?.includes(filter)) {
                   return;
                 }
 
@@ -726,14 +744,14 @@ export default class SWAImporter extends HandlebarsApplicationMixin(ApplicationV
 
                       adversary.items.push(adversaryTalent);
                     } else {
-                      const swaTalentKey = Object.keys(CONFIG.temporary.swa.talents).find((t) => talent.substr(0, talent.lastIndexOf(' ')) === t);
+                      const swaTalentKey = [talent, talent.replace(/\s+\d+$/, "")].find((name) => CONFIG.temporary.swa.talents?.[name]);
 
                       if (swaTalentKey) {
                         const swaTalent = CONFIG.temporary.swa.talents[swaTalentKey];
                         let rank = 0;
                         if (swaTalent.ranked) {
                           if (talent.replace(swaTalentKey, "").length > 0) {
-                            rank = parseInt(talent.replace(swaTalentKey, ""), 10);
+                            rank = parseInt(talent.replace(swaTalentKey, ""), 10) || 0;
                           }
                         }
 
@@ -794,7 +812,7 @@ export default class SWAImporter extends HandlebarsApplicationMixin(ApplicationV
                       };
                       weaponData.system.skill.useBrawn = ["Melee", "Brawl", "Lightsaber"].some((element) => weaponData.system.skill.value.includes(element)) && (!weapon.damage || weapon.damage === "0");
                     } else {
-                      const swaWeaponKey = Object.keys(CONFIG.temporary.swa.weapons).find((t) => weapon.includes(t));
+                      const swaWeaponKey = SWAImporter._bestKey(CONFIG.temporary.swa.weapons, weapon);
 
                       if (swaWeaponKey) {
                         const swaWeapon = CONFIG.temporary.swa.weapons[swaWeaponKey];
@@ -847,7 +865,7 @@ export default class SWAImporter extends HandlebarsApplicationMixin(ApplicationV
                       if (templatedData.system.special?.value?.length > 0) {
                         templatedData.system.special.value.split(",").forEach((w) => {
                           const wName = w.match(/^.*([^0-9\s]+)/gim);
-                          const wRank = w.match(/[^\w][0-9]/gim);
+                          const wRank = w.match(/\s[0-9]+/);
 
                           const id = foundry.utils.randomID();
                           const unique = {
@@ -1008,7 +1026,7 @@ export default class SWAImporter extends HandlebarsApplicationMixin(ApplicationV
                         },
                       });
                     } else {
-                      const swaAbilityKey = Object.keys(CONFIG.temporary.swa.abilities).find((t) => ability.includes(t));
+                      const swaAbilityKey = SWAImporter._bestKey(CONFIG.temporary.swa.abilities, ability);
                       if (swaAbilityKey) {
                         const swaAbility = CONFIG.temporary.swa.abilities[swaAbilityKey];
                         adversary.items.push({
@@ -1150,7 +1168,7 @@ export default class SWAImporter extends HandlebarsApplicationMixin(ApplicationV
       return file.name;
     }
     catch (e) {
-      ui.notifications.error(`Failed to process data file ${name}.json! Import failed.`);
+      ui.notifications.error(game.i18n.format("SWFFG.Importer.Adversaries.FileFailed", { file: `${name}.json` }));
       console.error(e);
     }
   }

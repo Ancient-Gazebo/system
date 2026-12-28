@@ -29,6 +29,7 @@ import immune from "./immunities.js";
 import SceneConditions from "./scene-conditions.js";
 import Traits from "./traits.js";
 import TalentAutomation, { talentRanks } from "./talent-automation.js";
+import CheckOutcome from "../dice/check-outcome.js";
 
 const { ApplicationV2 } = foundry.applications.api;
 
@@ -259,14 +260,15 @@ export default class Hazards extends ApplicationV2 {
       {
         rollMode: request.rollMode,
         messageFlags: { [ROLL_FLAG]: { actorUuid: actor.uuid, ...request.hazard } },
-        onRolled: (message, roll) => this._onRolled(actor, request.hazard, roll ?? message?.rolls?.[0]),
+        outcome: { type: "hazard", data: { actorUuid: actor.uuid, hazard: request.hazard } },
       }
     );
   }
 
-  static async _onRolled(actor, hazard, roll) {
-    const ffg = roll?.ffg ?? {};
-    if (hazard?.kind === "falling") return this.fall(actor, hazard.band, ffg);
+  /** @param {object} ctx  see CheckOutcome.define */
+  static async _onRolled(actor, hazard, ctx) {
+    const { ffg } = ctx;
+    if (hazard?.kind === "falling") return this.fall(actor, hazard.band, ffg, ctx);
     if (hazard?.kind === "putOut") {
       if (n(ffg.success) > 0) {
         const marker = this.markers(actor).find((effect) => effect.flags.starwarsffg[FLAG].kind === hazard.of);
@@ -282,8 +284,9 @@ export default class Hazards extends ApplicationV2 {
    * @param {Actor} actor
    * @param {string} band  short / medium / long / extreme
    * @param {?object} ffg  the softening check's results, if one was rolled
+   * @param {?object} [ctx]  that check's context (dice/check-outcome.js)
    */
-  static async fall(actor, band, ffg) {
+  static async fall(actor, band, ffg, ctx = null) {
     actor = (await fromUuid(actor.uuid)) ?? actor;
     let index = Math.max(0, BANDS.indexOf(band));
     const lines = [];
@@ -294,9 +297,17 @@ export default class Hazards extends ApplicationV2 {
       lines.push(game.i18n.format("SWFFG.Hazards.Shorter", { band: game.i18n.localize(`SWFFG.RangeBands.Band.${BANDS[index]}`) }));
     }
     // Conditioned (Improved): a Destiny Point to fall fewer bands (helpers/talent-veterans.js)
-    const shorter = await TalentVeterans.shortenFall(actor, index);
-    index = shorter.index;
-    lines.push(...shorter.lines);
+    // once paid for, it shortens the fall of a reroll as well
+    if (ctx?.memo.shorter && index > 0) {
+      index = Math.max(0, index - ctx.memo.shorter);
+      lines.push(game.i18n.format("SWFFG.Hazards.Shorter", { band: game.i18n.localize(`SWFFG.RangeBands.Band.${BANDS[index]}`) }));
+    } else {
+      const ask = () => TalentVeterans.shortenFall(actor, index);
+      const shorter = await (ctx ? ctx.apart(ask) : ask());
+      if (ctx) ctx.memo.shorter = index - shorter.index;
+      index = shorter.index;
+      lines.push(...shorter.lines);
+    }
     // Freerunning (Supreme): one band less, and nothing at all from a short one
     if (TalentAutomation.enabled && talentRanks(actor, "Freerunning (Supreme)") > 0) {
       if (index <= 0) return this.card(actor, [...lines, game.i18n.format("SWFFG.TalentUpgrades.Done.freeFall", { name: actor.name })]);
@@ -483,6 +494,10 @@ export default class Hazards extends ApplicationV2 {
 
   /** Turn starts, the card buttons and forwarded writes. Call once at ready. */
   static register() {
+    CheckOutcome.define("hazard", async ({ actorUuid, hazard }, ctx) => {
+      const actor = await fromUuid(actorUuid);
+      if (actor) await this._onRolled(actor, hazard, ctx);
+    });
     document.addEventListener("click", (event) => this._onClick(event), { capture: true });
     Hooks.on("openDetachedWindow", (_id, win) => win?.document?.addEventListener("click", (event) => this._onClick(event), { capture: true }));
     // actor uuid -> the turn last handled. Two combat updates in quick succession (a slot claim and a

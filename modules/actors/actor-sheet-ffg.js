@@ -15,7 +15,6 @@ import TalentTree from "../helpers/talent-tree.js";
 import ItemHelpers from "../helpers/item-helpers.js";
 import StackHelpers from "../helpers/stack-helpers.js";
 import SendCurrency from "../helpers/send-currency.js";
-import EmbeddedItemHelpers from "../helpers/embeddeditem-helpers.js";
 import EffectHelpers from "../helpers/effects.js";
 import TalentOrganization from "../helpers/talent-organization.js";
 import LongRecovery from "../helpers/long-recovery.js";
@@ -65,6 +64,9 @@ import ForcePowers from "../helpers/force-powers.js";
 import TalentCards from "../helpers/talent-cards.js";
 import Traits from "../helpers/traits.js";
 import SignatureAbilities from "../helpers/signature-abilities.js";
+
+/** The name of an actor or item type, for a warning. */
+const typeName = (document, type) => game.i18n.localize(`TYPES.${document}.${type}`);
 
 export class ActorSheetFFG extends FFGActorSheet {
   constructor(...args) {
@@ -157,24 +159,24 @@ export class ActorSheetFFG extends FFGActorSheet {
           actor.items.get(i.id).delete();
         });
       } else if (actor.type === "minion") {
-        ui.notifications.warn(`Item type '${item.type}' cannot be added to 'minion' actor types.`);
+        ui.notifications.warn(game.i18n.format("SWFFG.DragDrop.WrongActorType", { item: typeName("Item", item.type), actor: typeName("Actor", actor.type) }));
         return false;
       }
     }
 
     // Critical Damage can only be added to "vehicle" actors and Critical Injury can only be added to "character" actors.
     if (item.type === "criticaldamage" && actor.type !== "vehicle") {
-      ui.notifications.warn("Critical Damage can only be added to 'vehicle' actor types.");
+      ui.notifications.warn(game.i18n.format("SWFFG.DragDrop.WrongActorType", { item: typeName("Item", item.type), actor: typeName("Actor", actor.type) }));
       return false;
     }
     if (item.type === "criticalinjury" && !["character", "nemesis", "rival"].includes(actor.type)) {
-      ui.notifications.warn("Critical Injuries can only be added to 'character' actor types.");
+      ui.notifications.warn(game.i18n.format("SWFFG.DragDrop.WrongActorType", { item: typeName("Item", item.type), actor: typeName("Actor", actor.type) }));
       return false;
     }
 
     // Prevent adding of character data type items to vehicles
     if (["career", "forcepower", "talent", "signatureability", "specialization", "species", "ability"].includes(item.type.toString()) && actor.type === "vehicle") {
-      ui.notifications.warn(`Item type '${item.type}' cannot be added to 'vehicle' actor types.`);
+      ui.notifications.warn(game.i18n.format("SWFFG.DragDrop.WrongActorType", { item: typeName("Item", item.type), actor: typeName("Actor", actor.type) }));
       return false;
     }
 
@@ -218,7 +220,7 @@ export class ActorSheetFFG extends FFGActorSheet {
 
       if (["character", "minion", "rival"].includes(this.actor.type) && itemData.type === "itemmodifier") {
         // an attachment may be carried loose: it does nothing until it is installed (ActiveEffectFFG#isSuppressed)
-        ui.notifications.warn("You cannot add Item Modifiers directly to actors.");
+        ui.notifications.warn(game.i18n.format("SWFFG.DragDrop.WrongActorType", { item: typeName("Item", itemData.type), actor: typeName("Actor", this.actor.type) }));
         return false;
       }
 
@@ -490,6 +492,10 @@ export class ActorSheetFFG extends FFGActorSheet {
     this.position.width = this.sheetWidth || CONFIG.FFG.sheets.defaultWidth[this.actor.type];
     this.position.height = this.sheetHeight || CONFIG.FFG.sheets.defaultHeight[this.actor.type];
 
+    // secret sections are for whoever owns the actor, not for everybody who may look at it
+    const secrets = { secrets: this.actor.isOwner };
+    data.data.enrichedBio = await foundry.applications.ux.TextEditor.enrichHTML(this.actor.system.biography, secrets);
+
     switch (this.actor.type) {
       case "character":
       case "nemesis":
@@ -526,9 +532,8 @@ export class ActorSheetFFG extends FFGActorSheet {
             send: this.actor.isOwner && !this.actor.pack,
           };
         });
-        data.data.enrichedBio = await foundry.applications.ux.TextEditor.enrichHTML(this.actor.system.biography, {secrets: !data.limited});
-        data.data.general.enrichedNotes = await foundry.applications.ux.TextEditor.enrichHTML(this.actor.system.general?.notes) || "";
-        data.data.general.enrichedFeatures = await foundry.applications.ux.TextEditor.enrichHTML(this.actor.system.general?.features) || "";
+        data.data.general.enrichedNotes = await foundry.applications.ux.TextEditor.enrichHTML(this.actor.system.general?.notes, secrets) || "";
+        data.data.general.enrichedFeatures = await foundry.applications.ux.TextEditor.enrichHTML(this.actor.system.general?.features, secrets) || "";
         data.deathTracker = ActorSheetFFG.deathTrackerMarks(this.actor).map((filled, index) => ({ index, number: index + 1, filled }));
         data.maxAttribute = game.settings.get("starwarsffg", "maxAttribute");
         data.obligationItems = {
@@ -538,10 +543,8 @@ export class ActorSheetFFG extends FFGActorSheet {
         };
         break;
       case "homestead":
-        data.data.enrichedBio = await foundry.applications.ux.TextEditor.enrichHTML(this.actor.system.biography, {secrets: !data.limited});
         break;
       case "vehicle":
-        data.data.enrichedBio = await foundry.applications.ux.TextEditor.enrichHTML(this.actor.system.biography);
         // add the crew to the items of the vehicle
         data.crew = [];
         // look up the flag data
@@ -906,11 +909,6 @@ export class ActorSheetFFG extends FFGActorSheet {
         },
       },
     );
-
-    html.find(".skill-purchase").click(async (ev) => {
-      const target = $(ev.currentTarget).parents().filter("[data-ability]");
-      await this._buySkillRank(target);
-    });
 
     html.find(".xp-adjustment").click(async (ev) => {
       await this._xpAdjustment(ev);
@@ -1570,40 +1568,6 @@ export class ActorSheetFFG extends FFGActorSheet {
             else this._itemDisplayDetails(item, ev);
           }
         }
-        if (ev?.originalEvent?.target && $(ev?.originalEvent?.target).hasClass("item-pill")) {
-          ev.preventDefault();
-          ev.stopPropagation();
-          const li = $(ev.originalEvent.target);
-          const itemType = li.attr("data-item-embed-type");
-          let itemData = {};
-          const newEmbed = li.attr("data-item-embed");
-
-          if (newEmbed === "true" && itemType === "itemmodifier") {
-            itemData = {
-              img: li.attr('data-item-embed-img'),
-              name: li.attr('data-item-embed-name'),
-              type: li.attr('data-item-embed-type'),
-              system: {
-                description: unescape(li.attr('data-item-embed-description')),
-                attributes: JSON.parse(li.attr('data-item-embed-modifiers')),
-                rank: li.attr('data-item-embed-rank'),
-                rank_current: li.attr('data-item-embed-rank'),
-              },
-              ownership: {
-                default: CONST.DOCUMENT_OWNERSHIP_LEVELS.OBSERVER,
-              }
-            };
-            const tempItem = await new Item(itemData, { temporary: true });
-            tempItem.sheet.render(true);
-          } else {
-            CONFIG.logger.debug(`Unknown item type: ${itemType}, or lacking new embed system`);
-            let itemId = li[0].dataset.itemId;
-            let modifierType = li[0].dataset.modifierType;
-            let modifierId = li[0].dataset.modifierId;
-
-            await EmbeddedItemHelpers.displayOwnedItemItemModifiersAsJournal(itemId, modifierType, modifierId, this.actor.id, this.actor.compendium);
-          }
-        };
       }
     });
 
@@ -2193,7 +2157,7 @@ export class ActorSheetFFG extends FFGActorSheet {
         content,
         speaker: {
           actor: this.actor.id,
-          token: this.actor.token,
+          token: this.actor.token?.id ?? null,
           alias: this.actor.name,
         },
       });
@@ -2207,7 +2171,7 @@ export class ActorSheetFFG extends FFGActorSheet {
 
       const OTHER = "__other__";
       const otherLabel = game.i18n.localize("SWFFG.Languages.Other");
-      const listOptions = available.map((l) => `<option value="${l}">${l}</option>`).join("");
+      const listOptions = available.map((l) => `<option value="${foundry.utils.escapeHTML(l)}">${foundry.utils.escapeHTML(l)}</option>`).join("");
       const options = `${listOptions}<option value="${OTHER}">${otherLabel}</option>`;
       const content = `<form>
         <div class="form-group">
@@ -2344,9 +2308,9 @@ export class ActorSheetFFG extends FFGActorSheet {
 
     // Roll crew
     html.find(".roll-button-crew").children().on("click", async (event) => {
-      const roles = $(event.currentTarget).parents(".item").data("itemId").split('-');
-      const crew_id = roles[1];
-      const crew_role = roles[2];
+      const row = event.currentTarget.closest(".item");
+      const crew_id = row.dataset.actorId;
+      const crew_role = row.dataset.roleName;
       const ship = this.actor;
 
       if (crew_role === 'Pilot') {
@@ -2513,7 +2477,8 @@ export class ActorSheetFFG extends FFGActorSheet {
       let data = event.currentTarget.dataset;
       if (data) {
         let sheet = await this.getData();
-        let skill = sheet.data.skills[data["skill"]];
+        let skill = sheet.data.skills?.[data["skill"]];
+        if (!skill) return;
         let characteristic = sheet.data.characteristics[skill.characteristic];
         let difficulty = data["difficulty"];
         await DiceHelpers.rollSkillDirect(skill, characteristic, difficulty, sheet);
@@ -2612,7 +2577,7 @@ export class ActorSheetFFG extends FFGActorSheet {
       const itemId = a.dataset["id"];
       let item = this.actor.items.get(itemId);
       if (!item) {
-        return ui.notifications.warn("Unable to locate item on actor!");
+        return ui.notifications.warn(game.i18n.localize("SWFFG.Notifications.ItemMissing"));
       }
       if (item?.sheet) {
         item.sheet.render(true);
@@ -2622,11 +2587,11 @@ export class ActorSheetFFG extends FFGActorSheet {
     html.find(".add-obligation").on("click", async (event) => {
       event.preventDefault();
       const itemData = {
-        name: "new Obligation",
+        name: game.i18n.localize("SWFFG.NewObligation"),
         type: "obligation",
         system: {
           type: "obligation",
-          description: "Newly-created obligation",
+          description: "",
           magnitude: 0,
         },
       };
@@ -2636,11 +2601,11 @@ export class ActorSheetFFG extends FFGActorSheet {
     html.find(".add-motivation").on("click", async (event) => {
       event.preventDefault();
       const itemData = {
-        name: "new Motivation",
+        name: game.i18n.localize("SWFFG.NewMotivation"),
         type: "motivation",
         system: {
           type: "Ambition",
-          description: "Newly-created motivation",
+          description: "",
         },
       };
       await this.actor.createEmbeddedDocuments("Item", [itemData]);
@@ -2649,11 +2614,11 @@ export class ActorSheetFFG extends FFGActorSheet {
     html.find(".add-background").on("click", async (event) => {
       event.preventDefault();
       const itemData = {
-        name: "new Background",
+        name: game.i18n.localize("SWFFG.NewBackground"),
         type: "background",
         system: {
           type: "hook",
-          description: "Newly-created background",
+          description: "",
         },
       };
       await this.actor.createEmbeddedDocuments("Item", [itemData]);
@@ -2665,27 +2630,9 @@ export class ActorSheetFFG extends FFGActorSheet {
       const id = a.dataset["id"];
       const item = this.object.items.find(i => i.id === id);
       if (!item) {
-        return ui.notifications.warn("Unable to remove item: cannot find it!");
+        return ui.notifications.warn(game.i18n.localize("SWFFG.Notifications.ItemMissing"));
       }
       await this.object.deleteEmbeddedDocuments("Item", [id]);
-    });
-
-    html.find(".add-duty").on("click", async (event) => {
-      event.preventDefault();
-      const form = this.form;
-
-      const nk = foundry.utils.randomID();
-      let newKey = document.createElement("div");
-      newKey.innerHTML = `<input type="text" name="data.dutylist.${nk}.type" value="" style="display:none;"/><input class="attribute-value" type="text" name="data.dutylist.${nk}.magnitude" value="0" data-dtype="Number" placeholder="0"/>`;
-      form.appendChild(newKey);
-      await this._onSubmit(event, { render: true });
-    });
-
-    html.find(".remove-duty").on("click", async (event) => {
-      event.preventDefault();
-      const a = event.currentTarget;
-      const id = a.dataset["id"];
-      this.object.update({ "system.dutylist": { ["-=" + id]: null } });
     });
 
     html.find(".force-conflict .enable-dice-pool").on("click", async (event) => {
@@ -2695,10 +2642,15 @@ export class ActorSheetFFG extends FFGActorSheet {
 
     html.find(".force-conflict .remove-force-powers").on("click", async (event) => {
       event.preventDefault();
-      const itemsToDelete = this.actor.items.filter((i) => (i.type === "forcepower"));
-      itemsToDelete.forEach((i) => {
-          this.actor.items.get(i.id).delete();
+      const powers = this.actor.items.filter((i) => i.type === "forcepower");
+      const confirmed = await DialogV2.confirm({
+        window: { title: game.i18n.localize("SWFFG.DeleteItem.Title") },
+        content: `<p>${game.i18n.format("SWFFG.DeleteItem.Content", { name: powers.map((i) => foundry.utils.escapeHTML(i.name)).join(", ") })}</p>`,
+        no: { default: true },
+        classes: ["dialog", "starwarsffg"],
+        rejectClose: false,
       });
+      if (confirmed) await this.actor.deleteEmbeddedDocuments("Item", powers.map((i) => i.id));
     });
 
     html.find(".effect-row").on("click", async (event) => {
@@ -2736,14 +2688,7 @@ export class ActorSheetFFG extends FFGActorSheet {
     const starting_pool = {'difficulty': silhouettes?.difficulty ?? 2};
     const crewSheet = game.actors.get(selectedGunner.actor_id)?.sheet ?? this;
     // create chat card data
-    const card_data = {
-      "crew": {
-        "name": ship.name,
-        "img": ship.img,
-        "crew_card": true,
-        "role": selectedGunner.role,
-      }
-    }
+    const crewCard = { name: ship.name, img: ship.img, crew_card: true, role: selectedGunner.role };
     // signature abilities on the gunner, the ships and the targets (helpers/signature-rules.js)
     const gunner = game.actors.get(selectedGunner.actor_id);
     // ...and the crew's actions, a foe's barrage, the ship's Next Check statuses (helpers/crew-actions.js)
@@ -2803,10 +2748,10 @@ export class ActorSheetFFG extends FFGActorSheet {
       pool,
       `${game.i18n.localize("SWFFG.Rolling")} ${weaponSkill}`,
       weaponSkill,
-      foundry.utils.mergeObject(weapon, card_data),
+      weapon,
       undefined,
       undefined,
-      { rangeNotice: AttackModifiers.mergeNotices(silhouettes, TalentCombat.notice(extras)), talentCombat: extras, ammoRebuild: buildPool, crewVehicle: ship, messageFlags }
+      { rangeNotice: AttackModifiers.mergeNotices(silhouettes, TalentCombat.notice(extras)), talentCombat: extras, ammoRebuild: buildPool, crewVehicle: ship, crewCard, messageFlags }
     );
   }
 
@@ -3168,10 +3113,15 @@ export class ActorSheetFFG extends FFGActorSheet {
                 nontheme: true,
               };
 
-              if (name.trim().length > 0) {
+              // the key is part of a data path, where a period starts the next level
+              const key = name.trim().replaceAll(".", "");
+              if (this.actor.system.skills?.[key]) {
+                ui.notifications.warn(game.i18n.format("SWFFG.SkillAddExists", { name: this.actor.name, skill: name }));
+              } else if (key) {
                 CONFIG.logger.debug(`Creating new skill ${name} (${characteristic})`);
+                newSkill.value = key;
                 let updateData = {};
-                foundry.utils.setProperty(updateData, `system.skills.${name}`, newSkill);
+                foundry.utils.setProperty(updateData, `system.skills.${key}`, newSkill);
 
                 this.object.update(updateData);
               }
@@ -3447,7 +3397,7 @@ export class ActorSheetFFG extends FFGActorSheet {
       e.action === "purchased" &&
       !e.refunded &&
       typeof e.description === "string" &&
-      e.description.includes(`forcepower ${item.name}`)
+      (e.refund?.name ? e.refund.kind === "forcepower-base" && e.refund.name === item.name : e.description.includes(`forcepower ${item.name}`))
     );
     const refundAmount = match ? (parseInt(match.xp.cost, 10) || 0) : 0;
 
@@ -3559,7 +3509,7 @@ export class ActorSheetFFG extends FFGActorSheet {
       e.action === "purchased" &&
       !e.refunded &&
       typeof e.description === "string" &&
-      e.description.includes(`signatureability ${item.name}`)
+      (e.refund?.name ? e.refund.kind === "signatureability-base" && e.refund.name === item.name : e.description.includes(`signatureability ${item.name}`))
     );
     const refundAmount = match ? (parseInt(match.xp.cost, 10) || 0) : 0;
 
@@ -3672,7 +3622,7 @@ export class ActorSheetFFG extends FFGActorSheet {
       e.action === "purchased" &&
       !e.refunded &&
       typeof e.description === "string" &&
-      e.description.endsWith(`specialization ${item.name}`)
+      (e.refund?.name ? e.refund.kind === "specialization-base" && e.refund.name === item.name : e.description.endsWith(`specialization ${item.name}`))
     );
     const refundAmount = match ? (parseInt(match.xp.cost, 10) || 0) : 0;
 
@@ -3741,7 +3691,7 @@ export class ActorSheetFFG extends FFGActorSheet {
     const ability = $(a).data("ability");
     const isCustom = $(a).data("custom");
     if (!isCustom) {
-      ui.notifications.info("You can only remove custom skills");
+      ui.notifications.info(game.i18n.localize("SWFFG.SkillRemoveCustomOnly"));
       return;
     }
     await this.object.update({ [`system.skills.-=${ability}`]: null });
@@ -3997,7 +3947,7 @@ export class ActorSheetFFG extends FFGActorSheet {
     const windowLeft = parseInt(parentPosition.left, 10);
     const windowTop = parseInt(parentPosition.top, 10);
 
-    const title = a.dataset.label ? `Editor for ${this.object.name}: ${label}` : `Editor for ${this.object.name}`;
+    const title = game.i18n.format(label ? "SWFFG.Popout.EditorField" : "SWFFG.Popout.Editor", { name: this.object.name, field: label });
 
     new PopoutEditor(this.object, {
       name: key,
@@ -4226,7 +4176,7 @@ export class ActorSheetFFG extends FFGActorSheet {
     if (action === "specialization") {
       const offers = await XpPurchase.specializationOffers(this.actor);
       if (!offers) {
-        ui.notifications.warn("Could not locate any specializations in your career! Please define them first");
+        ui.notifications.warn(game.i18n.localize("SWFFG.Actors.Sheets.Purchase.Career.NoSpecializations"));
         return;
       }
       ItemHelpers.warnUnclearCopies(offers.unclear);
@@ -4238,8 +4188,8 @@ export class ActorSheetFFG extends FFGActorSheet {
       }
       itemType =  game.i18n.localize("TYPES.Item.specialization");
       groups.push("Universal");
-      groups.push("In Career");
-      groups.push("Out of Career");
+      groups.push("InCareer");
+      groups.push("OutOfCareer");
       content = await foundry.applications.handlebars.renderTemplate(template, { inCareer: inCareerOffers, outCareer, universal, baseCost, increasedCost: baseCost, itemType: itemType, itemCategory: "specialization", groups: groups });
     } else if (action === "signatureability") {
       const sources = game.settings.get("starwarsffg", "signatureAbilityCompendiums").split(",");
@@ -4307,7 +4257,8 @@ export class ActorSheetFFG extends FFGActorSheet {
       // loop through signature abilities and build a map of required upgrades
       let newSelectableItems = [];
       for (const selectableItem of selectableItems) {
-        const fullItem = fromUuidSync(selectableItem.source);
+        const fullItem = await fromUuid(selectableItem.source);
+        if (!fullItem) continue;
         // check if any specializations match the required upgrades, discarding them if they do not
         let match;
         for (const specialization of matchingSpecializations) {
@@ -4557,11 +4508,13 @@ export class ActorSheetFFG extends FFGActorSheet {
             default: true,
             callback: async (event, button, dialog) => {
             const availableXPToLog = foundry.utils.deepClone(parseInt(this.actor.system.experience.available));
-            const adjustAmount = parseInt($("#adjustAmount").val());
-            const adjustReason = foundry.utils.deepClone($("#adjustReason").val());
+            const field = (id) => dialog.element.querySelector(`#${id}`).value;
+            const adjustAmount = parseInt(field("adjustAmount"), 10) || 0;
+            if (!adjustAmount) return;
+            const adjustReason = field("adjustReason");
             // Which value(s) to change: "both" (default), "available" only, or "total" only.
             // Adjusting one independently lets a GM rectify a desynced available/total pair.
-            const adjustTarget = $("#adjustTarget").val() || "both";
+            const adjustTarget = field("adjustTarget") || "both";
             const { available: startingAvailableXP, total: totalXP } = ActorHelpers.baseExperience(this.actor);
             const updatedAvailableXP = adjustTarget === "total" ? startingAvailableXP : startingAvailableXP + adjustAmount;
             const updatedTotalXP = adjustTarget === "available" ? totalXP : totalXP + adjustAmount;
@@ -4582,7 +4535,7 @@ export class ActorSheetFFG extends FFGActorSheet {
           {
             action: "two",
             icon: "fas fa-times",
-            label: "Cancel",
+            label: game.i18n.localize("SWFFG.Cancel"),
           },
         ],
         rejectClose: false,
@@ -4628,8 +4581,7 @@ export class ActorSheetFFG extends FFGActorSheet {
             label: game.i18n.localize("SWFFG.XP.Import.Title"),
             default: true,
             callback: async (event, button, dialog) => {
-            const fileElement = $("#xpLogFile");
-            const file = fileElement[0].files?.[0];
+            const file = dialog.element.querySelector("#xpLogFile").files?.[0];
             if (!file) return;
             const reader = new FileReader();
             reader.readAsText(file, 'UTF-8');
@@ -4638,25 +4590,25 @@ export class ActorSheetFFG extends FFGActorSheet {
               try {
                 parsedLog = JSON.parse(target.result);
               } catch (err) {
-                ui.notifications.error("Failed to load file contents");
+                ui.notifications.error(game.i18n.localize("SWFFG.XP.Import.Failed"));
                 return;
               }
               if (!Array.isArray(parsedLog)) {
-                ui.notifications.error("Failed to load file contents");
+                ui.notifications.error(game.i18n.localize("SWFFG.XP.Import.Failed"));
                 return;
               }
               CONFIG.logger.debug(`Loading processed XP log: ${JSON.stringify(parsedLog)}`);
               await this.actor.setFlag("starwarsffg", "xpLog", parsedLog);
             }
             reader.onerror = function() {
-              ui.notifications.error("Failed to load file contents");
+              ui.notifications.error(game.i18n.localize("SWFFG.XP.Import.Failed"));
             }
           },
           },
           {
             action: "two",
             icon: "fas fa-times",
-            label: "Cancel",
+            label: game.i18n.localize("SWFFG.Cancel"),
           },
         ],
         rejectClose: false,

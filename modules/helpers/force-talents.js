@@ -31,6 +31,7 @@ import { AE_TYPES } from "../config/ffg-active-effect-types.js";
 import { DicePoolFFG } from "../dice/pool.js";
 import TalentUpgrades from "./talent-upgrades.js";
 import { postReactions } from "./talent-reactions.js";
+import CheckOutcome from "../dice/check-outcome.js";
 
 const ID = "talents";
 const IMG = "icons/svg/aura.svg";
@@ -313,7 +314,17 @@ export default class ForceTalents {
     const holders = new Map();
     for (const entry of plan.stars) holders.set(entry.tool, { ...entry, dice: entry.dice + (holders.get(entry.tool)?.dice ?? 0) });
     for (const entry of holders.values()) await asGM("release", entry);
-    for (const { dice, actorUuid } of plan.invigorate) {
+    for (const { actorUuid } of plan.invigorate) {
+      const ally = await fromUuid(actorUuid);
+      if (ally && !ally.isOwner) await asGM("invigorated", { actorUuid }, false);
+    }
+    if (plan.invigorate.length) await CheckOutcome.settle(message, "invigorate", { invigorate: plan.invigorate.map(({ dice, actorUuid }) => ({ dice, actorUuid })) });
+  }
+
+  /** The Force dice allies add to a check, rolled again with it. */
+  static async _invigorate({ invigorate }, { message, symbolsKept }) {
+    if (symbolsKept) return;
+    for (const { dice, actorUuid } of invigorate) {
       const die = await new Roll(`${dice}df`).evaluate().catch(() => null);
       const ally = await fromUuid(actorUuid);
       const pips = { light: 0, dark: 0 };
@@ -322,8 +333,7 @@ export default class ForceTalents {
         pips.light += nat(face?.light);
         pips.dark += nat(face?.dark);
       }
-      if (message) await this.rewrite(message, { success: pips.light, threat: pips.dark }, "invigorate");
-      if (ally && !ally.isOwner) await asGM("invigorated", { actorUuid }, false);
+      await this.rewrite(message, { success: pips.light, threat: pips.dark }, "invigorate");
       await postLines([t("Done.invigorate", { name: ally?.name ?? "", light: pips.light, dark: pips.dark })], { speaker: ChatMessage.getSpeaker({ actor: ally }), whisperLike: message, icon: "fa-solid fa-jedi" });
     }
   }
@@ -1096,6 +1106,7 @@ export default class ForceTalents {
   }
 
   static register() {
+    CheckOutcome.define("invigorate", (data, ctx) => this._invigorate(data, ctx));
     const guard = (work) => work.catch((err) => CONFIG.logger?.warn?.("Force talents failed", err));
     Hooks.on("updateActor", (actor, changes) => {
       if (!game.users.activeGM?.isSelf || !foundry.utils.hasProperty(changes, "system.stats.forcePool")) return;

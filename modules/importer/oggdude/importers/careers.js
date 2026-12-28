@@ -16,9 +16,9 @@ export default class Career {
 
   static async Import(zip) {
     try {
-      const files = Object.values(zip.files).filter((file) => {
+      const files = await ImportHelpers.onePerKey(zip, Object.values(zip.files).filter((file) => {
         return !file.dir && file.name.split(".").pop() === "xml" && file.name.includes("/Careers/");
-      });
+      }));
       let totalCount = files.length;
       let currentCount = 0;
 

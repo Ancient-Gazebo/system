@@ -37,6 +37,7 @@ import WeaponTiming from "../helpers/weapon-timing.js";
 import AimManeuver from "../helpers/aim-maneuver.js";
 import DiceHelpers from "../helpers/dice-helpers.js";
 import MartialProwess from "../helpers/martial-prowess.js";
+import CheckOutcome from "./check-outcome.js";
 
 /**
  * The per-skill dice fields Active Effects write (ActorFFG.SKILL_DICE_FIELDS, without damage), which
@@ -111,8 +112,12 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
      */
     this.messageFlags = rollOptions?.messageFlags ?? null;
     this.onRolled = rollOptions?.onRolled ?? null;
+    /** What the check does by itself, `{type, data}`: carried out again when it is rerolled (dice/check-outcome.js). */
+    this.outcome = rollOptions?.outcome ?? null;
     /** The vehicle a crew member rolls aboard (helpers/crew-actions.js). */
     this.crewVehicle = rollOptions?.crewVehicle ?? null;
+    /** The ship and role shown on the card of a crew member's attack (the crew's other checks have it as their item). */
+    this.crewCard = rollOptions?.crewCard ?? null;
     /**
      * The range measured for a weapon attack and what it set the difficulty to (helpers/range-bands.js
      * RangeBands.attack), shown above the pool. null when nothing was measured.
@@ -481,6 +486,9 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
     this._adversaryHookId = Hooks.on("targetToken", (user) => {
       if (user?.id !== game.user.id) return;
       this._refreshAdversary(html);
+      // another target: the loaded round may not suit it, and the items' rules may add other dice
+      SpecialAmmo.paint(this);
+      ItemRules.decorateRollBuilder(this, html);
     });
 
     html.find(".btn").click(async (event) => {
@@ -628,9 +636,6 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
         CONFIG.logger.warn(`Caught roll-profile error in roller: ${error}`);
       }
 
-      if (this.roll.crew) {
-        this.roll.item['crew'] = this.roll.crew
-      }
       // Roll the pool snapshotted at click time (above) so the executed roll
       // matches the on-screen preview even if targeting changed during the awaits.
       const roll = new game.ffg.RollFFG(rollPool.renderDiceExpression(), this.roll.item, rollPool, this.roll.flavor);
@@ -668,10 +673,8 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       } catch (error) {
         CONFIG.logger.warn("Could not check Sorry About the Mess", error);
       }
-      // check if this is a crew roll - and it's a roll for a weapon
-      if (this.roll.item && this.roll.item.hasOwnProperty('crew') && Object.keys(this.roll.item).length > 1) {
-        await this.roll.item.update({"flags": {"starwarsffg": {"crew": this.roll.item.crew}}})
-      }
+      // the ship and role on a crew member's gunnery card
+      if (this.crewCard) roll.crew = this.crewCard;
       const message = await roll.toMessage({
         user: game.user.id,
         // with the roller's token and scene, also from a sheet that has no token of its own
@@ -708,13 +711,6 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
         foundry.audio.AudioHelper.play({ src: this.roll.sound }, true);
       }
 
-      if (this.onRolled && message) {
-        try {
-          await this.onRolled(message, roll);
-        } catch (error) {
-          CONFIG.logger.warn("A roll callback failed", error);
-        }
-      }
       // the strain of a talent ticked in the dialog (Dynamic Fire, It's Personal)
       try {
         await AttackModifiers.afterRoll(this, message);
@@ -776,6 +772,22 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
         await ForceEffects.afterAnyRoll(force, message);
       } catch (error) {
         CONFIG.logger.warn("Settling the Force effects failed", error);
+      }
+      // last: what the check itself does, by the result with every talent's symbols in it
+      let settled;
+      if (this.outcome && message) {
+        try {
+          settled = await CheckOutcome.settle(message, this.outcome.type, this.outcome.data);
+        } catch (error) {
+          CONFIG.logger.warn("Applying the check's result failed", error);
+        }
+      }
+      if (this.onRolled && message) {
+        try {
+          await this.onRolled(message, roll, settled);
+        } catch (error) {
+          CONFIG.logger.warn("A roll callback failed", error);
+        }
       }
 
       await this.close();

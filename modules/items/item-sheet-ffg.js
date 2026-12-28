@@ -19,7 +19,7 @@ import { workingAttachments } from "../helpers/working-attachments.js";
 import CreatureSize from "../helpers/creature-size.js";
 import CareerPowers from "../helpers/career-powers.js";
 import SpeciesChoices from "../helpers/species-choices.js";
-import { antiVehicleByName } from "../helpers/apply-damage.js";
+import { antiVehicleByName } from "../helpers/anti-vehicle.js";
 import SpecialAmmo from "../integrations/special-ammo.js";
 import BuiltInWeapons from "../helpers/built-in-weapons.js";
 import Holsters from "../helpers/holsters.js";
@@ -287,11 +287,11 @@ export class ItemSheetFFG extends FFGDocumentSheet {
     }
 
     if (data?.data?.description) {
-      data.data.enrichedDescription = await foundry.applications.ux.TextEditor.enrichHTML(normalizeOggDudeBreaks(data.data.description));
+      data.data.enrichedDescription = await foundry.applications.ux.TextEditor.enrichHTML(normalizeOggDudeBreaks(data.data.description), { secrets: this.item.isOwner });
     }
 
     if (data?.data?.longDesc !== undefined) {
-      data.data.enrichedLongDesc = await foundry.applications.ux.TextEditor.enrichHTML(normalizeOggDudeBreaks(data.data.longDesc));
+      data.data.enrichedLongDesc = await foundry.applications.ux.TextEditor.enrichHTML(normalizeOggDudeBreaks(data.data.longDesc), { secrets: this.item.isOwner });
       data.data.hasLongDesc = true;
     } else {
       data.data.hasLongDesc = false;
@@ -308,13 +308,13 @@ export class ItemSheetFFG extends FFGDocumentSheet {
       case "weapon":
         this.position.width = 550;
         this.position.height = 750;
-        data.data.enrichedSpecial = await PopoutEditor.renderDiceImages(data?.data?.special?.value, this.actor ? this.actor : {});
+        data.data.enrichedSpecial = await PopoutEditor.renderDiceImages(data?.data?.special?.value, this.actor ?? this.item);
         data.modTypeSelected = "weapon";
         break;
       case "shipweapon":
         this.position.width = 550;
         this.position.height = 750;
-        data.data.enrichedSpecial = await PopoutEditor.renderDiceImages(data?.data?.special?.value, this.actor ? this.actor : {});
+        data.data.enrichedSpecial = await PopoutEditor.renderDiceImages(data?.data?.special?.value, this.actor ?? this.item);
         data.modTypeSelected = "vehicle";
         break;
       case "itemattachment":
@@ -365,7 +365,7 @@ export class ItemSheetFFG extends FFGDocumentSheet {
         }
         data.data.upgrades = ItemSheetFFG.ensureTreeNodes(data.data.upgrades, "upgrade", 16);
         for (let x = 0; x < 16; x++) {
-          data.data.upgrades[`upgrade${x}`].enrichedDescription = await foundry.applications.ux.TextEditor.enrichHTML(normalizeOggDudeBreaks(data.data.upgrades[`upgrade${x}`].description));
+          data.data.upgrades[`upgrade${x}`].enrichedDescription = await foundry.applications.ux.TextEditor.enrichHTML(normalizeOggDudeBreaks(data.data.upgrades[`upgrade${x}`].description), { secrets: this.item.isOwner });
           let upgradeSize = ItemSheetFFG.SIZE_TO_INT[data.data.upgrades[`upgrade${x}`].size];
           data.data.upgrades[`upgrade${x}`].sizeInt = upgradeSize;
 
@@ -403,17 +403,9 @@ export class ItemSheetFFG extends FFGDocumentSheet {
           data.isReadOnly = true;
         }
 
-        if (!this.item.flags?.starwarsffg?.loaded) {
-          CONFIG.logger.debug(`Running Item initial load`);
-          if (!Object.keys(this.item.flags).includes('starwarsffg')) {
-              // the object is not properly set up yet; bail to let it finish
-              return;
-          }
-          this.item.flags.starwarsffg.loaded = true;
-        }
         data.data.talents = ItemSheetFFG.ensureTreeNodes(data.data.talents, "talent", 20);
         for (let x = 0; x < 20; x++) {
-          data.data.talents[`talent${x}`].enrichedDescription = await foundry.applications.ux.TextEditor.enrichHTML(normalizeOggDudeBreaks(data.data.talents[`talent${x}`].description));
+          data.data.talents[`talent${x}`].enrichedDescription = await foundry.applications.ux.TextEditor.enrichHTML(normalizeOggDudeBreaks(data.data.talents[`talent${x}`].description), { secrets: this.item.isOwner });
 
           if (x - 4 < 0) {
             data.data.talents[`talent${x}`].isTopLearned = false;
@@ -523,7 +515,7 @@ export class ItemSheetFFG extends FFGDocumentSheet {
         }
         data.data.upgrades = ItemSheetFFG.ensureTreeNodes(data.data.upgrades, "upgrade", 8);
         for (let x = 0; x < 8; x++) {
-          data.data.upgrades[`upgrade${x}`].enrichedDescription = await foundry.applications.ux.TextEditor.enrichHTML(normalizeOggDudeBreaks(data.data.upgrades[`upgrade${x}`].description));
+          data.data.upgrades[`upgrade${x}`].enrichedDescription = await foundry.applications.ux.TextEditor.enrichHTML(normalizeOggDudeBreaks(data.data.upgrades[`upgrade${x}`].description), { secrets: this.item.isOwner });
           let upgradeSize = ItemSheetFFG.SIZE_TO_INT[data.data.upgrades[`upgrade${x}`].size];
           data.data.upgrades[`upgrade${x}`].sizeInt = upgradeSize;
 
@@ -836,6 +828,14 @@ export class ItemSheetFFG extends FFGDocumentSheet {
           type: "Boolean",
           default: antiVehicleByName(this.object.name),
         });
+        // Inaccurate against small targets only (an FC1's anti-vehicle rounds), as ammo too (helpers/item-rules.js)
+        this.sheetoptions.register("smallTargetSetback", {
+          name: game.i18n.localize("SWFFG.SheetOptions2.smallTargetSetback.Name"),
+          hint: game.i18n.localize("SWFFG.SheetOptions2.smallTargetSetback.Hint"),
+          type: "Array",
+          default: 0,
+          options: { 0: game.i18n.localize("SWFFG.SheetOptions2.smallTargetSetback.None"), 1: "1", 2: "2", 3: "3", 4: "4" },
+        });
       }
 
       if (this.object.type === "gear") {
@@ -1003,15 +1003,6 @@ export class ItemSheetFFG extends FFGDocumentSheet {
         await this._deleteTalent(item, ev);
       }
     });
-
-    if (this.object.type === "talent") {
-      if (!Hooks?.events[`closeAssociatedTalent_${this.object._id}`]?.length && (typeof this._submitting === "undefined" || this._priorState <= 0)) {
-        Hooks.once(`closeAssociatedTalent_${this.object._id}`, (item) => {
-          item.object.flags.clickfromparent = [];
-          Hooks.off(`closeAssociatedTalent_${item.object._id}`);
-        });
-      }
-    }
 
     // Allow viewing/editing an attachment's optional modifications while it is standalone in
     // the items tab (before it is dragged onto a weapon/armour/vehicle). Reuses the embedded
@@ -1246,53 +1237,7 @@ export class ItemSheetFFG extends FFGDocumentSheet {
         callbacks: { drop: this._onDropItem.bind(this) },
       });
       itemToItemAssociation.bind(html[0]);
-
-      //commented out the ability to add on-the-fly qualities/attachments
-      //html.find(".resource.pills.itemmodifier .block-title, .resource.pills.itemattachment .block-title").append("<i class='far fa-plus-square add-new-item'></i>");
-
-      // html.find(".resource.pills.itemmodifier").on("click", async (event) => {
-
-      //   const tempItem = await EmbeddedItemHelpers.createNewEmbeddedItem("itemmodifier", {attributes: {}, description: "", rank: 1}, {ffgTempId: this.object.id, ffgParentApp: this.appId} );
-
-      //   let data = {};
-      //   this.object.data.data[tempItem.type].push(tempItem);
-      //   setProperty(data, `data.${tempItem.type}`, this.object.data.data[tempItem.type]);
-      //   await this.object.update(data);
-      //   tempItem.data.flags.ffgTempItemIndex = this.object.data.data[tempItem.type].findIndex((i) => i._id === tempItem.data._id);
-      //   tempItem.sheet.render(true);
-      // });
-
-      // html.find(".resource.pills.itemattachment").on("click", async (event) => {
-      //   const tempItem = await EmbeddedItemHelpers.createNewEmbeddedItem("itemattachment", {attributes: {}, description: "", itemmodifier: []}, {ffgTempId: this.object.id, ffgUuid: this.item.uuid, ffgParentApp: this.appId,});
-
-      //   let data = {};
-      //   this.object.data.data[tempItem.type].push(tempItem);
-      //   setProperty(data, `data.${tempItem.type}`, this.object.data.data[tempItem.type]);
-      //   await this.object.update(data);
-
-      //   tempItem.data.flags.ffgTempItemIndex = this.object.data.data[tempItem.type].findIndex((i) => i._id === tempItem.data._id);
-
-      //   tempItem.sheet.render(true);
-      // });
     }
-
-    html.find(".item-pill .item-delete, .additional .add-modifier .item-delete").on("click", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-
-      const li = event.currentTarget;
-      const parent = $(li).parent()[0];
-      const itemType = parent.dataset.itemName;
-      const itemIndex = parent.dataset.itemIndex;
-
-      const items = this.object.system[itemType];
-      items.splice(itemIndex, 1);
-
-      let formData = {};
-      foundry.utils.setProperty(formData, `data.${itemType}`, items);
-
-      this.object.update(formData);
-    });
 
     html.find(".item-delete").on("click", async (event) => {
       CONFIG.logger.debug("Caught mod or attachment delete request");
@@ -1391,223 +1336,6 @@ export class ItemSheetFFG extends FFGDocumentSheet {
       foundry.utils.setProperty(formData, `data.${itemType}`, items);
 
       this.object.update(formData);
-    });
-
-    html.find(".item-pill .rank").on("click", async (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      const li = $(event.currentTarget).parent()[0];
-      const itemType = li.dataset.itemName;
-      const itemIndex = li.dataset.itemIndex;
-
-      const item = this.object.system[itemType][parseInt(itemIndex, 10)];
-      if (item) {
-        const title = `${this.object.name} ${item.name}`;
-
-        // V1 Dialog accepted a `template` option and rendered `content` through it;
-        // DialogV2 takes an HTML string, so pre-render the per-type edit template.
-        const editContent = await foundry.applications.handlebars.renderTemplate(
-          `systems/starwarsffg/templates/items/dialogs/ffg-edit-${itemType}.html`,
-          { title, content: { item, type: itemType, parenttype: this.object.type } }
-        );
-
-        DialogV2.wait({
-        window: { title },
-        classes: ["dialog", "starwarsffg"],
-        content: editContent,
-        buttons: [
-          {
-            action: "done",
-            icon: "fas fa-check",
-            label: game.i18n.localize("SWFFG.ButtonAccept"),
-            default: true,
-            callback: (event, button, dialog) => {
-            // V1 passed the dialog's jQuery content as this parameter; rebind it.
-            const html = $(dialog.element);
-                  switch (itemType) {
-                    case "itemmodifier": {
-                      const formData = {};
-                      const items = $(html).find("input");
-
-                      items.each((index) => {
-                        const input = $(items[index]);
-                        const name = input.attr("name");
-                        const id = input[0].dataset.itemId;
-
-                        let arrayItem = this.object.system[itemType].findIndex((i) => i._id === id);
-
-                        if (arrayItem > -1) {
-                          foundry.utils.setProperty(this.object.system[itemType][arrayItem], name, parseInt(input.val(), 10));
-                        }
-                      });
-
-                      foundry.utils.setProperty(formData, `data.${itemType}`, this.object.system[itemType]);
-                      this.object.update(formData);
-
-                      break;
-                    }
-                    case "itemattachment": {
-                      break;
-                    }
-                  }
-                },
-          },
-          {
-            action: "cancel",
-            icon: "fas fa-times",
-            label: game.i18n.localize("SWFFG.Cancel"),
-          },
-        ],
-        rejectClose: false,
-      });
-      }
-    });
-
-    html.find(".item-pill, .additional .add-modifier .fa-edit").on("click", async (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      const li = event.currentTarget;
-      let itemType = li.dataset.itemName;
-      let itemIndex = li.dataset.itemIndex;
-
-      if ($(li).hasClass("adjusted")) {
-        // loads modifiers added by other things, e.g. attachments
-        return await EmbeddedItemHelpers.loadItemModifierSheet(this.object.id, itemType, itemIndex, this.object?.actor?.id);
-      }
-
-      if ($(li).hasClass("fa-edit")) {
-        const parent = $(li).parent()[0];
-        itemType = parent.dataset.itemName;
-        itemIndex = parent.dataset.itemIndex;
-      }
-
-      const item = this.object.system[itemType][itemIndex];
-
-      let temp = {
-        ...item,
-        flags: {
-          starwarsffg: {
-            ffgTempId: this.object.id,
-            ffgTempItemType: itemType,
-            ffgTempItemIndex: itemIndex,
-            ffgIsTemp: true,
-            ffgParent: this.object.flags,
-            ffgParentApp: this.appId, // TODO: check if this is needed
-          }
-        },
-        ownership: {
-          default: CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER
-        },
-      };
-      if (this.object.isEmbedded) {
-        let ownerObject = await fromUuid(this.object.uuid);
-
-        temp = {
-          ...item,
-          flags: {
-            starwarsffg: {
-              ffgTempId: this.object.id,
-              ffgTempItemType: itemType,
-              ffgTempItemIndex: itemIndex,
-              ffgIsTemp: true,
-              ffgUuid: this.object.uuid, // TODO: check if this is needed (needed when item on actor)
-              ffgIsOwned: this.object.isEmbedded, // TODO: check if this is needed (needed when item on actor)
-            }
-          },
-          ownership: {
-            default: CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER,
-          }
-        };
-      }
-
-      delete temp.id;
-      delete temp._id;
-      temp.ownership = {
-        default: CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER,
-      }
-      let tempItem = await new Item(temp, { temporary: true });
-
-      tempItem.sheet.render(true);
-    });
-
-    html.find(".additional .modifier-active").on("click", async (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      const li = event.currentTarget;
-      const parent = $(li).parent()[0];
-      let itemType = parent.dataset.itemName;
-      let itemIndex = parent.dataset.itemIndex;
-
-      // "item" here is the item which the user toggled the modifier for
-      const item = this.object.system[itemType][itemIndex];
-      item.system.active = !item.system.active;
-
-      if (this.object.flags.starwarsffg.ffgTempId && this.object.flags.starwarsffg.ffgTempId !== this.object._id) {
-        // this is a temporary sheet for an embedded item
-
-        item.flags = {
-          starwarsffg: {
-            ffgTempId: this.object.id,                // here, this represents the ID of the item this is on
-            ffgTempItemType: itemType,                // modified item type
-            ffgTempItemIndex: itemIndex,              // modified item index
-            ffgParent: this.object.flags,             // flags from the parent
-            ffgIsTemp: true,                          // this is a temporary item
-          }
-        };
-
-        await EmbeddedItemHelpers.updateRealObject(item, {system: { active: item.system.active}});
-
-      } else {
-        let formData = {};
-        foundry.utils.setProperty(formData, `data.${itemType}`, this.object.system[itemType]);
-        this.object.update(formData);
-      }
-
-      this.object.sheet.render(true);
-    });
-
-    html.find(".additional .add-new-item").on("click", async (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      const li = event.currentTarget;
-      let itemType = li.dataset.acceptableType;
-      let parentModType = (["weapon", "armour", "vehicle", "all"]).includes(this.object?.system?.type) ? this.object.system?.type : "all"
-
-      let temp = {
-        img: "icons/svg/mystery-man.svg",
-        name: "Item Mod",
-        type: itemType,
-        flags: {
-          starwarsffg: {
-            ffgTempId: this.object.id,                  // here, this represents the ID of the item this was added to
-            ffgTempItemType: itemType,                  // added item type
-            ffgTempItemIndex: -1,                       // index of the added item within the parent
-            ffgParent: this.object.flags.starwarsffg,   // flags from the parent
-            ffgIsTemp: true,                            // this is a temporary item
-            ffgUuid: this.object.uuid,                  // UUID for the parent (if available) TODO: check if this is needed
-            ffgParentApp: this.appId,                   // not sure what this is x.x
-            ffgIsOwned: this.object.isEmbedded,         // if this is within an actor TODO: check if this is needed
-          }
-        },
-        system: {
-          attributes: {},
-          description: "",
-          type: parentModType
-        },
-      };
-
-      let tempItem = await new Item(temp, { temporary: true });
-      CONFIG.logger.debug("Adding mod with the following data", tempItem);
-
-      this.object.system[itemType].push(tempItem.toJSON());
-      await this.object.update(
-        {
-          system: {
-            [itemType]: this.object.system[itemType],
-          }
-        }
-      );
-      this.object.sheet.render(true);
     });
   }
 
@@ -2250,7 +1978,7 @@ export class ItemSheetFFG extends FFGDocumentSheet {
     const windowLeft = parseInt(parentPosition.left, 10);
     const windowTop = parseInt(parentPosition.top, 10);
 
-    const title = a.dataset.label ? `Editor for ${this.object.name}: ${label}` : `Editor for ${this.object.name}`;
+    const title = game.i18n.format(label ? "SWFFG.Popout.EditorField" : "SWFFG.Popout.Editor", { name: this.object.name, field: label });
 
     new PopoutEditor(this.object, {
       name: key,
@@ -2289,41 +2017,10 @@ export class ItemSheetFFG extends FFGDocumentSheet {
 
     if (itemObject.type === "talent") {
       itemObject = await ItemHelpers.uniqueAttrs(itemObject, specialization);
-      // we need to remove if this is the last instance of the talent in the specialization
-      const isPreviousItemFromPack = $(li).find(`input[name='data.talents.${talentId}.pack']`).val() === "" ? false : true;
-      if (!isPreviousItemFromPack) {
-        CONFIG.logger.debug("Non-compendium pack talent update");
-
-        const talentList = [];
-        for (let talent in specialization.system.talents) {
-          if (talent.itemId === itemObject.id) {
-            talentList.push(talent);
-          }
-        }
-
-        // check if this is the last talent of the specializtion
-        if (talentList.length === 1) {
-          let tree = itemObject.system.trees;
-
-          const index = tree.findIndex((tal) => {
-            return tal === specialization.id;
-          });
-
-          // remove the specialization reference from the talent
-          tree.splice(index, 1);
-
-          let formData;
-          foundry.utils.setProperty(formData, `data.trees`, tree);
-          itemObject.update(formData);
-
-          //itemObject.update({ [`data.trees`]: tree });
-        }
-      }
-
       $(li).find(`input[name='data.talents.${talentId}.name']`).val(itemObject.name);
       $(li).find(`input[name='data.talents.${talentId}.activation']`).val(itemObject.system.activation.value);
       $(li).find(`input[name='data.talents.${talentId}.activationLabel']`).val(itemObject.system.activation.label);
-      $(li).find(`input[name='data.talents.${talentId}.isRanked']`).val(itemObject.system.ranked);
+      $(li).find(`input[name='data.talents.${talentId}.isRanked']`).val(itemObject.system.ranks?.ranked);
       $(li).find(`input[name='data.talents.${talentId}.isForceTalent']`).val(itemObject.system.isForceTalent);
       $(li).find(`input[name='data.talents.${talentId}.isConflictTalent']`).val(itemObject.system.isConflictTalent);
       $(li).find(`input[name='data.talents.${talentId}.itemId']`).val(itemObject.id);
@@ -2337,20 +2034,6 @@ export class ItemSheetFFG extends FFGDocumentSheet {
         $(fields).append(`<input class="talent-hidden" type="text" name="data.talents.${talentId}.attributes.${attr}.modtype" value="${a.modtype}" />`);
         $(fields).append(`<input class="talent-hidden" type="text" name="data.talents.${talentId}.attributes.${attr}.mod" value="${a.mod}" />`);
       });
-
-      // check to see if the talent already has a reference to the specialization
-      if (!itemObject.system.trees.includes(specialization.id)) {
-        // the talent doesn't already have the reference, add it
-        let tree = itemObject.system.trees;
-        tree.push(specialization.id);
-
-        if (!data.pack) {
-          let formData = {};
-          foundry.utils.setProperty(formData, `data.trees`, tree);
-          //itemObject.update(formData);
-          //itemObject.update({ [`data.trees`]: tree });
-        }
-      }
 
       const updateData = {
         system: {
@@ -2439,7 +2122,7 @@ export class ItemSheetFFG extends FFGDocumentSheet {
       }
 
       const foundItem = items.find((i) => {
-        return i?.name === itemObject.name || (i?.flags?.starwarsffg?.ffgimportid?.length ? i?.flags.starwarsffg.ffgimportid === itemObject.flags.starwarsffg.ffgimportid : false);
+        return i?.name === itemObject.name || (i?.flags?.starwarsffg?.ffgimportid?.length ? i.flags.starwarsffg.ffgimportid === itemObject.flags?.starwarsffg?.ffgimportid : false);
       });
 
       switch (itemObject.type) {
@@ -2474,7 +2157,7 @@ export class ItemSheetFFG extends FFGDocumentSheet {
             if (Number(itemObject.system.quantity?.value) > 1) itemObject.system.quantity.value = 1;
             items.push(itemObject);
           } else {
-            ui.notifications.warn(`Item does not have enough available hardpoints (${hardpointsLeft} left)`);
+            ui.notifications.warn(game.i18n.format("SWFFG.Items.NotEnoughHardpoints", { left: hardpointsLeft }));
             // Rejected: stop here. Carrying on used to transfer the refused attachment's Active
             // Effects onto the item anyway, so its modifiers applied without it being installed.
             return;

@@ -23,6 +23,7 @@ import { characteristicDiceFields } from "../config/ffg-modifiers.js";
 import CurrencyManager from "./currency.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { escapeHTML } from "./html.js";
+import CheckOutcome from "../dice/check-outcome.js";
 
 export const STEPS = ["None", "Minor", "Moderate", "Major"];
 const STATUS_TYPES = new Set(["weapon", "shipweapon", "armour"]);
@@ -377,6 +378,10 @@ export default class ItemDamage {
   }
 
   static register() {
+    CheckOutcome.define("itemRepair", async ({ actorUuid, itemUuid, cost }, { ffg }) => {
+      const [repairer, item] = await Promise.all([fromUuid(actorUuid), fromUuid(itemUuid)]);
+      return repairer && item ? this._repairResult(item, repairer, cost, ffg) : false;
+    });
     Hooks.on("renderActorSheetFFG", (app, element) => this.decorateSheet(app, element));
     let last = this.session();
     Hooks.on("updateSetting", (setting) => {
@@ -412,27 +417,30 @@ export default class ItemDamage {
       await repairer.sheet.getData(), rolled.dicePool, `${game.i18n.localize("SWFFG.Rolling")} ${label}`, rolled.label ?? key,
       { name: label, type: "skill" }, game.i18n.format("SWFFG.ItemDamage.RepairFlavor", { item: item.name }), undefined,
       {
-        onRolled: async (message, roll) => {
-          const ffg = roll?.ffg ?? {};
-          // net already: a Triumph's success and a Despair's failure are counted in it
-          const success = n(ffg.success) > 0;
-          const owner = item.parent instanceof Actor ? item.parent : null;
-          const lines = [];
-          if (success) {
-            await this.repair(item);
-            lines.push(game.i18n.format("SWFFG.ItemDamage.Repaired", { item: item.name, name: repairer.name }));
-            // what the owner has on the sheet, when it is less than the parts cost (vehicles have no money)
-            const cost = pay && owner?.isOwner && owner.system?.currency
-              ? Math.min(info.cost, Math.floor(CurrencyManager.totalValue(owner) + 1e-9)) : 0;
-            if (cost > 0) {
-              await CurrencyManager.deduct(owner, cost);
-              lines.push(game.i18n.format("SWFFG.ItemDamage.Paid", { name: owner.name, cost: CurrencyManager.format(cost) }));
-            }
-          } else lines.push(game.i18n.format("SWFFG.ItemDamage.RepairFailed", { item: item.name, name: repairer.name }));
-          await this._card(owner, lines);
-          await onDone?.({ success, message, roll });
-        },
+        outcome: { type: "itemRepair", data: { actorUuid: repairer.uuid, itemUuid: item.uuid, cost: pay ? info.cost : 0 } },
+        onRolled: async (message, roll, success) => onDone?.({ success: Boolean(success), message, roll }),
       }
     );
+  }
+
+  /** What a repair check came to. @returns {Promise<boolean>} whether it succeeded */
+  static async _repairResult(item, repairer, price, ffg) {
+    // net already: a Triumph's success and a Despair's failure are counted in it
+    const success = n(ffg.success) > 0;
+    const owner = item.parent instanceof Actor ? item.parent : null;
+    const lines = [];
+    if (success) {
+      await this.repair(item);
+      lines.push(game.i18n.format("SWFFG.ItemDamage.Repaired", { item: item.name, name: repairer.name }));
+      // what the owner has on the sheet, when it is less than the parts cost (vehicles have no money)
+      const cost = price && owner?.isOwner && owner.system?.currency
+        ? Math.min(price, Math.floor(CurrencyManager.totalValue(owner) + 1e-9)) : 0;
+      if (cost > 0) {
+        await CurrencyManager.deduct(owner, cost);
+        lines.push(game.i18n.format("SWFFG.ItemDamage.Paid", { name: owner.name, cost: CurrencyManager.format(cost) }));
+      }
+    } else lines.push(game.i18n.format("SWFFG.ItemDamage.RepairFailed", { item: item.name, name: repairer.name }));
+    await this._card(owner, lines);
+    return success;
   }
 }

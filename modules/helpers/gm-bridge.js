@@ -19,6 +19,7 @@ import { destroyShip, killMinion } from "./minions.js";
 import { applyNextCheckLocal, applyStatusLocal, removeStatusLocal } from "./status-effects.js";
 import { chargeActionStrain } from "./crit-automation.js";
 import WeaponAmmo from "./weapon-ammo.js";
+import CheckOutcome from "../dice/check-outcome.js";
 
 const FFG_SOCKET = "system.starwarsffg";
 
@@ -276,7 +277,8 @@ export async function applyToTargetActor(actor, op) {
     ui.notifications.warn(game.i18n.localize("SWFFG.GMBridge.NoGM"));
     return false;
   }
-  game.socket.emit(FFG_SOCKET, { event: APPLY_EVENT, actorUuid: actor.uuid, ...op });
+  // part of a check's result: written down on the check's card, so a reroll can take it back
+  game.socket.emit(FFG_SOCKET, { event: APPLY_EVENT, actorUuid: actor.uuid, ...op, outcomeOf: CheckOutcome.recordingId(actor) });
   return "forwarded";
 }
 
@@ -301,7 +303,7 @@ export function registerGMBridge() {
     try {
       const actor = await fromUuid(data.actorUuid);
       if (!actor) return;
-      await performApply(actor, data);
+      await CheckOutcome.extend(data.outcomeOf, () => performApply(actor, data));
       // Posted GM-side so a GM-only whisper is authored by the GM, not the
       // forwarding player (who would otherwise see their own whisper).
       if (data.gmChat) {

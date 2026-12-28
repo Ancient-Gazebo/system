@@ -50,6 +50,11 @@
  * it finds stacks again by name and applies both limits. `roundsLeft` is then what is left IN THE WEAPON,
  * `carriedRounds` what the character has; `choices` is what the pickers offer.
  *
+ * Rounds with rules of their own (6.0.30; an FC1's flechettes): an Anti-Vehicle round (helpers/anti-vehicle.js) makes the
+ * attack Anti-Vehicle (`antiVehicle` on the record), and its setback against small targets counts (ItemRules.extras).
+ * When the target calls for the other kind, the roll dialog says so and offers to switch (`mismatch`). It never
+ * switches by itself: which round to spend is the player's choice.
+ *
  * An empty weapon cannot be fired: `problem` says why, `refuse` stops the roll dialog opening when there is no
  * other ammo to pick in it, `refuseRoll` stops the Roll button. A weapon whose types are all ordnance (NO_STANDARD:
  * a grenade launcher, an anti-material rifle) has no standard rounds, so it needs ammo loaded.
@@ -63,6 +68,7 @@ import AttackBoosts from "../helpers/attack-boosts.js";
 import WeaponQualities, { bareQualityName } from "../helpers/weapon-qualities.js";
 import ItemRules from "../helpers/item-rules.js";
 import { workingAttachments } from "../helpers/working-attachments.js";
+import { isAntiVehicle, isAntiVehicleRound } from "../helpers/anti-vehicle.js";
 import WeaponAmmo from "../helpers/weapon-ammo.js";
 import TalentUses from "../helpers/talent-uses.js";
 import { escapeHTML } from "../helpers/html.js";
@@ -74,10 +80,10 @@ const WEAPON_TYPES = ["weapon", "shipweapon"];
 const AMMO_TYPES = ["gear", "weapon", "shipweapon"];
 
 /** What ammo can be, and what a weapon can accept. Labels: SWFFG.SpecialAmmo.Types.<key>. */
-export const AMMO_TYPE_KEYS = ["simple", "solid", "smart", "am", "microRocket", "grenade", "mortar", "missile", "torpedo"];
+export const AMMO_TYPE_KEYS = ["simple", "solid", "smart", "am", "microRocket", "flechette", "grenade", "mortar", "missile", "torpedo"];
 
 /** Types with no standard rounds to assume: a weapon that takes nothing else fires only what is loaded in it. */
-const NO_STANDARD = new Set(["am", "microRocket", "grenade", "mortar", "missile", "torpedo"]);
+const NO_STANDARD = new Set(["am", "microRocket", "flechette", "grenade", "mortar", "missile", "torpedo"]);
 
 /** The key a weapon's standard rounds run dry under. */
 const OWN = "own";
@@ -797,9 +803,10 @@ export default class SpecialAmmo {
       if (event.target.matches("select[data-ammo-weapon]")) this._pick(app, event.target.dataset.ammoWeapon, event.target.value);
     });
     panel.addEventListener("click", async (event) => {
-      const button = event.target.closest("[data-ammo-reload], [data-ammo-load]");
+      const button = event.target.closest("[data-ammo-reload], [data-ammo-load], [data-ammo-swap]");
       if (!button) return;
       event.preventDefault();
+      if (button.dataset.ammoSwap) return void (await this._pick(app, button.dataset.ammoSwap, button.dataset.ammoId));
       const { ammoReload, ammoLoad } = button.dataset;
       const weapon = this._weapons(app).find((entry) => entry?.id === (ammoReload ?? ammoLoad));
       if (!weapon) return;
@@ -831,6 +838,13 @@ export default class SpecialAmmo {
           ? `<button type="button" class="ffg-ammo-reload" data-ammo-load="${escapeHTML(weapon.id)}" data-tooltip="${escapeHTML(t("Mix.ButtonHint"))}"><i class="fa-solid fa-layer-group"></i>${state ? ` ${state.count}/${state.capacity}` : ""}</button>`
           : "";
         rows.push(`<div class="ffg-ammo-choice"><label class="ffg-two-weapon-choice"><i class="fa-solid fa-box-open"></i> ${escapeHTML(label)} ${choice}</label>${load}</div>`);
+        const wrong = problem ? null : this.mismatch(weapon);
+        if (wrong) {
+          const swap = this._canPick(app, weapon)
+            ? ` <button type="button" class="ffg-ammo-reload" data-ammo-swap="${escapeHTML(weapon.id)}" data-ammo-id="${escapeHTML(wrong.better.id)}"><i class="fa-solid fa-right-left"></i> ${escapeHTML(wrong.better.name)}</button>`
+            : "";
+          rows.push(`<div class="ffg-quality-line ffg-ammo-mismatch"><i class="fa-solid fa-circle-info"></i><span>${escapeHTML(wrong.text)}</span>${swap}</div>`);
+        }
       }
       if (problem) {
         const reload = weapon.isOwner && (this.isDry(weapon, this.selection(weapon).item) || (this._canPick(app, weapon) && this.needsRefill(weapon)))
@@ -841,6 +855,28 @@ export default class SpecialAmmo {
     }
     panel.innerHTML = rows.join("");
     panel.hidden = !rows.length;
+  }
+
+  /**
+   * The round loaded in a personal weapon against the user's target, when the weapon can fire one that suits it better:
+   * an Anti-Vehicle round for a vehicle, or one without the setback against small targets for someone small.
+   * @param {Item} weapon
+   * @returns {?{text: string, better: Item}}
+   */
+  static mismatch(weapon) {
+    const fired = weapon?.type === "weapon" ? this.loaded(weapon) : null;
+    const target = fired ? ItemRules._target(null) : null;
+    if (!target || target.actor === this._actor(weapon)) return null;
+    const others = this.choices(weapon).filter((ammo) => ammo !== fired && this.hasRound(ammo, weapon) && !this.isDry(weapon, ammo));
+    if (target.actor.type === "vehicle") {
+      if (isAntiVehicle(weapon) || isAntiVehicleRound(fired)) return null;
+      const better = others.find(isAntiVehicleRound);
+      return better ? { text: t("Mismatch.Vehicle", { ammo: fired.name, target: target.name }), better } : null;
+    }
+    const count = ItemRules.smallTargetSetback(fired);
+    if (!count || !ItemRules.isSmall(target)) return null;
+    const better = others.find((ammo) => ItemRules.smallTargetSetback(ammo) < count);
+    return better ? { text: t("Mismatch.Small", { ammo: fired.name, target: target.name, count }), better } : null;
   }
 
   /** Repaint the dropdowns: ammo picked, or a second weapon picked or dropped (TwoWeapon._paint). */
@@ -864,6 +900,8 @@ export default class SpecialAmmo {
     if (weapon !== this._weapons(app)[0]) return;
     if (app.profile?.rebuild) $(app.element).find(".roll-profile-skill").trigger("change");
     else if (app.ammoRebuild) await app.rebuildForAmmo();
+    // what the new round's rules add is listed there
+    ItemRules.decorateRollBuilder(app, $(app.element));
   }
 
   /**
@@ -1038,6 +1076,7 @@ export default class SpecialAmmo {
     // the ammo's own rules for the attack: its Critical roll modifier and spend costs (helpers/item-rules.js)
     const result = { ammoId: ammo.id, name: ammo.name, img: ammo.img, damage, crit, qualities, note: ammo.name, ...ItemRules.ammoRecord(ammo) };
     if (profile) result.profile = { damage: profile.damage, crit: profile.crit };
+    if (isAntiVehicleRound(ammo)) result.antiVehicle = true;
     return result;
   }
 
@@ -1130,6 +1169,12 @@ export default class SpecialAmmo {
       data.flags ??= {};
       data.flags.starwarsffg ??= {};
       data.flags.starwarsffg[MARK] = true;
+    }
+    // An Anti-Vehicle round makes the attack so. One that is not takes nothing away: a Missile Tube stays Anti-Vehicle.
+    if (ammo.antiVehicle && data?.type === "weapon") {
+      if (data instanceof foundry.abstract.DataModel) data = data.toObject(false);
+      const flags = ((data.flags ??= {}).starwarsffg ??= {});
+      flags.config = { ...(flags.config ?? {}), antiVehicle: true };
     }
     return data;
   }

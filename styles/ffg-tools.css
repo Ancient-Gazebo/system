@@ -1007,6 +1007,11 @@
   font-style: italic;
   opacity: 0.75;
 }
+/* the report of a result a reroll took back (dice/check-outcome.js) */
+.ffg-outcome-undone > :not(.ffg-destiny-reroll-strip) {
+  opacity: 0.5;
+  text-decoration: line-through;
+}
 
 .ffg-bond-card {
   display: flex;

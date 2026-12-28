@@ -31,6 +31,7 @@ import SpendResults from "../helpers/spend-results.js";
 import DestinySession from "../helpers/destiny-session.js";
 import { bareQualityName } from "../helpers/weapon-qualities.js";
 import { escapeHTML, loc } from "../helpers/html.js";
+import CheckOutcome from "../dice/check-outcome.js";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
@@ -346,18 +347,19 @@ export default class ImprovisedDetonation extends HandlebarsApplicationMixin(App
     while (current && !seen.has(current.id)) {
       seen.add(current.id);
       if (current.flags?.starwarsffg?.[FLAG]) return current;
-      current = game.messages.get(current.flags?.starwarsffg?.destinyReroll?.of);
+      current = game.messages.get(current.flags?.starwarsffg?.destinyReroll?.of ?? current.flags?.starwarsffg?.outcome?.of);
     }
     return null;
   }
 
-  /** The card whose result counts: this one, or the Destiny Reroll that replaced it. */
+  /** The card whose result counts: this one, or the reroll that replaced it. */
   static latest(message) {
     const seen = new Set();
     let current = message;
-    while (current?.flags?.starwarsffg?.destinyRerolledAs && !seen.has(current.id)) {
+    const rerolled = (card) => card?.flags?.starwarsffg?.destinyRerolledAs ?? card?.flags?.starwarsffg?.outcome?.replacedBy;
+    while (rerolled(current) && !seen.has(current.id)) {
       seen.add(current.id);
-      const next = game.messages.get(current.flags.starwarsffg.destinyRerolledAs);
+      const next = game.messages.get(rerolled(current));
       if (!next) break;
       current = next;
     }
@@ -630,6 +632,8 @@ export default class ImprovisedDetonation extends HandlebarsApplicationMixin(App
 
     await DiceHelpers.displayRollDialog(sheetData, rolled.dicePool, `${game.i18n.localize("SWFFG.Rolling")} ${label}`, rolled.label, { name: label, type: "skill" }, flavor, undefined, {
       messageFlags: { [FLAG]: { actorUuid: actor.uuid, picks: { ...picks }, steps: plan.steps } },
+      // nothing to apply, but a reroll is followed to its new card
+      outcome: { type: "detonation", data: { actorUuid: actor.uuid } },
       onRolled: (message) => ImprovisedDetonation._onRolled(actor, message),
     });
   }
@@ -829,7 +833,7 @@ export default class ImprovisedDetonation extends HandlebarsApplicationMixin(App
     const origin = this.origin(message);
     if (origin) {
       // The card that replaced this one carries the button now.
-      if (message.flags?.starwarsffg?.destinyRerolledAs) return;
+      if (message.flags?.starwarsffg?.destinyRerolledAs || CheckOutcome.replaced(message)) return;
       const flag = origin.flags.starwarsffg[FLAG];
       if (flag.built) return;
       const actor = fromUuidSync(flag.actorUuid);
@@ -862,6 +866,7 @@ export default class ImprovisedDetonation extends HandlebarsApplicationMixin(App
 
   /** Keep open builders in step with their check's card. Called once, at ready. */
   static register() {
+    CheckOutcome.define("detonation", async () => {});
     Hooks.on("updateChatMessage", (message) => {
       for (const app of this.instances.values()) app._onMessageChanged(message);
     });

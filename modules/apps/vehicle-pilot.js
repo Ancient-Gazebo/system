@@ -39,6 +39,7 @@ import RangeBands from "../helpers/range-bands.js";
 import TalentReactions from "../helpers/talent-reactions.js";
 import TalentVeterans from "../helpers/talent-veterans.js";
 import TalentUpgrades from "../helpers/talent-upgrades.js";
+import CheckOutcome from "../dice/check-outcome.js";
 
 const FLAG = "vehiclePilot";
 const COUNTER = "recoveryEncounter";
@@ -357,18 +358,57 @@ export default class VehiclePilot {
       {
         ...options,
         rangeNotice: { lines: [...(options.rangeNotice?.lines ?? []), t("Notice.Advantage", { ours, theirs, difficulty: game.i18n.localize(`SWFFG.Difficulty${["Simple", "Easy", "Average", "Hard", "Daunting"][difficulty]}`) })], warnings: [] },
-        onRolled: async (_message, roll) => {
-          // the Pilot Only action is spent once the check is actually made
-          const fresh = (await fromUuid(vehicle.uuid)) ?? vehicle;
-          await this.saveState(fresh, { ...this.state(fresh), action: true });
-          if (n(roll?.ffg?.success) < 1) return this.announce(vehicle, t("Said.AdvantageFailed", { vehicle: vehicle.name, target: target.name }));
-          await applyToTargetActor(vehicle, { type: "status", status: { statusId: VEHICLE_STATUS.gainedAdvantage, rounds: 1, flags: { advantageOver: target.actor.uuid } } });
-          // Form On Me
-          for (const wing of await TalentUpgrades.wingmen(vehicle, "Form On Me", "Leadership")) await applyToTargetActor(wing.actor, { type: "status", status: { statusId: VEHICLE_STATUS.gainedAdvantage, rounds: 1, flags: { advantageOver: target.actor.uuid } } });
-          return this.announce(vehicle, t("Said.Advantage", { vehicle: vehicle.name, target: target.name }));
-        },
+        outcome: { type: "gainAdvantage", data: { actorUuid: pilot.uuid, vehicleUuid: vehicle.uuid, targetUuid: target.actor.uuid, targetName: target.name } },
+        // the Pilot Only action is spent once the check is actually made
+        onRolled: () => this._actionSpent(vehicle),
       }
     );
+  }
+
+  static async _actionSpent(vehicle) {
+    const fresh = (await fromUuid(vehicle.uuid)) ?? vehicle;
+    await this.saveState(fresh, { ...this.state(fresh), action: true });
+  }
+
+  /** What the vehicle's checks do, and do again when rerolled. Call once at ready. */
+  static register() {
+    const aboard = (apply) => async (data, ctx) => {
+      const vehicle = await fromUuid(data.vehicleUuid);
+      if (vehicle) await apply(vehicle, data, ctx);
+    };
+    CheckOutcome.define("gainAdvantage", aboard(async (vehicle, { targetUuid, targetName }, { ffg }) => {
+      if (n(ffg.success) < 1) return this.announce(vehicle, t("Said.AdvantageFailed", { vehicle: vehicle.name, target: targetName }));
+      const status = () => ({ type: "status", status: { statusId: VEHICLE_STATUS.gainedAdvantage, rounds: 1, flags: { advantageOver: targetUuid } } });
+      await applyToTargetActor(vehicle, status());
+      // Form On Me
+      for (const wing of await TalentUpgrades.wingmen(vehicle, "Form On Me", "Leadership")) await applyToTargetActor(wing.actor, status());
+      return this.announce(vehicle, t("Said.Advantage", { vehicle: vehicle.name, target: targetName }));
+    }));
+    CheckOutcome.define("damageControl", aboard((vehicle, data, { ffg }) => this._repaired(vehicle, data, n(ffg.success))));
+    CheckOutcome.define("ram", aboard((vehicle, _data, { message, roll }) => Ramming.afterRoll(vehicle, message, roll, (actor, text) => this.announce(actor, text))));
+  }
+
+  /** What a Damage Control check came to. */
+  static async _repaired(vehicle, { actorUuid, what, critId }, successes) {
+    const mechanic = await fromUuid(actorUuid);
+    if (!mechanic) return;
+    if (!successes) return this.announce(vehicle, t("Said.RepairFailed", { vehicle: vehicle.name, name: mechanic.name }));
+    if (what === "strain") {
+      // Fine Tuning (helpers/talent-veterans.js)
+      const amount = Math.min(successes + TalentVeterans.repairBonus(mechanic, "strain"), n(vehicle.system?.stats?.systemStrain?.value));
+      await this.changeStats(vehicle, { "system.stats.systemStrain.value": -amount });
+      return this.announce(vehicle, t("Said.RepairStrain", { vehicle: vehicle.name, name: mechanic.name, amount }));
+    }
+    if (what === "hull") {
+      // Solid Repairs
+      const amount = Math.min(successes + TalentVeterans.repairBonus(mechanic, "hull"), n(vehicle.system?.stats?.hullTrauma?.value));
+      await this.changeStats(vehicle, { "system.stats.hullTrauma.value": -amount });
+      return this.announce(vehicle, t("Said.RepairHull", { vehicle: vehicle.name, name: mechanic.name, amount }));
+    }
+    const crit = vehicle.items.get(critId);
+    if (!crit) return;
+    await applyToTargetActor(vehicle, { type: "heal-crit", itemIds: [crit.id] });
+    return this.announce(vehicle, t("Said.RepairCrit", { vehicle: vehicle.name, name: mechanic.name, crit: crit.name }));
   }
 
   /** The encounter a hull repair is counted in. */
@@ -444,29 +484,9 @@ export default class VehiclePilot {
       t("Flavor.DamageControl", { vehicle: vehicle.name }) + (signature ? ` ${game.i18n.localize("SWFFG.TalentAutomation.SignatureVehicle.Flavor")}` : ""),
       undefined,
       {
-        onRolled: async (_message, roll) => {
-          const successes = n(roll?.ffg?.success);
-          const fresh = (await fromUuid(vehicle.uuid)) ?? vehicle;
-          // one attempt at the hull per encounter, success or not
-          if (choice === "hull") await this.markHullDone(fresh);
-          if (!successes) return this.announce(fresh, t("Said.RepairFailed", { vehicle: fresh.name, name: mechanic.name }));
-          if (choice === "strain") {
-            // Fine Tuning (helpers/talent-veterans.js)
-            const amount = Math.min(successes + TalentVeterans.repairBonus(mechanic, "strain"), n(fresh.system?.stats?.systemStrain?.value));
-            await this.changeStats(fresh, { "system.stats.systemStrain.value": -amount });
-            return this.announce(fresh, t("Said.RepairStrain", { vehicle: fresh.name, name: mechanic.name, amount }));
-          }
-          if (choice === "hull") {
-            // Solid Repairs
-            const amount = Math.min(successes + TalentVeterans.repairBonus(mechanic, "hull"), n(fresh.system?.stats?.hullTrauma?.value));
-            await this.changeStats(fresh, { "system.stats.hullTrauma.value": -amount });
-            return this.announce(fresh, t("Said.RepairHull", { vehicle: fresh.name, name: mechanic.name, amount }));
-          }
-          if (crit) {
-            await applyToTargetActor(fresh, { type: "heal-crit", itemIds: [crit.id] });
-            return this.announce(fresh, t("Said.RepairCrit", { vehicle: fresh.name, name: mechanic.name, crit: crit.name }));
-          }
-        },
+        outcome: { type: "damageControl", data: { actorUuid: mechanic.uuid, vehicleUuid: vehicle.uuid, what: crit ? "crit" : choice, critId: crit?.id ?? null } },
+        // one attempt at the hull per encounter, success or not
+        onRolled: async () => choice === "hull" && this.markHullDone(vehicle),
       }
     );
   }
@@ -560,12 +580,9 @@ export default class VehiclePilot {
       {
         ...options,
         rangeNotice: { lines: [...(options.rangeNotice?.lines ?? []), r("Notice.Melee"), ...details.slice(0, 1)], warnings },
-        onRolled: async (message, roll) => {
-          // the pilot's action is spent once the check is actually made
-          const fresh = (await fromUuid(vehicle.uuid)) ?? vehicle;
-          await this.saveState(fresh, { ...this.state(fresh), action: true });
-          await Ramming.afterRoll(fresh, message, roll, (actor, text) => this.announce(actor, text));
-        },
+        outcome: { type: "ram", data: { actorUuid: driver.uuid, vehicleUuid: vehicle.uuid } },
+        // the pilot's action is spent once the check is actually made
+        onRolled: () => this._actionSpent(vehicle),
       }
     );
   }

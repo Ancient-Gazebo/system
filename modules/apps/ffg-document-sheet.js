@@ -607,7 +607,7 @@ export class FFGDocumentSheet extends HandlebarsApplicationMixin(DocumentSheetV2
   _getLegacyHeaderActionLabel(action, fallback) {
     switch (action) {
       case "configureSheet":
-        return "Sheet";
+        return game.i18n.localize("SWFFG.ButtonSheet");
       case "close":
         return game.i18n.localize("SWFFG.ButtonClose") || "Close";
       default:
@@ -1260,6 +1260,8 @@ export class FFGDocumentSheet extends HandlebarsApplicationMixin(DocumentSheetV2
     let resolveFlush;
     let rejectFlush;
     this._submitInFlight = new Promise((res, rej) => { resolveFlush = res; rejectFlush = rej; });
+    // the caller below gets the error; this copy of it is for a submit that joined in, if there is one
+    this._submitInFlight.catch(() => {});
 
     let iter = 0;
     try {
@@ -1379,9 +1381,7 @@ export class FFGDocumentSheet extends HandlebarsApplicationMixin(DocumentSheetV2
       this._addSourceDialog = addSource;
       // Release the lock on any close path (submit, cancel, X, Esc all fire close).
       addSource.addEventListener("close", releaseSourceLock, { once: true });
-      addSource.render({ force: true });
-      // Dialogs sometimes render behind the parent sheet; force to front next paint.
-      requestAnimationFrame(() => addSource.bringToFront?.());
+      addSource.render({ force: true }).then(() => requestAnimationFrame(() => addSource.bringToFront()));
     } else if (action === "remove") {
       const sources = foundry.utils.deepClone(this.object.system.metadata.sources);
       sources.splice(sourceIndex, 1);
@@ -1443,8 +1443,7 @@ export class FFGDocumentSheet extends HandlebarsApplicationMixin(DocumentSheetV2
       };
       this._addTagDialog = addTag;
       addTag.addEventListener("close", releaseTagLock, { once: true });
-      addTag.render({ force: true });
-      requestAnimationFrame(() => addTag.bringToFront?.());
+      addTag.render({ force: true }).then(() => requestAnimationFrame(() => addTag.bringToFront()));
     } else if (action === "remove") {
       const tags = foundry.utils.deepClone(this.object.system.metadata.tags);
       tags.splice(tagIndex, 1);
@@ -1471,7 +1470,7 @@ export class FFGDocumentSheet extends HandlebarsApplicationMixin(DocumentSheetV2
     const windowLeft = parseInt(parentPosition.left, 10);
     const windowTop = parseInt(parentPosition.top, 10);
 
-    const title = a.dataset.label ? `Editor for ${this.object.name}: ${label}` : `Editor for ${this.object.name}`;
+    const title = game.i18n.format(label ? "SWFFG.Popout.EditorField" : "SWFFG.Popout.Editor", { name: this.object.name, field: label });
 
     new PopoutEditor(this.object, {
       name: key,

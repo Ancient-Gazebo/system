@@ -14,40 +14,6 @@ export default class SignatureAbilities {
     };
   }
 
-  /** <Custom> values, ranked by how much of the record the data set's author wrote. */
-  static AUTHORED = { AddedItem: 3, CustomItem: 2, DescOnly: 1 };
-
-  /**
-   * One file per signature ability key. An export can carry two records with the same key (the
-   * stock ability and a reworked copy, or an earlier draft left behind under its old name), and the
-   * compendium keeps one entry per key, so whichever was imported last won: zip order put the stock
-   * "Fated Duel.xml" after "Fated Duel (reSpecialized) 1.0.xml", and the stock version replaced the
-   * rework. Keep the most authored record, then the newest file.
-   */
-  static async pickFiles(zip, files) {
-    const chosen = new Map();
-    for (const file of files) {
-      let key = file.name;
-      let rank = 0;
-      try {
-        const doc = ImportHelpers.stringToXml(await zip.file(file.name).async("text"));
-        key = doc.querySelector("SigAbility > Key")?.textContent?.trim() || file.name;
-        rank = SignatureAbilities.AUTHORED[doc.querySelector("SigAbility > Custom")?.textContent?.trim()] ?? 0;
-      } catch (err) {
-        CONFIG.logger.warn(`Could not read signature ability ${file.name}`, err);
-      }
-      const date = file.date?.getTime?.() ?? 0;
-      const best = chosen.get(key);
-      if (best) {
-        const replace = rank > best.rank || (rank === best.rank && date >= best.date);
-        CONFIG.logger.debug(`Signature abilities ${best.file.name} and ${file.name} share the key ${key}; importing ${replace ? file.name : best.file.name}`);
-        if (!replace) continue;
-      }
-      chosen.set(key, { file, rank, date });
-    }
-    return [...chosen.values()].map((c) => c.file);
-  }
-
   /**
    * Give each imported career exactly the signature abilities this data set assigns it. Links used
    * to be added one ability at a time and never removed, so a career kept an ability the data set
@@ -87,7 +53,7 @@ export default class SignatureAbilities {
     let items = base?.SigAbilityNodes?.SigAbilityNode;
 
     if (items?.length) {
-      const files = await SignatureAbilities.pickFiles(zip, Object.values(zip.files).filter((file) => {
+      const files = await ImportHelpers.onePerKey(zip, Object.values(zip.files).filter((file) => {
         return !file.dir && file.name.split(".").pop() === "xml" && file.name.includes("/SigAbilities/");
       }));
 

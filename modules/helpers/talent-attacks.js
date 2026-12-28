@@ -30,7 +30,7 @@
  * Apply Damage: Soft Spot, Targeted Blow, Walk the Walk and There Are More Of Us add damage to one hit for
  * a Destiny Point ({@link TalentAttacks.damageTalents}); Overkill offers the spill-over hit afterwards.
  */
-import { talentRanks } from "./talent-automation.js";
+import TalentAutomation, { talentRanks } from "./talent-automation.js";
 import TalentUses from "./talent-uses.js";
 import DestinySession from "./destiny-session.js";
 import RangeBands from "./range-bands.js";
@@ -607,12 +607,13 @@ export default class TalentAttacks {
       const roller = await this._roller(data.critType);
       const table = roller._resolveApplyTable();
       if (!table) return ui.notifications.warn(game.i18n.localize("SWFFG.ApplyCrit.NoTable"));
-      const paid = await payDestiny(target);
       const modifier = Number(data.modifier) || 0;
       const roll = await new Roll(modifier === 0 ? "1d100" : `1d100 ${modifier > 0 ? "+" : "-"} ${Math.abs(modifier)}`).evaluate();
       const second = Math.max(1, roll.total);
       const item = await roller._resolveTableCritical(table, second);
-      if (!item) return ui.notifications.warn(game.i18n.localize("SWFFG.ApplyCrit.NoTable"));
+      if (!item) return ui.notifications.warn(game.i18n.localize("SWFFG.ApplyCrit.NoItem"));
+      // paid once there is a second result to choose from
+      const paid = await payDestiny(target);
       await stampUse(target, "Survivor's Instincts", "session");
       const keepLabel = `${data.applied.name} (${total})`;
       const newLabel = this.unstoppable(target, second) ? t("CritCard.NoInjury", { total: second }) : `${item.name} (${second})`;
@@ -653,7 +654,7 @@ export default class TalentAttacks {
       const roller = await this._roller(data.critType);
       const table = roller._resolveApplyTable();
       item = table ? await roller._resolveTableCritical(table, total) : null;
-      if (!item) throw new Error(game.i18n.localize("SWFFG.ApplyCrit.NoTable"));
+      if (!item) throw new Error(game.i18n.localize("SWFFG.ApplyCrit.NoItem"));
     }
     if (!stopped && item?.name === data.applied.name) {
       lines.push(t("CritCard.Same", { crit: item.name }));

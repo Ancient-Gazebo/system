@@ -87,6 +87,8 @@ export default class CriticalRollerFFG extends FFGFormApplication {
     classes: ["starwarsffg", "ffg-critical-roller"],
     window: {
       resizable: true,
+      // the template's own <form> is dropped (a `root` part), its class with it
+      contentClasses: ["ffg-critical-roller-form"],
     },
     position: {
       width: 420,
@@ -391,7 +393,7 @@ export default class CriticalRollerFFG extends FFGFormApplication {
       const total = Math.max(1, roll.total);
       const critical = await this._resolveTableCritical(table, total);
       if (!critical) {
-        ui.notifications.warn(game.i18n.localize("SWFFG.ApplyCrit.NoTable"));
+        ui.notifications.warn(game.i18n.localize("SWFFG.ApplyCrit.NoItem"));
         return;
       }
       results.push({ roll, die, total, critical });
@@ -425,10 +427,6 @@ export default class CriticalRollerFFG extends FFGFormApplication {
   }
 
   /**
-   * Match a (possibly modified) d100 total to a critical in the pool.
-   * Over the top of the table -> most severe entry; below the table -> least severe.
-   */
-  /**
    * Whether the target's Unstoppable keeps this result off it (Talent Automation, helpers/talent-attacks.js);
    * says so in chat when it does.
    * @returns {Promise<boolean>}
@@ -448,6 +446,10 @@ export default class CriticalRollerFFG extends FFGFormApplication {
     }
   }
 
+  /**
+   * Match a (possibly modified) d100 total to a critical in the pool.
+   * Over the top of the table -> most severe entry; below the table -> least severe.
+   */
   static resolveCritical(pool, total) {
     let match = pool.find((i) => total >= (i.system.min ?? 0) && total <= (i.system.max ?? 0));
     if (match) return match;

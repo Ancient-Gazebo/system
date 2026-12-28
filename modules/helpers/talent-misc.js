@@ -612,7 +612,8 @@ export default class TalentMisc {
       };
     }
     if (!this.enabled) return;
-    Hooks.on("createItem", (item) => {
+    Hooks.on("createItem", (item, options) => {
+      if (options?.ffgOutcomeUndo) return;
       this._onCrit(item).catch((err) => CONFIG.logger?.warn?.("Talents after a Critical Injury failed", err));
     });
     // both on the client that moves the token: who it was engaged with, then who it newly is

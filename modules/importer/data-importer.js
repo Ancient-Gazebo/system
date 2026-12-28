@@ -18,7 +18,7 @@ export default class DataImporter extends HandlebarsApplicationMixin(Application
       closeOnSubmit: false
     },
     window: {
-      title: "Data Importer",
+      title: "SWFFG.Importer.Data.Title",
       contentClasses: ["standard-form"]
     },
     actions: {
@@ -82,7 +82,7 @@ export default class DataImporter extends HandlebarsApplicationMixin(Application
     // Add debug log option to window header
     const debugSpan = document.createElement("span");
     debugSpan.className = "debug";
-    debugSpan.innerHTML = `<label><input type="checkbox" /> Generate Log</label>`;
+    debugSpan.innerHTML = `<label><input type="checkbox" /> ${game.i18n.localize("SWFFG.Importer.GenerateLog")}</label>`;
     const headerCloseButton = this.element?.querySelector("#data-importer header button[data-action=close]");
     if (headerCloseButton && headerCloseButton.parentNode) {
       headerCloseButton.parentNode.insertBefore(debugSpan, headerCloseButton);
@@ -301,6 +301,11 @@ export default class DataImporter extends HandlebarsApplicationMixin(Application
         this._importLogger(`Done importing phase ${cur_phase}!`);
       }
       this._importLogger("Done with import!");
+    } catch (err) {
+      CONFIG.logger.error("The import stopped partway", err);
+      ui.notifications.error(game.i18n.localize("SWFFG.Notifications.Import.Failed"), { permanent: true });
+      if (startImport !== null) startImport.disabled = false;
+      return;
     } finally {
       this._importLogger(`Import run: ${JSON.stringify(ImportRun.counts)}`);
       await ImportRun.finish();
@@ -406,7 +411,7 @@ export default class DataImporter extends HandlebarsApplicationMixin(Application
       itemmodifier: ["world.oggdudearmormods", "world.oggdudeweaponmods", "world.oggdudegenericmods", "world.oggdudevehiclemods"],
       itemattachment: ["world.oggdudearmorattachments", "world.oggdudeweaponattachments", "world.oggdudegenericattachments", "world.oggdudevehicleattachments"],
       motivation: ["world.oggdudemotivations"],
-      obligation: ["world.oggdudeobligation"],
+      obligation: ["world.oggdudeobligations"],
       signatureability: ["world.oggdudesignatureabilities"],
       skills: ["world.oggdudeskilldescriptions"],
       specialization: ["world.oggdudespecializations"],

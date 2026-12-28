@@ -12,13 +12,16 @@
  *    owner (Top-Heavy armour: Knockdown costs 1 less against the wearer; a Knuckle Guard: Disarm costs 1 more).
  *  - `flags.starwarsffg.fallReduction` ({ damage, strain }) on an equipped item: less from a fall (helpers/hazards.js).
  *
+ *  - `flags.starwarsffg.config.smallTargetSetback` (a weapon's Sheet Option) on a weapon, or on the ammo loaded in it:
+ *    setback dice against a target of silhouette 1 or smaller (an FC1's anti-vehicle rounds: Inaccurate 3).
+ *
  * An advantage cost never falls below 1, and the triumph alternative is left as it is. Ammo's flags reach the attack
  * through the roll's `specialAmmo` record (integrations/special-ammo.js forRoll: `critRoll`, `spendCosts`).
  */
 
 import TalentUses from "./talent-uses.js";
 import RangeBands from "./range-bands.js";
-import AttackModifiers, { CONCEALED } from "./attack-modifiers.js";
+import AttackModifiers, { CONCEALED, silhouetteOf } from "./attack-modifiers.js";
 import { NEXT_CHECK, STATUS, findStatusEffect, statusLabel, strainTrack } from "./status-effects.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { currentCombatant } from "./combat-turns.js";
@@ -29,6 +32,7 @@ import { talentRanks } from "./talent-automation.js";
 import GearRules from "./gear-rules.js";
 import Traits from "./traits.js";
 import Holsters from "./holsters.js";
+import CheckOutcome from "../dice/check-outcome.js";
 
 const int = (v) => Math.trunc(Number(v)) || 0;
 const flagsOf = (item) => item?.flags?.starwarsffg ?? {};
@@ -269,6 +273,16 @@ export default class ItemRules {
     return out;
   }
 
+  /** The setback a weapon or a round has against small targets. */
+  static smallTargetSetback(item) {
+    return Math.max(0, int(flagsOf(item).config?.smallTargetSetback));
+  }
+
+  /** @returns {boolean} whether a target is silhouette 1 or smaller */
+  static isSmall(target) {
+    return Boolean(target?.actor) && silhouetteOf(target.actor, target) <= 1;
+  }
+
   /** Whether a token is the target's "first" target for this roll: the user's first target on the scene. */
   static _target(token) {
     return Array.from(game.user?.targets ?? []).find((t) => t?.actor && t !== token && t.document?.parent?.id === canvas?.scene?.id) ?? null;
@@ -346,6 +360,15 @@ export default class ItemRules {
         return false;
       };
       for (const s of flagsOf(live).attackSituations ?? []) if (test(s.when)) add(s.pool, `${live.name}: ${s.label ?? s.when}`);
+      // the weapon's setback against small targets, or its loaded round's where that is more. Through game.ffg: special ammo
+      // imports this file. The size of a target needs no token of the shooter's, unlike the ranges above
+      const aimed = target ?? this._target(null);
+      if (aimed?.actor !== actor && this.isSmall(aimed)) {
+        const source = [game.ffg?.SpecialAmmo?.loaded(live), live].filter(Boolean)
+          .reduce((best, one) => (this.smallTargetSetback(one) > this.smallTargetSetback(best) ? one : best));
+        const count = this.smallTargetSetback(source);
+        if (count) add({ setback: count }, game.i18n.format("SWFFG.ItemRules.SmallTarget", { item: source.name, count, name: aimed.name }));
+      }
       // Defective Self-Preservation Routines: a boost on combat checks against the droid
       if (tActor && int(flagsOf(tActor).incomingBoost)) add({ boost: flagsOf(tActor).incomingBoost }, game.i18n.format("SWFFG.ItemRules.IncomingBoost", { name: target.name }));
       for (const it of tActor?.items ?? []) {
@@ -490,6 +513,10 @@ export default class ItemRules {
     return applyToTargetActor(actor, { type: "damage", path: `system.stats.${track}.value`, delta: amount, floor: true });
   }
 
+  static async _say(actor, message, lines) {
+    if (lines.length) await ChatMessage.create({ speaker: message?.speaker ?? ChatMessage.getSpeaker({ actor }), whisper: message?.whisper?.map((user) => user?.id ?? user) ?? [], content: `<div class="ffg-item-rules-card">${lines.map((l) => `<p>${escapeHTML(l)}</p>`).join("")}</div>` });
+  }
+
   /**
    * The roll is made: first checks used up, and the weapon's rules on its wielder (Jarring's miss, Hot Grip's repeat firing,
    * Back-Blast on everyone engaged).
@@ -508,7 +535,7 @@ export default class ItemRules {
       if (hit.entry.next) await applyToTargetActor(actor, { type: "next-check", kind: hit.entry.next, amount: int(hit.entry.nextAmount) || 1 });
       if (hit.entry.next) lines.push(this._nextLine(hit, actor));
     }
-    const say = () => lines.length && ChatMessage.create({ speaker: message?.speaker ?? ChatMessage.getSpeaker({ actor }), whisper: message?.whisper?.map((user) => user?.id ?? user) ?? [], content: `<div class="ffg-item-rules-card">${lines.map((l) => `<p>${escapeHTML(l)}</p>`).join("")}</div>` });
+    const say = () => this._say(actor, message, lines);
     for (const hit of used) {
       if (!hit.owner?.isOwner) continue;
       if (!hit.period && hit.entry.scope !== "next") continue;
@@ -527,13 +554,7 @@ export default class ItemRules {
     if (mode?.selfDamage && weapon) await ItemDamage.damage(weapon, int(mode.selfDamage));
     lines.push(...(await GearRules.modeUsed(actor, weapon, mode)));
     const rules = flagsOf(weapon ?? rolled).damageRules ?? {};
-    const ffg = roll?.ffg ?? {};
-    // net already: a Triumph's success and a Despair's failure are counted in it
-    const hit = int(ffg.success) > 0;
-    if (rules.jarring && !hit) {
-      await this.strain(actor, 1);
-      lines.push(game.i18n.format("SWFFG.ItemRules.Jarring", { name: actor.name, item: weapon?.name ?? rolled.name }));
-    }
+    if (rules.jarring) await CheckOutcome.settle(message, "jarring", { actorUuid: actor.uuid, weapon: weapon?.name ?? rolled.name });
     const combat = game.combat?.started ? game.combat : null;
     if (rules.hotGrip && combat && weapon?.isOwner) {
       const last = flagsOf(weapon).lastFired;
@@ -753,6 +774,14 @@ export default class ItemRules {
 
   /** Momentum's "the turn after a move maneuver": a token that moves on its own turn records the round. */
   static register() {
+    // Jarring: strain on a miss
+    CheckOutcome.define("jarring", async ({ actorUuid, weapon }, { message, ffg }) => {
+      const actor = await fromUuid(actorUuid);
+      // net already: a Triumph's success and a Despair's failure are counted in it
+      if (!actor || int(ffg.success) > 0) return;
+      await this.strain(actor, 1);
+      await this._say(actor, message, [game.i18n.format("SWFFG.ItemRules.Jarring", { name: actor.name, item: weapon })]);
+    });
     Hooks.on("updateToken", (doc, change, _options, userId) => {
       if (userId !== game.user.id || (!("x" in change) && !("y" in change))) return;
       const combat = game.combat?.started ? game.combat : null;

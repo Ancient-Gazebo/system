@@ -103,7 +103,12 @@ import CareerPowers from "./helpers/career-powers.js";
 import SpeciesChoices from "./helpers/species-choices.js";
 import AttachmentFit from "./helpers/attachment-fit.js";
 import CompetitiveCheck from "./helpers/competitive-check.js";
-import { buildReroll, carriedFlags } from "./dice/reroll.js";
+import { buildReroll, rerollFlags } from "./dice/reroll.js";
+import CheckOutcome from "./dice/check-outcome.js";
+import TalentOptions from "./helpers/talent-options.js";
+import VehiclePilot from "./apps/vehicle-pilot.js";
+import CrewActions from "./helpers/crew-actions.js";
+import LongRecovery from "./helpers/long-recovery.js";
 import { registerCombatCarousel, registerCombatCarouselSettings } from "./apps/combat-carousel.js";
 import { registerDefenseSkillSettings } from "./settings/defense-skills-settings.js";
 import { registerStatusExpiry } from "./helpers/status-effects.js";
@@ -308,6 +313,9 @@ Hooks.once("init", async function () {
     // {kind: "fire", rating: 4})`, `game.ffg.ForceDuel.start()` (two tokens selected or targeted).
     FearCheck,
     Hazards,
+    // checks that apply their own result, taken back and applied anew on a reroll: modules name theirs with
+    // `game.ffg.CheckOutcome.define(type, fn)` and open the roll dialog with `outcome: {type, data}` (Crafting Helper).
+    CheckOutcome,
     ForceDuel,
     // `game.ffg.NpcGenerator.open()` opens the minion / rival / nemesis builder.
     NpcGenerator,
@@ -412,7 +420,6 @@ Hooks.once("init", async function () {
     config: true,
     default: false,
     type: Boolean,
-    onChange: this.debouncedReload,
   });
 
   game.settings.register("starwarsffg", "confirmItemDelete", {
@@ -619,9 +626,9 @@ Hooks.once("init", async function () {
     default: "combatant_only",
     type: String,
     choices: {
-      combatant_only: "Combatant Only",
-      last_slot: "Last Slot",
-      prompt: "Prompt",
+      combatant_only: game.i18n.localize("SWFFG.Settings.RemoveCombatantAction.CombatantOnly"),
+      last_slot: game.i18n.localize("SWFFG.Settings.RemoveCombatantAction.LastSlot"),
+      prompt: game.i18n.localize("SWFFG.Settings.RemoveCombatantAction.Prompt"),
     },
   });
 
@@ -700,9 +707,9 @@ Hooks.once("init", async function () {
     default: "GM",
     type: String,
     choices: {
-      GM: "GM Only",
-      All: "All Players",
-      None: "None",
+      GM: game.i18n.localize("SWFFG.Settings.Simulate.GM"),
+      All: game.i18n.localize("SWFFG.Settings.Simulate.All"),
+      None: game.i18n.localize("SWFFG.Settings.Simulate.None"),
     },
   });
   game.settings.register("starwarsffg", "rollSimulation", {
@@ -750,11 +757,7 @@ Hooks.once("init", async function () {
       formula: formula,
       decimals: 2,
     };
-    if (canvas) {
-      if (canvas?.groupmanager?.window) {
-        canvas.groupmanager.window.render(true);
-      }
-    }
+    foundry.applications.instances.get("group-manager")?.render();
   }
 
   async function gameSkillsList() {
@@ -838,7 +841,8 @@ Hooks.once("init", async function () {
       console.error(err);
     }
 
-    Hooks.on("createActor", (actor) => {
+    Hooks.on("createActor", (actor, _options, userId) => {
+      if (userId !== game.user.id) return;
       if (actor.type !== "vehicle" && actor.type !== "homestead") {
         if (CONFIG.FFG?.alternateskilllists?.length) {
           let skilllist = game.settings.get("starwarsffg", "skilltheme");
@@ -847,12 +851,13 @@ Hooks.once("init", async function () {
             CONFIG.logger.log(`Applying skill theme ${skilllist} to actor`);
 
             if (!actor?.flags?.starwarsffg?.hasOwnProperty('ffgimportid') && JSON.stringify(Object.keys(skills.skills).sort()) !== JSON.stringify(Object.keys(actor.system.skills).sort())) {
-              // only apply the skills if it wasn't an imported actor and the skills loaded are not the same
-              actor.update({
-                system: {
-                  skills: skills.skills,
-                },
-              });
+              // only apply the skills if it wasn't an imported actor and the skills loaded are not the same;
+              // never over those it already has: a copy of an actor with a custom skill lost all its ranks
+              const own = actor._source.system.skills ?? {};
+              const missing = Object.fromEntries(Object.entries(skills.skills).filter(([key]) => !(key in own)));
+              if (Object.keys(missing).length) {
+                actor.update({ system: { skills: missing } }).catch((err) => CONFIG.logger.warn(err));
+              }
             }
           } catch (err) {
             CONFIG.logger.warn(err);
@@ -1668,9 +1673,9 @@ Hooks.on("renderCompendiumDirectory", (app, html, data) => {
     let div;
     div = document.createElement("div");
     div.className = "og-character-import";
-    div.innerHTML = `<hr><h4>Importers</h4>
-    <button class="og-character" style="width:100%;margin-bottom:4px;">OggDude Dataset Importer</button>
-    <button class="swa-character" style="width:100%;">Adversaries Dataset Importer</button>`;
+    div.innerHTML = `<hr><h4>${game.i18n.localize("SWFFG.Importer.Heading")}</h4>
+    <button class="og-character" style="width:100%;margin-bottom:4px;">${game.i18n.localize("SWFFG.Importer.Data.Button")}</button>
+    <button class="swa-character" style="width:100%;">${game.i18n.localize("SWFFG.Importer.Adversaries.Title")}</button>`;
     html.querySelector(".directory-footer")?.appendChild(div);
     // add event handlers with addEventListener()
     div.querySelector(".og-character")?.addEventListener("click", (event) => {
@@ -1738,6 +1743,7 @@ Hooks.on("renderChatMessageHTML", async (app, html, messageData) => {
     SignatureAbilities.bindChatMessage(app, html);
     TalentCards.bindChatMessage(app, html);
     WeaponTiming.bindChatMessage(app, html?.[0] ?? html);
+    CheckOutcome.bindChatMessage(app, html);
   } catch (err) {
     CONFIG.logger.warn("Failed to decorate a chat message with the table tools", err);
   }
@@ -1797,16 +1803,18 @@ async function rerollMessage(li, { escalate = false } = {}) {
   }
 
   const tag = game.i18n.localize(escalate ? "SWFFG.ChatEscalate" : "SWFFG.ChatReroll");
-  await reroll.toMessage(
+  const created = await reroll.toMessage(
     {
       user: game.user.id,
       speaker: message.speaker,
       flavor: message.flavor ? `${message.flavor} (${tag})` : tag,
       // the attack and talent details of the card it rerolls (dice/reroll.js)
-      flags: { starwarsffg: carriedFlags(message) },
+      flags: { starwarsffg: rerollFlags(message) },
     },
     { rollMode }
   );
+  // a check that applied its own result takes it back and applies this one
+  await CheckOutcome.replay(message, created);
 }
 
 Hooks.on("getChatMessageContextOptions", (application, options) => {
@@ -1852,6 +1860,7 @@ Hooks.once("ready", async () => {
 
   // Forward Apply Damage / Apply Crit writes from non-owning players to the GM.
   registerGMBridge();
+  CheckOutcome.register();
 
   // Log adversary-roll diagnostics forwarded from players on the GM machine.
   RollBuilderFFG.registerRollLogBridge();
@@ -1862,7 +1871,13 @@ Hooks.once("ready", async () => {
 
   // NOTE: the "currentVersion" will be updated in handleUpdate, preventing the code below from running in the future
   // this is intended to encourage migrating code to this file to clean up the main file
-  await handleUpdate();
+  // a migration that fails must not take the rest of the start-up with it; it is tried again at the next start
+  try {
+    await handleUpdate();
+  } catch (err) {
+    console.error("Star Wars FFG | Updating the world to this version failed", err);
+    ui.notifications.error(game.i18n.localize("SWFFG.Migrate.Failed"), { permanent: true });
+  }
 
   // This build ships under its own system id so it can be installed beside the
   // stable system, which means a world duplicated from that system keeps all of
@@ -2106,27 +2121,6 @@ Hooks.once("ready", async () => {
     }
   }
 
-  // enable functional testing
-  if (game.user.isGM && window.location.href.includes("localhost") && game?.data?.system?.data?.test) {
-    const command = `
-      const testing = import('/systems/starwarsffg/tests/ffg-tests.js').then((mod) => {
-      const tester = new mod.default();
-      tester.render(true);
-    });
-    `;
-
-    const macro = {
-      name: "Functional Testing",
-      type: "script",
-      command: command,
-    };
-
-    const macroExists = game.macros.entities.find((m) => m.name === macro.name);
-    if (!macroExists) {
-      Macro.create(macro);
-    }
-  }
-
   // Wait to register hotbar drop hook on ready so that modules could register earlier if they want to
   Hooks.on("hotbarDrop", (bar, data, slot) => {
     // answered synchronously (see handlesHotbarDrop); the macro itself is built without awaiting
@@ -2134,16 +2128,11 @@ Hooks.once("ready", async () => {
     createFFGMacro(bar, data, slot);
     return false;
   });
-  Hooks.on("createMacro", async function (...args) {
-    args[0] = await updateMacro(args[0]);
-    return args;
+  Hooks.on("createMacro", (macro, _options, userId) => {
+    if (userId === game.user.id) updateMacro(macro).catch((err) => CONFIG.logger.warn("Unable to set the macro's picture", err));
   });
 
   CareerPowers.registerHooks();
-
-  Hooks.on("closeItemSheetFFG", (item) => {
-    Hooks.call(`closeAssociatedTalent_${item.object._id}`, item);
-  });
 
   Hooks.on("createItem", async (item, options, userId) => {
     if (userId != game.user.id) return
@@ -2168,7 +2157,7 @@ Hooks.once("ready", async () => {
               name: abilityData.name,
               type: "ability",
               system: {
-                description: abilityData.system.description,
+                description: abilityData.system?.description ?? "",
               },
               // which species granted it, so removing the species removes it (a flag: the ability
               // model has no system.fromSpecies, and a value there was pruned on create)
@@ -2391,6 +2380,11 @@ Hooks.once("ready", async () => {
   RangeBands.register();
   ForcePoints.register();
   FearCheck.register();
+  StrainRecovery.register();
+  Medicine.register();
+  LongRecovery.register();
+  CrewActions.register();
+  VehiclePilot.register();
   IonRules.register();
   Hazards.register();
   TalentUses.register();
@@ -2402,6 +2396,7 @@ Hooks.once("ready", async () => {
   Ingenuity.register();
   TalentAutomation.register();
   TalentCombat.register();
+  TalentOptions.register();
   TalentAttacks.register(TalentAutomation.enabled);
   TalentActions.register();
   TalentReactions.register();
@@ -2437,18 +2432,21 @@ Hooks.once("ready", async () => {
 
     game.socket.on("system.starwarsffg", async (...args) => {
       const event_type = args[0].event;
-      if (game.user.id === game.users.activeGM?.id) {
-        if (event_type === "combat") {
+      if (event_type === "combat") {
+        if (game.user.id === game.users.activeGM?.id) {
           CONFIG.logger.debug("Processing combat event from player");
           const data = args[0]?.data;
           CONFIG.logger.debug(`Received data: ${data.combatId}, ${data.round}, ${data.slot}, ${data.combatantId}`);
           const combat = game.combats.get(data.combatId);
+          // two players may press the same slot: the first to arrive has it
+          if (!combat || combat.getSlotClaims(data.round, data.slot) !== undefined) return;
           await combat.claimSlot(data.round, data.slot, data.combatantId);
         }
       } else if (event_type === "trackerRender") {
         CONFIG.logger.debug("Received combat tracker rerender request");
         const incomingCombatID = args[0].combatId;
         const incomingCombat = game.combats.get(incomingCombatID);
+        if (!incomingCombat) return;
         incomingCombat.debounceRender();
         incomingCombat.setupTurns();
       }
@@ -2863,10 +2861,10 @@ export function itemPillHover(event) {
     const rarity = li.data("rarity");
     const price = li.data("price");
     if (price) {
-      desc = `<span class="statt" title="Price"><i class="fa-solid fa-dollar-sign"></i>${price}</span>${desc}`
+      desc = `<span class="statt" title="${game.i18n.localize("SWFFG.ItemsPrice")}"><i class="fa-solid fa-dollar-sign"></i>${price}</span>${desc}`
     }
     if (rarity) {
-      desc = `<span class="stat stat-right" title="Rarity"><i class="fa-solid fa-magnifying-glass"></i>${rarity}</span>${desc}`
+      desc = `<span class="stat stat-right" title="${game.i18n.localize("SWFFG.ItemsRarity")}"><i class="fa-solid fa-magnifying-glass"></i>${rarity}</span>${desc}`
     }
 
     // if the item has embedded mods, pull the data and add it to the description
@@ -2880,12 +2878,12 @@ export function itemPillHover(event) {
       CONFIG.logger.debug(modNames);
       CONFIG.logger.debug(modDescs);
       CONFIG.logger.debug(modActives);
-      let newDesc = `<hr><b>Mods</b>:<br>`;
+      let newDesc = `<hr><b>${game.i18n.localize("SWFFG.ItemMods")}</b>:<br>`;
       for (let i = 0; i < modNames.length - 1; i++) {
         if (modActives[i] === "true") {
-          modNames[i] = `<i class="fa-solid fa-user-check" title="Installed"></i>&nbsp;${modNames[i]}`;
+          modNames[i] = `<i class="fa-solid fa-user-check" title="${game.i18n.localize("SWFFG.Installed")}"></i>&nbsp;${modNames[i]}`;
         } else {
-          modNames[i] = `<i class="fa-solid fa-user-xmark" title="Not Installed"></i>&nbsp;${modNames[i]}`;
+          modNames[i] = `<i class="fa-solid fa-user-xmark" title="${game.i18n.localize("SWFFG.NotInstalled")}"></i>&nbsp;${modNames[i]}`;
         }
         newDesc += `<u>${modNames[i]}</u>:&nbsp;${modDescs[i]}<br>`;
       }
@@ -2893,10 +2891,10 @@ export function itemPillHover(event) {
     }
   }
   if (itemRanks > 0) {
-    descRanks = `${itemRanks} ranks`;
+    descRanks = game.i18n.format("SWFFG.RanksCount", { ranks: itemRanks });
   } else {
     if (!["specialization", "signatureAbility", "itemattachment"].includes(itemType)) {
-      descRanks = "Not ranked";
+      descRanks = game.i18n.localize("SWFFG.Items.Popout.Label.NotRanked");
     }
   }
   let embeddedContent = `

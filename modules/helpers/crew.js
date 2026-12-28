@@ -33,6 +33,11 @@ export async function register_crew(...args) {
     } else {
         drag_actor = game.actors.get(args[2].id);
     }
+    if (!drag_actor) {
+      // straight out of a compendium: a crew member has to be an actor of this world
+      ui.notifications.warn(game.i18n.localize("SWFFG.Crew.Actor.NotInWorld"));
+      return args;
+    }
     if (drag_actor.type === 'vehicle') {
       CONFIG.logger.debug("Not registering crew as item is a vehicle");
       return args;
@@ -49,9 +54,11 @@ export async function register_crew(...args) {
  * @param crew_member actor ID of the crew being changed
  * @param crew_role role of the crew to remove
  */
-export function deregister_crew(vehicle_actor, crew_member, crew_role) {
+export async function deregister_crew(vehicle_actor, crew_member, crew_role) {
     CONFIG.logger.debug("Got deregister crew request");
-    const flag_data = vehicle_actor.getFlag('starwarsffg', 'crew');
+    // a sheet clears out deleted crew as it renders, for whoever is looking at it
+    if (!vehicle_actor.isOwner) return;
+    const flag_data = vehicle_actor.getFlag('starwarsffg', 'crew') ?? [];
     let new_flag_data = [];
 
     for (let i = 0; i < flag_data.length; i++) {
@@ -67,9 +74,9 @@ export function deregister_crew(vehicle_actor, crew_member, crew_role) {
     CONFIG.logger.debug("Final updated flag data: ", new_flag_data);
     if (new_flag_data.length === 0) {
       // the last crew member was removed, delete the data
-      vehicle_actor.unsetFlag('starwarsffg', 'crew');
+      await vehicle_actor.unsetFlag('starwarsffg', 'crew');
     } else {
-      vehicle_actor.setFlag('starwarsffg', 'crew', new_flag_data);
+      await vehicle_actor.setFlag('starwarsffg', 'crew', new_flag_data);
     }
 }
 
@@ -108,7 +115,7 @@ export async function updateRoles(vehicle_actor, crew_member_id, new_crew_roles)
 
   CONFIG.logger.debug("Final updated flag data: ", new_flag_data);
   // set the updated flag data
-  vehicle_actor.setFlag('starwarsffg', 'crew', new_flag_data);
+  await vehicle_actor.setFlag('starwarsffg', 'crew', new_flag_data);
 }
 
 /**
@@ -244,17 +251,13 @@ export async function handlePilotCheck(vehicle, pilot_id) {
       "name": vehicle.name,
       "img": vehicle.img,
       "crew_card": true,
-      "role": "Pilot",
+      "role": game.i18n.localize("SWFFG.CrewPilot"),
     }
   };
 
-  // determine if the vehicle is land or space
-  let skill;
-  if (vehicle?.system?.spaceShip) {
-    skill = "Piloting: Space";
-  } else {
-    skill = "Piloting: Planetary";
-  }
+  // the skill the pool was built from, as the pilot's own list names it
+  const key = pilotSkillKey(vehicle, crewSheet?.actor);
+  const skill = game.i18n.localize(crewSheet?.actor.system.skills?.[key]?.label ?? key);
 
   // open the roll dialog (skill name is already localized)
   await DiceHelpers.displayRollDialog(
@@ -292,7 +295,7 @@ export async function selectRoles(vehicle, crew_member_id) {
     buttons: [
       {
         action: "confirm",
-        label: "Update Roles",
+        label: game.i18n.localize("SWFFG.Crew.Role.Update"),
         default: true,
         callback: async (event, button, dialog) => {
           const select = dialog.element.querySelector('[name="select-many-things"]');

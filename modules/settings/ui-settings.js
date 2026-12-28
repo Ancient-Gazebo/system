@@ -58,11 +58,11 @@ class ffgSettings extends FFGFormApplication {
         s.name = game.i18n.localize(s.name);
         s.hint = game.i18n.localize(s.hint);
         s.value = game.settings.get(s.namespace, s.key);
-        s.type = setting.type instanceof Function ? setting.type.name : "String";
+        s.type = setting[1].type instanceof Function ? setting[1].type.name : "String";
         s.isCheckbox = setting[1].type === Boolean;
         s.isSelect = s.choices !== undefined;
         s.isRange = setting[1].type === Number && s.range;
-        s.isFilePicker = setting.valueType === "FilePicker";
+        s.isFilePicker = setting[1].valueType === "FilePicker";
         includeSettings.push(s);
       }
     }

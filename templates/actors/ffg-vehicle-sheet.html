@@ -60,7 +60,7 @@
           <div class="characteristic-item flex-group-center">
             <div class="characteristic">
               <div class="characteristic-value">
-                <input type="text" name="data.stats.silhouette.value" value="{{data.stats.silhouette.value}}" data-dtype="Number" maxlength="2" type="text" pattern="^(10|[0-9])$" />
+                <input type="text" name="data.stats.silhouette.value" value="{{data.stats.silhouette.value}}" data-dtype="Number" maxlength="2" pattern="^(10|[0-9])$" />
               </div>
             </div>
             <div class="characteristic-label">
@@ -168,7 +168,7 @@
         {{> "systems/starwarsffg/templates/parts/shared/ffg-block.html" (object blocktype="single" title="SWFFG.VehicleNavicomputer" type="Boolean" name="data.stats.navicomputer.value" value=data.stats.navicomputer.value)}}
 
         {{!-- Vehicle type box --}}
-        {{> "systems/starwarsffg/templates/parts/shared/ffg-block.html" (object blocktype="single" title="Space Vehicle" type="Boolean" name="data.spaceShip" value=data.spaceShip)}}
+        {{> "systems/starwarsffg/templates/parts/shared/ffg-block.html" (object blocktype="single" title="SWFFG.VehicleIsSpace" type="Boolean" name="data.spaceShip" value=data.spaceShip)}}
 
         {{!-- Minion group box: run this vehicle as a formation under the minion rules --}}
         {{> "systems/starwarsffg/templates/parts/shared/ffg-block.html" (object blocktype="single" title="SWFFG.VehicleGroup.Toggle" type="Boolean" name="data.group.enabled" value=data.group.enabled)}}

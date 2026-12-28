@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `6.0.29`, compatibility minimum 14 /
+(`system.json`: id `starwarsffg`, version `6.0.30`, compatibility minimum 14 /
 verified `"14.371"` — **V14 only**; V13 support was dropped in 5.0.27). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -78,6 +78,8 @@ on purpose — they are not build output to be regenerated.
     Whether a weapon may fire is `SpecialAmmo.problem` (`refuse` before opening a dialog: it lets one open while other ammo
     could be picked; `refuseRoll` at the Roll button), never `WeaponAmmo.isEmpty` alone. `runDry` (threat / despair) stamps
     `flags.starwarsffg.outOfAmmo` `{period, ammo}` with TalentUses' encounter period.
+    A round's own rules (6.0.30, type `flechette`): `helpers/anti-vehicle.js` says what is Anti-Vehicle (the round's rides the record as
+    `antiVehicle`), `config.smallTargetSetback` is read by `ItemRules.extras` from the weapon or its round, and `mismatch` is the dialog's hint.
     Mixed Load (6.0.17, `special-ammo.mixed` + `loads`): several kinds in one weapon, capped by its Limited Ammo. Read it through
     `loadout`, never `loads`; `roundsLeft(ammo, weapon)` is then what is IN the weapon and `carriedRounds` what is carried. Loading only
     reserves: the module calls `spendLoaded` BEFORE it takes the round off the stack (after it, the count is already cut to the stack).
@@ -136,7 +138,7 @@ on purpose — they are not build output to be regenerated.
     and damages nothing until it is answered. The active GM carries answers out (query `starwarsffg.sunderAnswer`); the rising price is
     `flags.starwarsffg.sunderResist` `{period, count}`. Other small house rules: `CRIT_ACTIVATION_MAX` (weapon-qualities.js), `helpers/flashback.js`
     (Character Pilot button), Precision Strike's `precisionStrikes` record and `ApplyCrit.critReduction`, `rhetoricPeriod` (talent-tactics.js), and
-    Anti-Vehicle weapons (`isAntiVehicle` / `scaleHit` in apply-damage.js: go through `scaleHit`, never multiply by the scale yourself).
+    Anti-Vehicle weapons (`isAntiVehicle` in anti-vehicle.js, `scaleHit` in apply-damage.js: go through `scaleHit`, never multiply by the scale yourself).
   - `helpers/last-stand.js` (house rule, `enableLastStand`): a PC going past the wound threshold gets a card (Go Down / Surrender /
     Sacrifice). The crossing is told by the `ffgWoundsBefore` update option its preUpdateActor hook adds; an update that undoes a
     hit passes `ffgNotDown`, one that adds a bonus to the going-down Critical `ffgDownBonus`. Anything that offers its own Critical
@@ -499,7 +501,7 @@ on purpose — they are not build output to be regenerated.
     `helpers/destiny-session.js` (paying from the pool, per-session counts and
     their reset), and every reroll is rebuilt by `dice/reroll.js`. A reroll is a NEW card: every path that
     posts one (chat Reroll / Escalate, Destiny Reroll, Talent Reroll, Caretaker, Overpowered's Free Attack)
-    copies the old card's attack and talent flags with `carriedFlags(message)` (`CARRIED_FLAGS`); a new
+    copies the old card's attack and talent flags with `carriedFlags(message)` (`CARRIED_FLAGS`; a reroll takes `rerollFlags`, which adds the old card's id); a new
     card flag that card buttons read belongs in that list unless it is the old card's alone. Their styles
     are in `styles/ffg-tools.css`.
 - `templates/` — Handlebars (`.html`) templates for sheets, chat, dialogs.
@@ -594,6 +596,15 @@ npx eslint modules
   without it. Prefer a targeted DOM update for hot paths (see
   `ActorSheetFFG.computeVitalTrack` / `_paintVitalTrack`, shared with `getData`
   so the two cannot drift).
+- **A check that applies its own result goes through `CheckOutcome`** (`dice/check-outcome.js`, 6.0.30), so that a reroll can take
+  the result back and apply the new one. Define the kind once in the helper's `register()` (`CheckOutcome.define(type, fn(data, ctx))`), and
+  open the dialog with `outcome: {type, data}` (plain data, uuids for documents). Never apply a result in `onRolled`: only what the roll
+  COSTS belongs there, or in `ctx.once(key, fn)`. What the function writes is recorded by itself on the card (`flags.starwarsffg.outcome`), forwarded
+  gm-bridge ops included; buttons that apply more of a result later wrap it in `CheckOutcome.extend(messageId, fn)`. The undo writes carry the
+  option `ffgOutcomeUndo`: a hook that reacts to wounds, Criticals or effects going away must stay out of those. A new
+  path that posts a reroll calls `CheckOutcome.replay(original, created)` and gives the new card `rerollFlags(message)` (dice/reroll.js).
+  The table's own modules rely on both: the Crafting Helper defines its kinds ("swffg-crafting.*") through `game.ffg.CheckOutcome`, and
+  Netrunning, whose results are on the scene (never recorded here), reads `flags.starwarsffg.rerollOf` as the new card lands.
 - **There is one roll dialog at a time.** Every `RollBuilderFFG` has the id "roll-builder", so opening a second one
   takes the first off the screen unrolled, and `displayRollDialog` resolves when the dialog is drawn, not when it is
   rolled. Code that opens several puts `await RollBuilderFFG.whenFree()` between them (fear checks, falls).
@@ -683,6 +694,10 @@ npx eslint modules
   (`resyncImportedEffects`), passing `ffgImport` so `ItemFFG#_onUpdate` stays out
   of it. Check a change here by importing in place and then clean, and comparing
   the two (data, effects) item by item.
+- **Read OggDude XML with `ImportHelpers.stringToXml`**, never a `DOMParser` of your own: the files hold characters XML does not allow,
+  and the browser stops reading at the first one, keeping what came before and saying nothing.
+- **An export holds several files with one key** (older versions, records an author renamed "REMOVE ..."): a new importer of a
+  one-file-per-record type picks its files through `ImportHelpers.onePerKey`.
 - **The importers share one cache, `CONFIG.temporary`, keyed by compendium id.** Skills are journal entries in it
   under the same OggDude keys a modifier uses ("VIGIL"), so `findCompendiumEntityByImportId` must only look in
   compendiums of the document type asked for; until 5.0.28 a run with Skills ticked read them as granted items.
@@ -728,7 +743,23 @@ npx eslint modules
 
 ## Testing
 
-There is no headless unit suite that must pass; validation is runtime in Foundry.
+Validation is runtime in Foundry. `tests/` is a live suite that runs inside a world: join a world made for testing
+(its id has to contain "test") as GM and run from the console
+
+```js
+const { run } = await import("/systems/starwarsffg/tests/index.js");
+await run();          // everything, about two minutes
+await run("combat");  // the tests whose name contains "combat"
+```
+
+`smoke.js` opens every sheet and menu, `rerolls.js` rerolls each kind of check that applies its own result, `play.js` rolls, attacks, crews ships and runs combat, `importers.js` and
+`tools.js` take the importers, tours, NPC Generator, Character Creator and Critical Roller from start to end, and
+`regressions.js` holds tests for bugs that were fixed: add one there with a fix. A console error fails the test it happens in.
+Everything a test makes is deleted after it. It also passes with the table's modules on (about 110; attack animations need JB2A
+active, or each roll's error notice fails the test it is in): run it that way after a change modules may notice. Tests must not write a setting that reloads the page (`settings.tools.*`).
+Reload the page after editing a module or a test file, since only `index.js` can be re-imported.
+V14 returns the documents of one `createEmbeddedDocuments` / `createDocuments` call in no fixed order: match them by name or id.
+
 For schema/data changes, exercise on a **copy** of a world: open a character,
 minion, vehicle, and homestead; add a custom skill and a free-form modifier;
 save, reload, and confirm nothing blanks out (the checklist in

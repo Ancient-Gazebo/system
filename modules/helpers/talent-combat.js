@@ -67,6 +67,7 @@ import { applyToTargetActor } from "./gm-bridge.js";
 import { NEXT_CHECK, findStatusEffect, strainTrack } from "./status-effects.js";
 import { activeCombat } from "./combat-turns.js";
 import { escapeHTML } from "./html.js";
+import CheckOutcome from "../dice/check-outcome.js";
 
 const { DialogV2 } = foundry.applications.api;
 
@@ -260,6 +261,9 @@ export async function payDestiny(actor) {
   if (!gm) throw new Error(game.i18n.localize("SWFFG.GMBridge.NoGM"));
   return gm.query(DESTINY_QUERY, { actorUuid: actor.uuid }, { timeout: 10000 });
 }
+
+/** The extras of a check ({@link TalentCombat.situation}) whose talents wait for its result. */
+const RESULT_EXTRAS = ["dodges", "lowBlow", "persistent", "testOfMettle", "fadeAway", "roots", "loom", "bladeslinger"];
 
 /** A chat card of one or more lines, in the roll's visibility. */
 export async function postLines(lines, { speaker = null, whisperLike = null, icon = "fa-solid fa-star" } = {}) {
@@ -630,10 +634,6 @@ export default class TalentCombat {
   static async afterRoll(app, message, roll) {
     const extras = app?.talentCombat;
     if (!extras) return;
-    const ffg = roll?.ffg ?? message?.rolls?.[0]?.ffg ?? {};
-    // Test of Mettle writes its success into the roll further down (TalentReactions.afterRoll): the attack
-    // is a hit already, so no Tactical Dodge for a "miss", and Low Blow / Persistent Targeting count it
-    const hit = Number(ffg.success) > 0 || Boolean(extras.testOfMettle && message);
     const attacker = await fromUuid(extras.attackerUuid).catch(() => null);
     const lines = [];
     await ForceEffects.afterRoll(extras).catch((err) => CONFIG.logger?.warn?.("Force effects: could not count a use", err));
@@ -646,13 +646,6 @@ export default class TalentCombat {
       if (!dodge.asked) lines.push(t("Done.Dodge", { name: dodge.name }));
       const move = TalentVeterans.dodgeLine(target, dodge.name);
       if (move) lines.push(move);
-      if (!hit && attacker && talentRanks(target, "Tactical Dodge") > 0 && dodge.count > 0) {
-        await applyToTargetActor(target, {
-          type: "status",
-          status: { key: MARK.tacticalDodge, name: t("Marker.TacticalDodge", { name: attacker.name, count: dodge.count }), img: IMG.tacticalDodge, flags: { against: attacker.uuid, upgrades: dodge.count, ...encounterLifetime() } },
-        });
-        lines.push(t("Done.TacticalDodge", { name: dodge.name, attacker: attacker.name, count: dodge.count }));
-      }
     }
     await CrewActions.afterRoll(extras);
     for (const entry of extras.consumeTargets ?? []) {
@@ -663,8 +656,39 @@ export default class TalentCombat {
       for (const key of extras.consumeOwn ?? []) await applyToTargetActor(attacker, { type: "remove-marker", key });
     }
 
+    if (extras.hotSwap && attacker?.isOwner) {
+      const record = attacker.flags?.starwarsffg?.hotSwap;
+      const used = record?.period === extras.hotSwap.period && Array.isArray(record.used) ? record.used : [];
+      if (!used.includes(extras.hotSwap.itemId)) await attacker.update({ "flags.starwarsffg.hotSwap": { period: extras.hotSwap.period, used: [...used, extras.hotSwap.itemId] } });
+    }
+
+    // tier C: Honorbound counted down, Fearless Diversion's strain
+    lines.push(...(await TalentTactics.afterRoll(extras, attacker, message).catch(() => [])));
+    if (lines.length) await postLines(lines, { speaker: message?.speaker, whisperLike: message, icon: "fa-solid fa-shield-halved" });
+
+    // what hangs on the attack hitting or missing, and so changes with a reroll
+    const after = Object.fromEntries(RESULT_EXTRAS.filter((key) => (Array.isArray(extras[key]) ? extras[key].length : extras[key])).map((key) => [key, extras[key]]));
+    if (!foundry.utils.isEmpty(after)) await CheckOutcome.settle(message, "attackTalents", { attackerUuid: attacker?.uuid ?? null, extras: { ...after, targets: extras.targets ?? [] } });
+  }
+
+  /** The talents around a check that depend on its result. */
+  static async _afterResult({ attackerUuid, extras }, { message, ffg, symbolsKept }) {
+    const attacker = attackerUuid ? await fromUuid(attackerUuid).catch(() => null) : null;
+    const lines = [];
+    // Test of Mettle writes its success into the roll further down (TalentReactions.afterRoll): the attack
+    // is a hit already, so no Tactical Dodge for a "miss", and Low Blow / Persistent Targeting count it
+    const hit = Number(ffg.success) > 0 || Boolean(extras.testOfMettle);
+    for (const dodge of extras.dodges ?? []) {
+      const target = await fromUuid(dodge.actorUuid).catch(() => null);
+      if (!target || hit || !attacker || talentRanks(target, "Tactical Dodge") <= 0 || !(dodge.count > 0)) continue;
+      await applyToTargetActor(target, {
+        type: "status",
+        status: { key: MARK.tacticalDodge, name: t("Marker.TacticalDodge", { name: attacker.name, count: dodge.count }), img: IMG.tacticalDodge, flags: { against: attacker.uuid, upgrades: dodge.count, ...encounterLifetime() } },
+      });
+      lines.push(t("Done.TacticalDodge", { name: dodge.name, attacker: attacker.name, count: dodge.count }));
+    }
     if (extras.lowBlow && hit) {
-      for (const uuid of extras.targets ?? []) {
+      for (const uuid of extras.targets) {
         const token = await fromUuid(uuid).catch(() => null);
         if (!token?.actor) continue;
         const suffered = involuntaryStrain(token.actor, extras.lowBlow).amount;
@@ -672,25 +696,16 @@ export default class TalentCombat {
         if (track) lines.push(t("Done.LowBlow", { name: token.name, count: suffered }));
       }
     }
-
     // a hit target joins Persistent Targeting's record
     await TalentChecks.recordHit(attacker, extras, hit);
-
-    if (extras.hotSwap && attacker?.isOwner) {
-      const record = attacker.flags?.starwarsffg?.hotSwap;
-      const used = record?.period === extras.hotSwap.period && Array.isArray(record.used) ? record.used : [];
-      if (!used.includes(extras.hotSwap.itemId)) await attacker.update({ "flags.starwarsffg.hotSwap": { period: extras.hotSwap.period, used: [...used, extras.hotSwap.itemId] } });
-    }
-
-    // tiers C and D: Honorbound counted down, Fearless Diversion's strain, Test of Mettle's success
-    lines.push(...(await TalentTactics.afterRoll(extras, attacker, message).catch(() => [])));
+    // tier D: Test of Mettle's success, Fade Away
     lines.push(...(await TalentReactions.afterRoll(extras, attacker, message).catch(() => [])));
     lines.push(...(await TalentMystic.afterRoll(extras, attacker, message).catch(() => [])));
-    lines.push(...(await TalentMisc.afterRoll(extras, message).catch(() => [])));
+    // the symbols it added are still there when only single dice were changed
+    if (!symbolsKept) lines.push(...(await TalentMisc.afterRoll(extras, message).catch(() => [])));
     // Bladeslinger (Improved): the opposed attack missed
     await TalentSwashbuckler.afterRoll(extras, attacker, message).catch((err) => CONFIG.logger?.warn?.("Bladeslinger: could not offer the hit", err));
-
-    if (lines.length) await postLines(lines, { speaker: message?.speaker, whisperLike: message, icon: "fa-solid fa-shield-halved" });
+    if (lines.length) await postLines(lines, { speaker: message.speaker, whisperLike: message, icon: "fa-solid fa-shield-halved" });
   }
 
   /* -------------------------------------------- */
@@ -980,6 +995,7 @@ export default class TalentCombat {
 
   /** Call once at ready. */
   static register() {
+    CheckOutcome.define("attackTalents", (data, ctx) => this._afterResult(data, ctx));
     if (CONFIG.queries) {
       CONFIG.queries[DESTINY_QUERY] = async ({ actorUuid } = {}, { user } = {}) => {
         const actor = actorUuid ? await fromUuid(actorUuid) : null;

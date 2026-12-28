@@ -16,6 +16,7 @@ import WeaponQualities, { hasFixedDamage } from "./weapon-qualities.js";
 import { strainTrack } from "./status-effects.js";
 import TwoWeapon from "./two-weapon.js";
 import Ramming from "./ramming.js";
+import { isAntiVehicle } from "./anti-vehicle.js";
 import TalentAutomation from "./talent-automation.js";
 import TalentAttacks from "./talent-attacks.js";
 import TalentReactions from "./talent-reactions.js";
@@ -51,20 +52,6 @@ const BLOCK_TIERS = [
 const STRAIN_PER_USE_OPTIONS = [3, 2, 1, 4, 5];
 
 const ANTI_VEHICLE_DIVISOR = 10;
-
-/** A weapon that counts as Anti-Vehicle without its Sheet Option being touched: a Missile Tube (a jetpack's too), or a name that says so. */
-export function antiVehicleByName(name) {
-  return /\bmissile tube\b|\banti-vehicle\b/i.test(String(name ?? ""));
-}
-
-/**
- * House rule: an Anti-Vehicle personal weapon (Sheet Options, else its name) deals a vehicle its damage divided by 10,
- * rounded up, as vehicle-scale damage.
- */
-export function isAntiVehicle(itemData) {
-  if (itemData?.type !== "weapon") return false;
-  return itemData.flags?.starwarsffg?.config?.antiVehicle ?? antiVehicleByName(itemData.name);
-}
 
 /** A hit's damage in the target's scale, before soak or Armour. */
 export function scaleHit(damage, profile) {

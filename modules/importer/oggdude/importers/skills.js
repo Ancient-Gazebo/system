@@ -63,7 +63,7 @@ export default class Skills {
               data.img = `icons/svg/eye.svg`;
             }
           }
-          data.content += ImportHelpers.getSources(item?.Sources ?? item?.Source);
+          data.pages[0].text.content += ImportHelpers.getSources(item?.Sources ?? item?.Source);
           await ImportHelpers.addImportItemToCompendium("JournalEntry", data, pack);
 
           currentCount += 1;

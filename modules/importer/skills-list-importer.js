@@ -8,7 +8,7 @@ export default class SkillListImporter extends HandlebarsApplicationMixin(Applic
     classes: ["starwarsffg", "data-import"],
     tag: "div",
     window: {
-      title: "Skill List Importer",
+      title: "SWFFG.Importer.SkillList.Title",
       contentTag: "form",
       contentClasses: ["data-importer-window"],
     },
@@ -89,15 +89,16 @@ export default class SkillListImporter extends HandlebarsApplicationMixin(Applic
         event.stopPropagation();
 
         const form = html[0];
-        if (!form.data.files.length) return ui.notifications.error("You did not upload a data file!");
+        if (!form.data.files.length) return ui.notifications.error(game.i18n.localize("SWFFG.Notifications.Import.NoFileWarning"));
         const text = await foundry.utils.readTextFromFile(form.data.files[0]);
 
         let currentSkillList = await game.settings.get("starwarsffg", "arraySkillList");
 
         const newSkillList = JSON.parse(text);
+        if (!newSkillList?.id || !newSkillList.skills) throw new Error("Not a skill list: it has no id or no skills");
 
         Object.keys(newSkillList.skills).forEach((skill) => {
-          if (!newSkillList.skills[skill].custom && !newSkillList.skills[skill].label.includes("SWFFG.")) {
+          if (!newSkillList.skills[skill].custom && !newSkillList.skills[skill].label?.includes("SWFFG.")) {
             newSkillList.skills[skill].custom = true;
           }
         });
@@ -116,7 +117,7 @@ export default class SkillListImporter extends HandlebarsApplicationMixin(Applic
 
         this.close();
       } catch (error) {
-        ui.notifications.warn(`Error importing the file. Check the console (f12) for details.`);
+        ui.notifications.warn(game.i18n.localize("SWFFG.Notifications.Import.Failed"));
         CONFIG.logger.error(`Error importing the file`, error);
         this.close();
       }

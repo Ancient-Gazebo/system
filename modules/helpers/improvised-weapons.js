@@ -38,6 +38,7 @@
  */
 import { escapeHTML, loc } from "./html.js";
 import { skillKeyIn } from "./skill-keys.js";
+import CheckOutcome from "../dice/check-outcome.js";
 
 const ENABLE_SETTING = "enableImprovisedWeapons";
 /** On the weapon: `{size, broken?: {reason, messageId, time}, anythingCanKill?: {...}}`. */
@@ -571,11 +572,15 @@ export default class ImprovisedWeapons {
     if (!this.enabled) return;
     const rolled = app?.roll?.item;
     if (!this.sizeOf(rolled) || !rolled.uuid) return;
-    const item = await fromUuid(rolled.uuid);
+    await CheckOutcome.settle(message, "improvisedWeapon", { itemUuid: rolled.uuid, used: Boolean(app._improvisedAck) });
+  }
+
+  /** Whether the weapon broke in the check. */
+  static async _wear({ itemUuid, used }, { message, ffg }) {
+    const item = await fromUuid(itemUuid);
     if (!item || this.brokenState(item)) return;
-    const ffg = roll?.ffg ?? this._roll(message)?.ffg ?? {};
     let reason = null;
-    if (app._improvisedAck) reason = "anythingCanKill";
+    if (used) reason = "anythingCanKill";
     else if (!this.talents(item.actor).creativeKillerImproved) {
       if (count(ffg.despair) > 0) reason = "despair";
       else if (count(ffg.threat) >= 2) reason = "threat";
@@ -772,6 +777,7 @@ export default class ImprovisedWeapons {
 
   /** Hooks. Call once at ready. */
   static register() {
+    CheckOutcome.define("improvisedWeapon", (data, ctx) => this._wear(data, ctx));
     if (!this.enabled) return;
     Hooks.on("renderActorSheetFFG", (app, element) => this.decorateSheet(app, element));
     const onClick = (event) => this._onFashionClick(event);

@@ -1,6 +1,7 @@
 import { messageModeOf } from "./helpers/message-mode.js";
 import {DicePoolFFG, RollFFG} from "./dice-pool-ffg.js";
 import PopoutEditor from "./popout-editor.js";
+import { escapeHTML } from "./helpers/html.js";
 
 import { GuardedDialogV2 as DialogV2 } from "./helpers/dialog-helpers.js";
 import DiceHelpers from "./helpers/dice-helpers.js";
@@ -141,11 +142,6 @@ export class CombatFFG extends Combat {
   }
 
   /**
-   * Handler for clicking the "add extra slot" button. Creates a dialog to get the slot details,
-   * then calls the function to create the slot
-   * @returns {Promise<void>}
-   */
-  /**
    * Wire the "additional dice" +/- inputs in the initiative dialog.
    *
    * Left click increments, right click decrements. Mirrors the semantics of the
@@ -220,16 +216,16 @@ export class CombatFFG extends Combat {
               disposition = CONST.TOKEN_DISPOSITIONS["HOSTILE"];
             }
             if (disposition === undefined) {
-              ui.notifications.warn("You must select a disposition");
+              ui.notifications.warn(game.i18n.localize("SWFFG.Notifications.Combat.Initiative.NoDisposition"));
               return;
             }
-            const initiative = jObj.find("#initiative")[0].value;
-            if (initiative === "") {
-              ui.notifications.warn("You must provide an initiative value");
+            const initiative = parseInt(jObj.find("#initiative")[0].value, 10);
+            if (!Number.isFinite(initiative)) {
+              ui.notifications.warn(game.i18n.localize("SWFFG.Notifications.Combat.Initiative.NoValue"));
               return;
             }
             this.debounceRender();
-            await this.addExtraSlot(this.round, disposition, parseInt(initiative));
+            await this.addExtraSlot(this.round, disposition, initiative);
             this.setupTurns();
             game.socket.emit("system.starwarsffg", {event: "trackerRender", combatId: this.id});
           },
@@ -330,11 +326,11 @@ export class CombatFFG extends Combat {
     ids = typeof ids === "string" ? [ids] : (Array.isArray(ids) ? ids : []);
     if (!ids.length) {
       CONFIG.logger.debug("rollInitiative called with no combatants to roll; nothing to do.");
-      ui.notifications?.info("No combatants remaining to roll initiative for.");
+      ui.notifications?.info(game.i18n.localize("SWFFG.Notifications.Combat.Initiative.NoneLeft"));
       return this;
     }
 
-    let promise = new Promise(async function (resolve, reject) {
+    let promise = new Promise((resolve, reject) => (async () => {
       const id = foundry.utils.randomID();
 
       let whosInitiative = initiative.combatant?.name;
@@ -356,7 +352,7 @@ export class CombatFFG extends Combat {
 
       const defaultInitiativeFormula = formula || initiative._getInitiativeFormula();
       if (Array.isArray(ids) && ids.length > 1) {
-        whosInitiative = "Multiple Combatants";
+        whosInitiative = game.i18n.localize("SWFFG.Notifications.Combat.Initiative.Multiple");
       } else {
         // Make sure we are dealing with an array of ids
         ids = typeof ids === "string" ? [ids] : ids;
@@ -634,7 +630,8 @@ export class CombatFFG extends Combat {
         // rollInitiative (the tracker's roll buttons, modules) waited forever. Resolving again after a
         // roll has already resolved it is a no-op.
       }).then(() => resolve(initiative), () => resolve(initiative));
-    });
+      // an error while the dialog is put together reaches the caller instead of leaving it waiting
+    })().catch(reject));
 
     return await promise;
   }
@@ -1152,9 +1149,9 @@ export class CombatFFG extends Combat {
             // existing jQuery body below is unchanged.
             const obj = dialog.element;
             const jObj = $(obj);
-            const initiative = +jObj.find("#initiative")[0].value;
-            if (initiative === "") {
-              ui.notifications.warn("You must provide an initiative value");
+            const initiative = parseFloat(jObj.find("#initiative")[0].value);
+            if (!Number.isFinite(initiative)) {
+              ui.notifications.warn(game.i18n.localize("SWFFG.Notifications.Combat.Initiative.NoValue"));
               return;
             }
             await combatant.update({initiative: initiative});
@@ -1188,7 +1185,7 @@ export class CombatFFG extends Combat {
     // don't silently strip someone's activation out from under them.
     const isClaimed = () => this.getSlotClaims(this.round, combatant.id) !== undefined;
     if (isClaimed()) {
-      ui.notifications.warn("You must un-claim the slot before removing it");
+      ui.notifications.warn(game.i18n.localize("SWFFG.Notifications.Combat.Remove.Claimed"));
       return false;
     }
 
@@ -1199,15 +1196,15 @@ export class CombatFFG extends Combat {
     // away rather than removing anyone from the encounter - say so, or the prompt is alarming.
     let removalPrompt;
     if (extraTurn) {
-      removalPrompt = `Remove this extra turn? ${combatant.name} will go back to acting once per round.`;
+      removalPrompt = game.i18n.format("SWFFG.Notifications.Combat.Remove.ExtraTurn", { name: escapeHTML(combatant.name) });
     } else if (fakeTurn) {
-      removalPrompt = "Remove this extra initiative slot?";
+      removalPrompt = game.i18n.localize("SWFFG.Notifications.Combat.Remove.ExtraSlot");
     } else {
-      removalPrompt = "Remove this initiative slot? Its combatant will be removed from the initiative order.";
+      removalPrompt = game.i18n.localize("SWFFG.Notifications.Combat.Remove.Combatant");
     }
 
     const confirmed = await DialogV2.confirm({
-      window: { title: "Remove Initiative Slot" },
+      window: { title: game.i18n.localize("SWFFG.Notifications.Combat.Claim.RemoveSlot") },
       content: `<p>${removalPrompt}</p>`,
       no: { default: true },
       rejectClose: false,
@@ -1217,7 +1214,7 @@ export class CombatFFG extends Combat {
       return false;
     }
     if (isClaimed()) {
-      ui.notifications.warn("You must un-claim the slot before removing it");
+      ui.notifications.warn(game.i18n.localize("SWFFG.Notifications.Combat.Remove.Claimed"));
       return false;
     }
 
@@ -1797,7 +1794,7 @@ export class CombatTrackerFFG extends foundry.applications.sidebar.tabs.CombatTr
     CONFIG.logger.debug("Removing slot from combat");
     const combat = this.viewed;
     if (!combat) {
-      ui.notifications.error("Error detecting combat, try starting/ending combat?");
+      ui.notifications.error(game.i18n.localize("SWFFG.Notifications.Combat.NotFound"));
       return;
     }
     const combatant = combat.turns[el.getAttribute("data-slot-index")];
@@ -1831,7 +1828,7 @@ export class CombatTrackerFFG extends foundry.applications.sidebar.tabs.CombatTr
   async _addExtraTurn(el) {
     const combat = this.viewed;
     if (!combat) {
-      ui.notifications.error("Error detecting combat, try starting/ending combat?");
+      ui.notifications.error(game.i18n.localize("SWFFG.Notifications.Combat.NotFound"));
       return;
     }
     const attr = (name) => el?.getAttribute?.(name) || undefined;

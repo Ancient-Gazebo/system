@@ -1078,7 +1078,7 @@ export default class PcAbilities {
    * A failed fear check against such a character: an Antique, or someone with cybernetics, is struck by Ion once.
    * @returns {Promise<?string>}
    */
-  static async fearFailed(actor, sourceUuid, cardId) {
+  static async fearFailed(actor, sourceUuid, cardId, { again = false } = {}) {
     const source = this.enabled && sourceUuid ? await fromUuid(sourceUuid).catch(() => null) : null;
     if (!source || !has(source, "imbalance")) return null;
     const { default: IonRules } = await import("./ion.js");
@@ -1087,7 +1087,8 @@ export default class PcAbilities {
     if (!antique && !cybernetics.length) return null;
     const items = IonRules.candidates(actor);
     const message = game.messages.get(cardId) ?? null;
-    if (antique && message && game.user.isGM) await IonRules._antiqueCrit(message, actor, "roll");
+    // a rerolled check that failed before as well brings no second Critical Injury
+    if (antique && message && game.user.isGM && !again) await IonRules._antiqueCrit(message, actor, "roll");
     if (items.length) {
       const roll = await new Roll(`1d${items.length}`).evaluate();
       await IonRules.strike(actor, items[roll.total - 1], { roll, sourceMessage: message, weaponName: NAME.imbalance, targetName: actor.name });

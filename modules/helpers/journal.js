@@ -35,7 +35,7 @@ export function register_dice_enricher() {
         element.classList.add("dietype");
         element.classList.add(dicetheme);
         element.classList.add("difficulty");
-        element.append("di");
+        element.append("dd");
         return element;
       }
   });
@@ -399,38 +399,17 @@ export function register_roll_tag_enricher() {
     pattern: /(\[ROLL\])(.[^\[]*)\[\/ROLL\]/gim,
     enricher: async (match, options) => {
         let element = document.createElement("span");
-        const skill = match[2].trim().split(',')[0];
-        const difficulty_num = match[2].trim().split(',')[1];
+        const [skill, level] = match[2].split(",").map((part) => part.trim());
+        // without a difficulty: an Average check
+        const difficulty = Math.max(0, parseInt(level, 10)) || (level ? 0 : 2);
         element.classList.add("rollable");
         element.classList.add("rollSkillDirect");
         element.setAttribute("data-skill", skill);
-        element.setAttribute("data-difficulty", difficulty_num);
+        element.setAttribute("data-difficulty", difficulty);
         const inner_element = document.createElement("strong");
-        let difficulty_code = "";
-        for (let i = 0; i < difficulty_num; i++) {
-            difficulty_code += "[DI]";
-        }
-        let difficulty_string = "";
-        switch (difficulty_num) {
-          case "0":
-            difficulty_string = "Simple";
-            break;
-          case "1":
-            difficulty_string = "Easy";
-            break;
-          case "2":
-            difficulty_string = "Average";
-            break;
-          case "3":
-            difficulty_string = "Hard";
-            break;
-          case "4":
-            difficulty_string = "Daunting";
-            break;
-          case "5":
-            difficulty_string = "Formidable";
-            break;
-        }
+        const difficulty_code = "[DI]".repeat(difficulty);
+        const difficulty_name = ["Simple", "Easy", "Average", "Hard", "Daunting", "Formidable"][difficulty];
+        const difficulty_string = difficulty_name ? game.i18n.localize(`SWFFG.Difficulty${difficulty_name}`) : "";
         inner_element.append(`${difficulty_string} (${difficulty_code}) ${skill}`);
         element.append(inner_element);
 

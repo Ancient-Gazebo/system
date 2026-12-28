@@ -18,9 +18,9 @@ export default class Specializations {
     try {
       // Records superseded by a replacement in the same export, if that option was ticked.
       const excluded = CONFIG.temporary?.excludedFiles;
-      const files = Object.values(zip.files).filter((file) => {
+      const files = await ImportHelpers.onePerKey(zip, Object.values(zip.files).filter((file) => {
         return !file.dir && file.name.split(".").pop() === "xml" && file.name.includes("/Specializations/") && !excluded?.has(file.name);
-      });
+      }));
       let totalCount = files.length;
       let currentCount = 0;
 
@@ -87,6 +87,7 @@ export default class Specializations {
                 if (!talentItem) {
                   talentItem = ImportHelpers.findEntityByImportId("items", talentKey);
                 }
+                if (!talentItem) throw new Error(`Talent ${talentKey} was not found; import the talents first`);
 
                 const originalAttributes = foundry.utils.deepClone(talentItem.system.attributes);
                 for (const attribute of Object.keys(originalAttributes)) {

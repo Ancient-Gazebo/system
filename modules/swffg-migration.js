@@ -18,7 +18,8 @@ export async function handleUpdate() {
   // silently drop the Destiny Tracker and other ready-time UI for every player.
   // The shared world setting is persisted once by the GM, so players never need
   // to run this.
-  if (!game.user.isGM) return;
+  // one GM is enough: after an update every GM reconnects at once
+  if (!game.user.isActiveGM) return;
   const registeredVersion = game.settings.get("starwarsffg", "systemMigrationVersion");
   const runningVersion = game.system.version;
   if (registeredVersion !== runningVersion) {

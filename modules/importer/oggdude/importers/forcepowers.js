@@ -23,9 +23,9 @@ export default class ForcePowers {
 
       // Records superseded by a replacement in the same export, if that option was ticked.
       const excluded = CONFIG.temporary?.excludedFiles;
-      const files = Object.values(zip.files).filter((file) => {
+      const files = await ImportHelpers.onePerKey(zip, Object.values(zip.files).filter((file) => {
         return !file.dir && file.name.split(".").pop() === "xml" && file.name.includes("/Force Powers/") && !excluded?.has(file.name);
-      });
+      }));
       let totalCount = files.length;
       let currentCount = 0;
 

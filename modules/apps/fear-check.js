@@ -34,6 +34,7 @@ import { escapeHTML, loc } from "../helpers/html.js";
 import { AE_TYPES } from "../config/ffg-active-effect-types.js";
 import TalentUpgrades from "../helpers/talent-upgrades.js";
 import { applyToTargetActor } from "../helpers/gm-bridge.js";
+import CheckOutcome from "../dice/check-outcome.js";
 
 const { ApplicationV2 } = foundry.applications.api;
 
@@ -319,16 +320,19 @@ export default class FearCheck extends ApplicationV2 {
         // Force of Personality rolls Discipline with Presence (helpers/talent-mystic.js)
         ...(TalentMystic.swapsDiscipline(actor, skill) ? { profile: DiceHelpers.buildProfileOptions(actor.system, null, rolled, assemble) } : {}),
         messageFlags: { [ROLL_FLAG]: { actorUuid: actor.uuid, cardId: fear?.cardId ?? null } },
-        onRolled: async (message, roll) => {
+        outcome: { type: "fear", data: { actorUuid: actor.uuid, fear } },
+        onRolled: async () => {
           if (steady.used) await applyToTargetActor(actor, { type: "remove-marker", key: steady.used });
-          return this.apply(actor, fear, roll ?? message?.rolls?.[0]);
         },
       }
     );
   }
 
-  /** Apply a fear check's result to the actor that rolled it. Runs on the roller's client. */
-  static async apply(actor, fear, roll) {
+  /**
+   * Apply a fear check's result to the actor that rolled it. Runs on the roller's client.
+   * @param {?object} [previous]  the symbols of the check this one rerolls
+   */
+  static async apply(actor, fear, roll, previous = null) {
     actor = (await fromUuid(actor.uuid)) ?? actor;
     const ffg = roll?.ffg ?? {};
     const success = n(ffg.success) > 0;
@@ -376,7 +380,8 @@ export default class FearCheck extends ApplicationV2 {
         lines.push(game.i18n.localize("SWFFG.FearCheck.Result.Failure"));
       }
       // Magical Imbalance: Antiques and cybernetics are struck by Ion once
-      const ion = await PcAbilities.fearFailed(actor, fear?.sourceUuid, fear?.cardId).catch((err) => CONFIG.logger?.warn?.("Magical Imbalance failed", err));
+      const again = Boolean(previous) && !n(previous.success) && !n(previous.triumph);
+      const ion = await PcAbilities.fearFailed(actor, fear?.sourceUuid, fear?.cardId, { again }).catch((err) => CONFIG.logger?.warn?.("Magical Imbalance failed", err));
       if (ion) lines.push(ion);
     } else if (success && !triumph) lines.push(game.i18n.localize("SWFFG.FearCheck.Result.Success"));
 
@@ -414,7 +419,7 @@ export default class FearCheck extends ApplicationV2 {
 
     if (advantage) lines.push(game.i18n.format("SWFFG.FearCheck.Result.Advantage", { count: advantage }));
     const summary = lines.join(" ");
-    const payload = { cardId: fear?.cardId, actorUuid: actor.uuid, summary, boost: advantage };
+    const payload = { cardId: fear?.cardId, actorUuid: actor.uuid, summary, boost: advantage - n(previous?.advantage) };
     if (game.user.isGM) await this._record(payload);
     else game.socket.emit(SOCKET, { event: RESULT_EVENT, ...payload });
   }
@@ -439,7 +444,8 @@ export default class FearCheck extends ApplicationV2 {
     return this._changeCard(cardId, (data) => {
       const row = data.rows.find((entry) => entry.uuid === actorUuid);
       if (row) row.result = summary || game.i18n.localize("SWFFG.FearCheck.Result.Nothing");
-      data.boost = n(data.boost) + n(boost);
+      // less than before after a reroll with fewer advantages
+      data.boost = Math.max(0, n(data.boost) + (Number(boost) || 0));
     });
   }
 
@@ -470,6 +476,10 @@ export default class FearCheck extends ApplicationV2 {
 
   /** Socket and the end-of-encounter sweep. Call once at ready. */
   static register() {
+    CheckOutcome.define("fear", async ({ actorUuid, fear }, { roll, previous }) => {
+      const actor = await fromUuid(actorUuid);
+      if (actor) await this.apply(actor, fear, roll, previous);
+    });
     game.socket.on(SOCKET, async (data) => {
       if (!game.users.activeGM?.isSelf) return;
       if (data?.event === RESULT_EVENT) await this._record(data);

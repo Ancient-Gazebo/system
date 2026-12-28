@@ -21,7 +21,7 @@ export default class ActorHelpers {
     // submission anyway.
     if (Object.keys(formData).length > 1 && formData.data) {
       if (this.object.type === "minion") {
-        Object.keys(formData?.data?.skills).forEach((skill) => {
+        Object.keys(formData.data.skills ?? {}).forEach((skill) => {
           if (!formData.data.skills[skill].groupskill && this.object.system.skills[skill]?.groupskill) {
             // A group skill's rank is derived from the group size (_prepareMinionData), and the rank
             // box shows that derived value. Unticking it used to subtract the group size from the
@@ -39,7 +39,7 @@ export default class ActorHelpers {
               ?.toString()
               .match(/^(?!.*\.).*|.*\./)[0]
               .replace(/[^0-9]+/g, "");
-            formData.data.stats.credits.value = parseInt(rawCredits, 10);
+            formData.data.stats.credits.value = parseInt(rawCredits, 10) || 0;
           }
           // Handle currency denominations. The sheet renders values with grouping separators (e.g.
           // "1,200"); strip everything but digits and store as an integer so the data model stays
@@ -95,7 +95,7 @@ export default class ActorHelpers {
     const curXP = this.object?.system?.experience?.available ? this.object.system.experience.available : 0;
     const newXP = formData?.system?.experience?.available ? formData.system.experience.available : 0;
     if (curXP !== newXP && curXP !== 0 && newXP !== 0) {
-      await xpLogEarn(this.object, newXP - curXP, newXP, this.object?.system?.experience.total, "manual adjustment", "Self");
+      await xpLogEarn(this.object, newXP - curXP, newXP, this.object?.system?.experience.total, game.i18n.localize("SWFFG.XP.ManualAdjustment"), "Self");
     }
 
     return await this.object.update(formData, { render });
@@ -456,9 +456,9 @@ async function notifyXpSpend(actor, action) {
   if (game.settings.get("starwarsffg", "notifyOnXpSpend")) {
     const chatData = {
       speaker: {
-        actor: actor,
+        actor: actor.id,
       },
-      content: `bought ${action}`,
+      content: game.i18n.format("SWFFG.XP.Bought", { what: action }),
       whisper: ChatMessage.getWhisperRecipients("GM"),
     };
     await ChatMessage.create(chatData);
@@ -528,7 +528,7 @@ export async function xpLogUndo(actor, undone, available, total) {
       total: total,
     },
     date: date,
-    description: "Species XP",
+    description: game.i18n.localize("SWFFG.XP.Species"),
   };
   await actor.setFlag("starwarsffg", "xpLog", [newEntry, ...xpLog]);
 }

@@ -15,7 +15,7 @@ export class GroupManager extends FFGFormApplication {
     id: "group-manager",
     classes: ["starwarsffg", "form", "group-manager"],
     window: {
-      title: "Group Manager",
+      title: "SWFFG.GroupManager",
       resizable: true,
     },
     position: {
@@ -182,7 +182,7 @@ export class GroupManager extends FFGFormApplication {
     html.find(".initiative-mode").change((ev) => {
       const init_value = ev.target.value.charAt(0).toLowerCase();
       game.settings.set("starwarsffg", "initiativeRule", init_value);
-      ui.notifications.info(`Initiative mode changed to: ${ev.target.value}`);
+      ui.notifications.info(game.i18n.format("SWFFG.GroupManagerNote.InitiativeMode", { mode: ev.target.value }));
     });
 
     // Add individual character to combat tracker.
@@ -330,7 +330,7 @@ export class GroupManager extends FFGFormApplication {
             tokens.push(token);
           }
         } else {
-          ui.notifications.warn(`${game.actors.get(c)?.name ?? c} has no active Token in the current scene.`);
+          ui.notifications.warn(game.i18n.format("SWFFG.GroupManagerNote.NoToken", { name: game.actors.get(c)?.name ?? c }));
         }
       })
     );
@@ -347,7 +347,9 @@ export class GroupManager extends FFGFormApplication {
         await game.combat.createEmbeddedDocuments('Combatant', [{ tokenId: token.id }]);
       //await game.combat.createCombatant({ tokenId: token.id });
     } else {
-      ui.notifications.warn(`User has no active Token in the current scene.`);
+      // a token already in the combat is not a missing one
+      const name = game.actors.get(character)?.name ?? "";
+      ui.notifications.warn(game.i18n.format(token ? "SWFFG.GroupManagerNote.InCombat" : "SWFFG.GroupManagerNote.NoToken", { name }));
     }
   }
 
@@ -461,23 +463,7 @@ export class GroupManager extends FFGFormApplication {
   }
 }
 
-// Catch updates to connected players and update the group manager window if necessary.
-Hooks.on("renderPlayerList", (playerList) => {
-  const groupmanager = canvas?.groupmanager?.window;
-  if (groupmanager) {
-    groupmanager.render();
-  }
-});
-// Catch updates to actors and update the group manager window if necessary.
-Hooks.on("updateActor", (actor, data, options, id) => {
-  const groupmanager = canvas?.groupmanager?.window;
-  if (groupmanager) {
-    groupmanager.render();
-  }
-});
-Hooks.on("renderActorSheet", (actor, data, options, id) => {
-  const groupmanager = canvas?.groupmanager?.window;
-  if (groupmanager) {
-    groupmanager.render();
-  }
-});
+// Keep an open group manager in step with the connected players and with the actors.
+const refresh = foundry.utils.debounce(() => foundry.applications.instances.get("group-manager")?.render(), 100);
+Hooks.on("renderPlayers", refresh);
+Hooks.on("updateActor", refresh);

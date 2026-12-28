@@ -32,6 +32,48 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.30`
+* **Trading and stacks**
+  * Trading an item could make copies when the stack had shrunk before the other player accepted.
+  * The trade list shows players only the characters they are allowed to see.
+* **Rerolls apply their own result**
+  * Rerolling a check that applies its own result (fear, falls and other hazards, strain recovery, Medicine, repairs, Ion, poison,
+    crew actions, talents...) takes back what the first roll did and applies what the new one says. The old result's card is greyed out.
+  * What the check cost to make is not paid again. It works for every way to reroll: the chat menu, Destiny Reroll, talents and Caretaker.
+  * Modules can use it too: the Crafting Helper (0.5.48) and Netrunning (0.2.1) checks follow a reroll.
+* **Combat and rolls**
+  * "Return Fire!" no longer uses up its button when you cancel the weapon choice.
+  * Improved Negative Reinforcement doubles on a Triumph, as written, and its card says so.
+  * Survivor's Instincts no longer takes a Destiny Point when there is no Critical table to roll on.
+  * A rerolled attack from a ship keeps its gunner. Crew roles with a hyphen in their name work.
+  * The pilot's check names the piloting skill the pilot really rolls.
+  * An empty initiative field is refused instead of giving a broken initiative.
+* **Flechette ammo** (needs FFG Star Wars Enhancements' Special Ammo)
+  * Flechette is a new ammo type, for the FC1 Flechette Launcher and its like. A launcher that takes only flechettes has no standard rounds.
+  * An Anti-Vehicle round now makes the attack that fires it Anti-Vehicle. The option on the launcher is not needed for it.
+  * New Sheet Option on weapons and their ammo, Setback Against Small Targets: setback dice against silhouette 1 or smaller.
+  * The roll dialog says when the loaded round does not suit the target, with a button that switches to one that does.
+  * The notice of what items add to a check follows a change of target or ammo while the dialog is open.
+* **Destiny tracker**: flips by several players at once are all counted.
+* **Sheets**
+  * Editing one of two qualities with the same name no longer changes both.
+  * Several crashes in the attachment and quality editors are fixed, and so is the sorting of talents and Force power upgrades.
+  * Clicking twice for a window that is still opening, or closing Add Tag / Add Source at once, no longer causes an error.
+  * Removing Force powers asks first.
+  * Secret text in biographies, notes and descriptions is hidden from players who only watch the character, and shown to its owner everywhere.
+  * Rival, minion and adversary biographies show links and dice symbols instead of their codes.
+  * Weapons with a world's own skill show its name.
+* **Importers**
+  * **An OggDude import lost everything after a stray control character in a file**, without a word: the full reSpecialized data sets
+    have one in Gear.xml, which cost 127 of 584 gear items. Import your data set's gear again to get them.
+  * A file that is damaged in another way is reported.
+  * When a data set holds several versions of the same entry, the current one is imported: Balosars and Melittos no longer turn into
+    "REMOVE Balosars" and "REMOVE Melittos", and Review Updates no longer counts the old versions as changes.
+  * The adversaries importer reads the file from its own window when another importer is open, and no longer drops talents without ranks.
+* The Critical Roller and the Group Manager have their intended layout again.
+* Many tooltips, messages and window titles that were always in English can be translated.
+* `tests/` holds a test suite that runs inside a test world.
+
 `6.0.29`
 * **Roll dialog**
   * Fixed Results is back above the dice, where it was before 6.0.24.

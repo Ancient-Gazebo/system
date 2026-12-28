@@ -18,6 +18,7 @@ import DiceHelpers from "../helpers/dice-helpers.js";
 import { strainTrack } from "../helpers/status-effects.js";
 import { escapeHTML, loc } from "../helpers/html.js";
 import { GuardedDialogV2 as DialogV2 } from "../helpers/dialog-helpers.js";
+import CheckOutcome from "../dice/check-outcome.js";
 
 const SOCKET = "system.starwarsffg";
 const ROLL_EVENT = "ffgDuelRoll";
@@ -163,13 +164,7 @@ export default class ForceDuel {
       undefined,
       {
         rangeNotice: notes.length ? { lines: notes, warnings: [] } : null,
-        onRolled: (_m, roll) => {
-          const ffg = roll?.ffg ?? {};
-          const result = { success: n(ffg.success), advantage: n(ffg.advantage), triumph: n(ffg.triumph), despair: n(ffg.despair) };
-          const payload = { messageId: message.id, index, round: duel.round, result };
-          if (game.user.isGM) return this._onRolled(payload);
-          game.socket.emit(SOCKET, { event: ROLL_EVENT, ...payload });
-        },
+        outcome: { type: "duel", data: { actorUuid: actor.uuid, messageId: message.id, index, round: duel.round } },
       }
     );
   }
@@ -192,24 +187,52 @@ export default class ForceDuel {
   }
 
   /** Record a duelist's roll; resolve the round once it is complete. Active GM only. */
-  static async _recordRoll({ messageId, index, round, result }) {
+  static async _recordRoll({ messageId, index, round, result, rerolled = false }) {
     const message = game.messages.get(messageId);
-    const duel = foundry.utils.deepClone(message?.flags?.starwarsffg?.[FLAG]);
-    if (!duel || duel.over || duel.round !== round) return;
+    let duel = foundry.utils.deepClone(message?.flags?.starwarsffg?.[FLAG]);
+    if (!duel) return;
+    if (duel.over || duel.round !== round) {
+      if (!rerolled) return;
+      duel = await this._reopen(message, duel, index, round);
+      if (!duel) return;
+    }
     duel.duelists[index].rolled = result;
     const ready = duel.duelists.every((entry) => entry.rolled || entry.withdrawn);
     if (!ready) return this._save(message, duel);
     await this._resolve(message, duel);
   }
 
+  /**
+   * A roll of the round just settled was rerolled: take that round back, while nobody has acted in the next one.
+   * @returns {Promise<?object>} the duel as it stood before the round was settled
+   */
+  static async _reopen(message, duel, index, round) {
+    const last = duel.last;
+    const acted = !duel.over && duel.duelists.some((entry, i) => entry.rolled || entry.switched || entry.withdrawn !== last?.before.duelists[i].withdrawn);
+    if (last?.round !== round || acted) {
+      duel.log.push(t("Log.TooLate", { name: duel.duelists[index].name, round }));
+      await this._save(message, duel);
+      return null;
+    }
+    for (const { uuid, path, amount } of last.dealt) {
+      const actor = await fromUuid(uuid);
+      if (actor) await actor.update({ [path]: Math.max(0, n(foundry.utils.getProperty(actor._source, path)) - amount) });
+    }
+    return { ...last.before, last: null, log: [...last.before.log, t("Log.Rerolled", { name: duel.duelists[index].name, round })] };
+  }
+
   /** Strain both ways, the round's winner, and whether the duel is over. */
   static async _resolve(message, duel) {
     const [a, b] = duel.duelists;
+    const { last: _last, ...before } = foundry.utils.deepClone(duel);
+    const dealt = [];
     const actors = await Promise.all(duel.duelists.map((entry) => fromUuid(entry.uuid)));
     const deal = async (actor, amount) => {
       const track = strainTrack(actor, true);
       if (!actor || !track || !amount) return;
-      await actor.update({ [`system.stats.${track}.value`]: n(actor.system.stats[track]?.value) + amount });
+      const path = `system.stats.${track}.value`;
+      dealt.push({ uuid: actor.uuid, path, amount });
+      await actor.update({ [path]: n(actor.system.stats[track]?.value) + amount });
     };
     const sa = a.rolled?.success ?? 0;
     const sb = b.rolled?.success ?? 0;
@@ -245,6 +268,8 @@ export default class ForceDuel {
         entry.switched = false;
       }
     }
+    // for a reroll of one of its rolls
+    duel.last = { round: before.round, before, dealt };
     await this._save(message, duel);
   }
 
@@ -305,6 +330,13 @@ export default class ForceDuel {
 
   /** Call once at ready. */
   static register() {
+    // the round is settled and taken back on the GM's client, from the duel's own card
+    CheckOutcome.define("duel", ({ messageId, index, round }, { ffg, rerolled, apart }) => {
+      const result = { success: n(ffg.success), advantage: n(ffg.advantage), triumph: n(ffg.triumph), despair: n(ffg.despair) };
+      const payload = { messageId, index, round, result, rerolled };
+      if (game.user.isGM) return apart(() => this._onRolled(payload));
+      game.socket.emit(SOCKET, { event: ROLL_EVENT, ...payload });
+    });
     document.addEventListener("click", (event) => this._onClick(event), { capture: true });
     Hooks.on("openDetachedWindow", (_id, win) => win?.document?.addEventListener("click", (event) => this._onClick(event), { capture: true }));
     game.socket.on(SOCKET, async (data) => {

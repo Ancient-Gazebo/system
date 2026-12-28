@@ -420,6 +420,8 @@ export default class LastStand {
       if (record?.state === "surrendered") await this._settle([actor]);
       return;
     }
+    // healing taken back by a reroll is no new hit (dice/check-outcome.js)
+    if (options?.ffgOutcomeUndo) return;
     // (not in edit mode either, which suspends the effects the threshold is made of)
     if (!(max > 0) || before === undefined || before > max || !this.asks(actor)) return;
     if (record) {

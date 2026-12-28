@@ -67,6 +67,7 @@ import MartialProwess, { MARTIAL_PROWESS, MARTIAL_PROWESS_STRAIN } from "./marti
 import TwoWeapon from "./two-weapon.js";
 import Holsters from "./holsters.js";
 import { payDestiny, targetsOf } from "./talent-combat.js";
+import CheckOutcome from "../dice/check-outcome.js";
 
 const FIELDS = ["proficiency", "ability", "challenge", "difficulty", "boost", "setback", "remsetback", "success", "failure", "advantage", "threat", "triumph", "despair", "light", "dark"];
 const SOCIAL = ["charm", "coercion", "deception", "leadership", "negotiation"];
@@ -687,21 +688,40 @@ export default class TalentOptions {
       // a marker the option used up (Valuable Facts)
       if (choice.consumeMarker) await applyToTargetActor(actor, { type: "remove-marker", key: choice.consumeMarker });
     }
-    // Raise the Stakes and Showboat: symbols added to the result now the dice are known
+    // Greased Palms' money and maneuver (helpers/talent-misc.js)
     try {
-      lines.push(...(await TalentChecks.afterEffects(message, list)));
-    } catch (err) {
-      CONFIG.logger?.warn?.("Talent Automation: could not change the result", err);
-    }
-    // Greased Palms' money and maneuver, ...They Can't Refuse's despair (helpers/talent-misc.js)
-    try {
-      lines.push(...(await TalentMisc.afterOptions(message, list)));
+      lines.push(...(await TalentMisc.afterOptions(message, list.filter((choice) => choice.after !== "cantRefuse"))));
       lines.push(...(await TalentUpgrades.afterOptions(message, list)));
       lines.push(...(await GearRules.afterOptions(list)));
       await Traits.afterOptions(list);
     } catch (err) {
       CONFIG.logger?.warn?.("Talent Automation: could not apply a talent's effect", err);
     }
+    await this._post(message, lines);
+    // Raise the Stakes, Showboat, ...They Can't Refuse: what the result, now the dice are known, turns into
+    const waiting = list.filter((choice) => choice.after && choice.after !== "greasedPalms").map(({ key, after, improved, data, actorUuid }) => ({ key, after, improved, data, actorUuid }));
+    if (waiting.length) await CheckOutcome.settle(message, "talentOptions", { chosen: waiting });
+  }
+
+  /** Call once at ready. */
+  static register() {
+    CheckOutcome.define("talentOptions", (data, ctx) => this._afterResult(data, ctx));
+  }
+
+  /** The ticked options that depend on the check's result. */
+  static async _afterResult({ chosen }, { message, symbolsKept }) {
+    const lines = [];
+    try {
+      // the symbols are still there when only single dice were changed
+      if (!symbolsKept) lines.push(...(await TalentChecks.afterEffects(message, chosen)));
+    } catch (err) {
+      CONFIG.logger?.warn?.("Talent Automation: could not change the result", err);
+    }
+    lines.push(...(await TalentMisc.afterOptions(message, chosen.filter((choice) => choice.after === "cantRefuse"))));
+    await this._post(message, lines);
+  }
+
+  static async _post(message, lines) {
     if (!lines.length) return;
     const data = {
       speaker: message?.speaker ?? ChatMessage.getSpeaker(),

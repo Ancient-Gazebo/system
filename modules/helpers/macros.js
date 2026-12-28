@@ -94,11 +94,12 @@ export async function createFFGMacro(bar, data, slot) {
  * @returns {Promise<*>}
  */
 export async function updateMacro(macro) {
-  let uuid = macro.command.split("\"");
-  if (uuid.length >= 1) {
-    const document = await fromUuid(uuid[1]);
+  // a picture chosen for the macro stays
+  if (macro.img && macro.img !== Macro.DEFAULT_ICON) return macro;
+  const uuid = macro.command.split("\"")[1];
+  if (uuid) {
+    const document = await fromUuid(uuid);
     if (document?.img) {
-      macro.img = document?.img;
       await macro.update({img: document.img});
     }
   }

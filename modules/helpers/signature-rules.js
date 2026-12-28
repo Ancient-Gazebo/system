@@ -839,9 +839,9 @@ export default class SignatureRules {
 
   static register() {
     // Unmatched Courage: a Critical Injury suffered while it lasts is ignored as well
-    Hooks.on("createItem", async (item) => {
+    Hooks.on("createItem", async (item, options) => {
       const actor = item.actor;
-      if (!game.users.activeGM?.isSelf || !actor || item.type !== "criticalinjury") return;
+      if (options?.ffgOutcomeUndo || !game.users.activeGM?.isSelf || !actor || item.type !== "criticalinjury") return;
       const [effect] = holding(actor, "signatureCourage");
       if (!effect) return;
       try {

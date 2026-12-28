@@ -47,46 +47,7 @@ export default class ItemHelpers {
     // closed the sheet while the update was in flight, and render(true) would reopen it.
     if (this.rendered) await this.render(true);
 
-    if (this.object.type === "talent") {
-      if (this.object.flags?.clickfromparent?.length) {
-        let listofparents = JSON.parse(JSON.stringify(this.object.flags.clickfromparent));
-        while (listofparents.length > 0) {
-          const parent = listofparents.shift();
-          const spec = await fromUuid(parent.id);
-          if (spec) {
-            let updateData = {};
-            foundry.utils.setProperty(updateData, `data.talents.${parent.talent}.name`, formData.name);
-            foundry.utils.setProperty(updateData, `data.talents.${parent.talent}.description`, this.object.system.description);
-            foundry.utils.setProperty(updateData, `data.talents.${parent.talent}.activation`, formData.data.activation.value);
-            foundry.utils.setProperty(updateData, `data.talents.${parent.talent}.isRanked`, formData.data.ranks.ranked);
-            foundry.utils.setProperty(updateData, `data.talents.${parent.talent}.isForceTalent`, formData.data.isForceTalent);
-            foundry.utils.setProperty(updateData, `data.talents.${parent.talent}.isConflictTalent`, formData.data.isConflictTalent);
-
-            // Remove attributes which are no longer used
-            if (spec?.system?.talents?.[parent.talent]?.attributes) {
-              for (let k of Object.keys(spec.system.talents[parent.talent].attributes)) {
-                if (!formData.data.attributes.hasOwnProperty(k)) formData.data.attributes[`-=${k}`] = null;
-              }
-            }
-
-            foundry.utils.setProperty(updateData, `data.talents.${parent.talent}.attributes`, formData.data.attributes);
-
-            if (parent.id.includes(".OwnedItem.")) {
-              const ids = parent.id.split(".OwnedItem.");
-              const actor = await fromUuid(ids[0]);
-              const item = await actor.items.get(ids[1]);
-              foundry.utils.setProperty(updateData, `flags.starwarsffg.loaded`, false);
-              await item.update(updateData);
-              if (item.sheet?.rendered) await item.sheet.render(true);
-            } else {
-              foundry.utils.setProperty(updateData, `flags.starwarsffg.loaded`, false);
-              await spec.update(updateData);
-              if (spec.sheet?.rendered) await spec.sheet.render(true);
-            }
-          }
-        }
-      }
-    } else if (["career", "specialization"].includes(this.object.type)) {
+    if (["career", "specialization"].includes(this.object.type)) {
       // apply career skills from Careers / Specializations. The sheet only shows the slots in use
       // (plus one), so take the rest from the item: the effect covers every slot.
       const existingEffects = this.object.getEmbeddedCollection("ActiveEffect");

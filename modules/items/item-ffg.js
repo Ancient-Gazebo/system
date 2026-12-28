@@ -831,7 +831,7 @@ export class ItemFFG extends ItemBaseFFG {
     }
 
     itemList.sort((a, b) => {
-      return a.name - b.name;
+      return String(a.name ?? "").localeCompare(String(b.name ?? ""));
     });
 
     item[listProperty] = itemList;
@@ -886,7 +886,7 @@ export class ItemFFG extends ItemBaseFFG {
     const specializations = [];
     const signatureAbilities = [];
 
-    data.prettyDesc = await PopoutEditor.renderDiceImages(data.description, this.actor);
+    data.prettyDesc = await PopoutEditor.renderDiceImages(data.description, this.actor ?? this);
 
     if (["weapon", "armor", "armour", "shipweapon"].includes(this.type)) {
       // Only the qualities summary is wanted here, and it depends on nothing but these two lists.
@@ -1047,7 +1047,9 @@ export class ItemFFG extends ItemBaseFFG {
       if (data.hasOwnProperty("skill")) {
         const cleanedSkillName = data.skill.value.replace(/[\W_]+/g, "");
         const skillLabel = "SWFFG.SkillsName" + cleanedSkillName;
-        props.push(`Skill: ${game.i18n.localize(skillLabel)}`);
+        // a skill of the world's own list has no string of its own
+        const skillName = game.i18n.has(skillLabel) ? game.i18n.localize(skillLabel) : data.skill.value;
+        props.push(`${game.i18n.localize("SWFFG.ItemWeaponSkill")}: ${skillName}`);
       }
     }
 

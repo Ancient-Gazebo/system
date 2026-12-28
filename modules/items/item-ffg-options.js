@@ -138,7 +138,7 @@ export default class ItemOptions {
 
             const item = await fromUuid(this.data.item.uuid);
             if (!item) {
-              return ui.notifications.warn("Unable to find item");
+              return ui.notifications.warn(game.i18n.localize("SWFFG.Notifications.ItemMissing"));
             }
             for (const flag of Object.keys(updateObject)) {
               await item.setFlag("starwarsffg", flag, updateObject[flag]);

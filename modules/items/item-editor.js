@@ -90,7 +90,7 @@ export class itemEditor extends FFGFormApplication {
     classes: ["starwarsffg", "flat_editor"],
     tag: "div",
     window: {
-      title: "Embedded Item Editor",
+      title: "SWFFG.Items.Editor.Title",
       contentTag: "form",
       resizable: true,
     },
@@ -171,15 +171,16 @@ export class itemEditor extends FFGFormApplication {
   async _enrichData() {
     let enriched = this.data;
     const co = enriched.clickedObject;
+    const secrets = this.data.sourceObject.isOwner;
     if (co?.system?.description !== undefined) {
-      co.system.enrichedDescription = await foundry.applications.ux.TextEditor.implementation.enrichHTML(normalizeOggDudeBreaks(co.system.description));
+      co.system.enrichedDescription = await foundry.applications.ux.TextEditor.implementation.enrichHTML(normalizeOggDudeBreaks(co.system.description), { secrets });
       for (let modification of co.system.itemmodifier ?? []) {
-        modification.system.enrichedDescription = await foundry.applications.ux.TextEditor.implementation.enrichHTML(normalizeOggDudeBreaks(modification.system.description));
+        modification.system.enrichedDescription = await foundry.applications.ux.TextEditor.implementation.enrichHTML(normalizeOggDudeBreaks(modification.system.description), { secrets });
       }
     } else if (co?.description !== undefined) {
       // Force-power / signature upgrades (and specialization talents) carry the
       // description directly on the object, not under .system.
-      co.enrichedDescription = await foundry.applications.ux.TextEditor.implementation.enrichHTML(normalizeOggDudeBreaks(co.description));
+      co.enrichedDescription = await foundry.applications.ux.TextEditor.implementation.enrichHTML(normalizeOggDudeBreaks(co.description), { secrets });
     }
     return enriched;
   }
@@ -424,12 +425,11 @@ export class itemEditor extends FFGFormApplication {
   async onDropMod(event) {
     CONFIG.logger.debug("caught mod drag-and-drop");
     if (this.data.clickedObject.type !== "itemattachment") {
-      ui.notifications.info("You can only drag-and-drop mods onto attachments.");
+      ui.notifications.info(game.i18n.localize("SWFFG.Items.Popout.ModsOnAttachments"));
       return;
     }
 
     let data;
-    const li = event.currentTarget;
 
     try {
       data = JSON.parse(event.dataTransfer.getData("text/plain"));
@@ -535,7 +535,7 @@ export class itemEditor extends FFGFormApplication {
     // [data-action] dispatcher / the form, which was closing the editor window.
     event.preventDefault();
     event.stopPropagation();
-    if(this.actor && !this.data.sourceObject.parent?.verifyEditModeIsNotEnabled()) return;
+    if (this.data.sourceObject.actor && !this.data.sourceObject.actor.verifyEditModeIsNotEnabled()) return;
 
     let action = event.currentTarget.getAttribute('data-action');
     if (action === 'create') {
@@ -580,36 +580,12 @@ export class itemEditor extends FFGFormApplication {
   }
 
   /**
-   * When an attachment or mod type is changed, update the dropdown choices
+   * Note the kind of item this one fits. The form saves the change and re-renders by itself; the modifiers stay as they
+   * are, since every kind offers the same ones (resetting them here failed on any item that had a modifier).
    * @param event
-   * @returns {Promise<void>}
    */
-  async _updateType(event) {
-    // update our local record of which "attachmentType" we're on so dropdowns render correctly
+  _updateType(event) {
     this.data.clickedObject.system.type = event.currentTarget.value;
-    // iterate over mods and update the modifier to be the first choice of the first modifierType
-    // this is done because the selected modifier type changes when the "attachmentType" is changed
-    // (a modification saved by the old modifications editor can have no attributes at all)
-    for (let mod of Object.keys(this.data.clickedObject.system.attributes ?? {})) {
-      this.data.clickedObject.system.attributes[mod].modtype = Object.values(CONFIG.FFG.allowableModifierTypes[event.currentTarget.value])[0].value;
-      this.data.clickedObject.system.attributes[mod].mod = Object.values(CONFIG.FFG.allowableModifierTypes[Object.values(CONFIG.FFG.allowableModifierTypes[event.currentTarget.value])[0].value])[0].value;
-    }
-
-    // if the item is an attachment, we also need to update mods on modifications
-    if (this.data.clickedObject.type === "itemattachment") {
-      for (let modifier of Object.keys(this.data.clickedObject.system.itemmodifier)) {
-        // modifiers sometimes don't have the attributes in them...
-        if (Object.keys(this.data.clickedObject.system.itemmodifier[modifier].system).includes("attributes")) {
-          for (let mod of Object.keys(this.data.clickedObject.system.itemmodifier[modifier].system.attributes)) {
-            this.data.clickedObject.system.itemmodifier[modifier].system.attributes[mod].modtype = Object.values(CONFIG.FFG.allowableModifierTypes[event.currentTarget.value])[0].value;
-            this.data.clickedObject.system.itemmodifier[modifier].system.attributes[mod].mod = Object.values(CONFIG.FFG.allowableModifierTypes[Object.values(CONFIG.FFG.allowableModifierTypes[event.currentTarget.value])[0].value])[0].value;
-          }
-        }
-      }
-    }
-
-    // re-render the form so we see the updated dropdown selections/options
-    this.render(true);
   }
 
   /**
@@ -844,9 +820,11 @@ export class itemEditor extends FFGFormApplication {
       // Deep clone (see the constructor): mutating the live entries would pre-apply the
       // change to `_source` and make the update at the end of this branch a no-op.
       updateData = foundry.utils.deepClone(this.data.sourceObject.system.itemmodifier);
+      // by id where the entry has one, else by name; one entry only, though two may share the name
+      const { _id, name } = this.data.clickedObject;
+      const edited = (_id && updateData.find((entry) => entry._id === _id)) || updateData.find((entry) => entry.name === name);
       for (let modifier of updateData) {
-        // select based on names instead of IDs, as IDs are not present here
-        if (modifier.name === this.data.clickedObject.name) {
+        if (modifier === edited) {
           // iterate over the mods on the existing item and remove them if they are not present in the new data.
           // A modification saved by the old modifications editor may have no attributes at all (see
           // mergeModificationRows); the merge below writes the form's `{}` back and repairs it.
@@ -967,7 +945,7 @@ export class talentEditor extends itemEditor {
    * @param event
    */
   async _modControl(event) {
-    if(this.actor && !this.data.sourceObject.parent?.verifyEditModeIsNotEnabled()) return;
+    if (this.data.sourceObject.actor && !this.data.sourceObject.actor.verifyEditModeIsNotEnabled()) return;
 
     let action = event.currentTarget.getAttribute('data-action');
     if (action === 'create') {
@@ -1019,13 +997,13 @@ export class talentEditor extends itemEditor {
    */
   async _enrichData() {
     let enriched = this.data;
-    enriched.clickedObject.enrichedDescription = await foundry.applications.ux.TextEditor.implementation.enrichHTML(normalizeOggDudeBreaks(this.data.clickedObject.description));
+    enriched.clickedObject.enrichedDescription = await foundry.applications.ux.TextEditor.implementation.enrichHTML(normalizeOggDudeBreaks(this.data.clickedObject.description), { secrets: this.data.sourceObject.isOwner });
     return enriched;
   }
 
   /** @override */
   async _updateObject(event, formData) {
-    if(this.actor && !this.data.sourceObject.parent?.verifyEditModeIsNotEnabled()) return;
+    if (this.data.sourceObject.actor && !this.data.sourceObject.actor.verifyEditModeIsNotEnabled()) return;
 
     CONFIG.logger.debug("Updating talent");
     formData = foundry.utils.expandObject(formData);
@@ -1048,7 +1026,6 @@ export class talentEditor extends itemEditor {
       for (const attrKey of Object.keys(this.data.sourceObject.system.talents[this.data.talentId].attributes)) {
         if (!Object.keys(formData.attributes).includes(attrKey)) {
           formData.attributes[`-=${attrKey}`] = null;
-          delete this.data.sourceObject.system.attributes[attrKey];
           // delete the active effect
           const match = existingActiveEffects.find(i => i.name === attrKey);
           if (match) {
@@ -1231,7 +1208,7 @@ export class forcePowerEditor extends itemEditor {
    */
   async _enrichData() {
     let enriched = this.data;
-    enriched.clickedObject.enrichedDescription = await foundry.applications.ux.TextEditor.implementation.enrichHTML(normalizeOggDudeBreaks(this.data.clickedObject.description));
+    enriched.clickedObject.enrichedDescription = await foundry.applications.ux.TextEditor.implementation.enrichHTML(normalizeOggDudeBreaks(this.data.clickedObject.description), { secrets: this.data.sourceObject.isOwner });
     return enriched;
   }
 
@@ -1255,7 +1232,6 @@ export class forcePowerEditor extends itemEditor {
       for (const attrKey of Object.keys(this.data.sourceObject.system.upgrades[this.data.upgradeId].attributes)) {
         if (!Object.keys(formData.attributes).includes(attrKey)) {
           formData.attributes[`-=${attrKey}`] = null;
-          delete this.data.sourceObject.system.attributes[attrKey];
           // delete the active effect
           const match = existingActiveEffects.find(i => i.name === attrKey);
           if (match) {

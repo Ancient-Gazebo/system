@@ -73,7 +73,7 @@ export default class ItemDescriptors {
 
         try {
           // attempt to select the specific compendium for this type of mod
-          pack = packMap[data.data.type];
+          pack = packMap[data.data.type] ?? packMap["all"];
         } catch (err) {
           // but fail back to the generic compendium
           pack = packMap["all"];

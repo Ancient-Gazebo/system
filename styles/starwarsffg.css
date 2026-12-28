@@ -2327,23 +2327,14 @@ img {
   height: auto;
   overflow-y: auto;
 }
-.starwarsffg .group-manager {
-  overflow-y: auto;
-  font-family: Roboto, sans-serif;
-  color: #222222;
-  height: 100%;
-  width: auto;
+.starwarsffg.group-manager .window-content {
   text-align: center;
 }
-.starwarsffg .group-manager .PC-list {
+.starwarsffg.group-manager .PC-list {
   margin: 20px 0;
 }
-.starwarsffg .group-manager .initiative-mode {
+.starwarsffg.group-manager .initiative-mode {
   width: 100%;
-}
-.starwarsffg .group-manager .player-character:hover {
-  background: rgba(25, 24, 19, 0.03);
-  margin: 2px;
 }
 .starwarsffg .item:hover .hover {
   text-decoration: underline;

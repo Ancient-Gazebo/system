@@ -60,12 +60,8 @@ export default class ModifierHelpers {
                 total += parseInt(item.system.soak.adjusted, 10);
               }
               if ((key === "Defence-Melee" || key === "Defence-Ranged") && item.system?.defence) {
-                // get the highest defense item
-                const shouldUse = items.filter((i) => item.system.defence >= i.system.defence).length >= 0;
-                if (shouldUse) {
-                  sources.push({ modtype, key, name: item.name, value: item.system.defence.adjusted, type: item.type });
-                  total += parseInt(item.system.defence.adjusted, 10);
-                }
+                sources.push({ modtype, key, name: item.name, value: item.system.defence.adjusted, type: item.type });
+                total += parseInt(item.system.defence.adjusted, 10);
               }
               if (attrsToApply.length > 0) {
                 attrsToApply.forEach((attr) => {

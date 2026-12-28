@@ -5,6 +5,7 @@ import Medicine from "./medicine.js";
 import TalentReactions from "./talent-reactions.js";
 import TalentMystic from "./talent-mystic.js";
 import ForceTalents from "./force-talents.js";
+import CheckOutcome from "../dice/check-outcome.js";
 
 /** The skills the rules name for the check. */
 const SKILLS = ["Cool", "Discipline"];
@@ -202,9 +203,17 @@ export default class StrainRecovery {
       {
         profile: DiceHelpers.buildProfileOptions(actor.system, null, rolled, assemble),
         messageFlags: { [FLAG]: { actorUuid: actor.uuid, skill } },
-        onRolled: (message, roll) => this._onRolled(actor, skill, message, roll, override),
+        outcome: { type: "strainRecovery", data: { actorUuid: actor.uuid, skill, override } },
       }
     );
+  }
+
+  /** Call once at ready. */
+  static register() {
+    CheckOutcome.define("strainRecovery", async ({ actorUuid, skill, override }, { message, roll, rerolled }) => {
+      const actor = await fromUuid(actorUuid);
+      if (actor) await this._onRolled(actor, skill, message, roll, override || rerolled);
+    });
   }
 
   /** Whether the strain-recovery talents are read at all (the Talent Use Tracking table tool). */

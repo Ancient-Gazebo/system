@@ -20,7 +20,7 @@
  * (`destinyRerolledAs`, which Spend Results and the other card tools already honour, plus
  * `talentRerolledAs`), through the active GM when the user cannot write to it.
  */
-import { buildReroll, carriedFlags } from "../dice/reroll.js";
+import { buildReroll, rerollFlags } from "../dice/reroll.js";
 import SpendResults from "./spend-results.js";
 import TalentAutomation, { talentRanks } from "./talent-automation.js";
 import TalentUses from "./talent-uses.js";
@@ -32,6 +32,7 @@ import DestinySession from "./destiny-session.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { strainTrack } from "./status-effects.js";
 import { escapeHTML } from "./html.js";
+import CheckOutcome from "../dice/check-outcome.js";
 
 const { DialogV2 } = foundry.applications.api;
 
@@ -291,7 +292,7 @@ export default class TalentRerolls {
       author: game.user.id,
       speaker: message.speaker,
       flavor,
-      flags: { starwarsffg: { ...carriedFlags(message), [FLAG]: { of: message.id, talent: entry.talent, by: entry.actor.uuid, userId: game.user.id }, ...(message.flags?.starwarsffg?.check ? { check: skillLabel ? { ...message.flags.starwarsffg.check, skill: entry.kind === "quickWitted" ? this._skillKey(roller, "Cool") : entry.kind === "encouraging" ? this._skillKey(roller, entry.skill) ?? entry.skill : skill } : message.flags.starwarsffg.check } : {}) } },
+      flags: { starwarsffg: { ...rerollFlags(message), [FLAG]: { of: message.id, talent: entry.talent, by: entry.actor.uuid, userId: game.user.id }, ...(message.flags?.starwarsffg?.check ? { check: skillLabel ? { ...message.flags.starwarsffg.check, skill: entry.kind === "quickWitted" ? this._skillKey(roller, "Cool") : entry.kind === "encouraging" ? this._skillKey(roller, entry.skill) ?? entry.skill : skill } : message.flags.starwarsffg.check } : {}) } },
     };
     const draft = await reroll.toMessage(data, { create: false });
     draft.updateSource({ whisper: (message.whisper ?? []).map((user) => user?.id ?? user).filter(Boolean), blind: Boolean(message.blind) });
@@ -299,6 +300,7 @@ export default class TalentRerolls {
     if (!created) return;
 
     await this._markReplaced(message, created);
+    await CheckOutcome.replay(message, created);
     await stampUse(entry.actor, entry.talent, entry.period);
     const lines = [entry.kind === "lateral" ? t("Done.Lateral", { name: entry.actor.name, roller: roller.name }) : t("Done.Rerolled", { name: roller.name, talent: entry.talent })];
     if (paid) lines.push(DestinySession.spentText(paid.side, paid.pool));

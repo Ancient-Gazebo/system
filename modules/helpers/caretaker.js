@@ -24,13 +24,14 @@
  */
 import TalentAutomation, { talentRanks } from "./talent-automation.js";
 import TalentRerolls from "./talent-rerolls.js";
-import { carriedFlags } from "../dice/reroll.js";
+import { rerollFlags } from "../dice/reroll.js";
 import SpendResults from "./spend-results.js";
 import EncounterRecovery from "./encounter-recovery.js";
 import { activeCombat } from "./combat-turns.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
 import { escapeHTML } from "./html.js";
+import CheckOutcome from "../dice/check-outcome.js";
 
 const TALENT = "Caretaker";
 /** The marker the patient carries until their next check. */
@@ -323,7 +324,7 @@ export default class Caretaker {
         // marked as a Talent Reroll, so the old card is replaced through talent-rerolls' GM query
         talentReroll: { of: message.id, talent, by: roller?.uuid ?? null, userId: game.user.id },
         // the attack and talent details of the card (dice/reroll.js)
-        ...carriedFlags(message),
+        ...rerollFlags(message),
       },
     };
     const draft = await roll.toMessage({ user: game.user.id, author: game.user.id, speaker: message.speaker, flavor, flags }, { create: false });
@@ -331,6 +332,7 @@ export default class Caretaker {
     const created = await ChatMessage.implementation.create(draft.toObject());
     if (!created) return null;
     await TalentRerolls._markReplaced(message, created);
+    await CheckOutcome.replay(message, created);
     return created;
   }
 

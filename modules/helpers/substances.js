@@ -26,6 +26,7 @@ import { applyToTargetActor } from "./gm-bridge.js";
 import { MARKER, STATUS, strainTrack } from "./status-effects.js";
 import { currentCombatant, turnKey } from "./combat-turns.js";
 import { escapeHTML } from "./html.js";
+import CheckOutcome from "../dice/check-outcome.js";
 
 const nat = (value) => Math.max(0, Math.trunc(Number(value)) || 0);
 const t = (key, data) => (data ? game.i18n.format(`SWFFG.Substances.${key}`, data) : game.i18n.localize(`SWFFG.Substances.${key}`));
@@ -51,6 +52,8 @@ function foes(a, b) {
 }
 /** "5 wounds and 2 strain" */
 const harm = (actor, wounds, strain) => t(wounds && strain ? "Done.Harm" : wounds ? "Done.HarmWounds" : "Done.HarmStrain", { name: actor.name, wounds, strain });
+/** A value of the actor's without what the marker of an earlier dose adds to it. */
+const without = (effect, path, value) => value - (effect?.changes ?? []).filter((change) => change.key === path && change.type === AE_TYPES.ADD).reduce((sum, change) => sum + (Number(change.value) || 0), 0);
 /** The substance records on an actor's markers. */
 const flagsOf = (actor) => [...(actor?.effects ?? [])].filter((effect) => !effect.disabled && effect.flags?.starwarsffg?.substance).map((effect) => ({ effect, flags: effect.flags.starwarsffg }));
 
@@ -229,7 +232,7 @@ export default class Substances {
 
     const changes = changesFor(target, spec.during?.dice);
     for (const [which, value] of Object.entries(spec.during?.characteristics ?? {})) {
-      if (value > 0 && charOf(target, which) >= 6) lines.push(t("Done.AtSix", { name: target.name, characteristic: which }));
+      if (value > 0 && without(again, `system.characteristics.${which}.value`, charOf(target, which)) >= 6) lines.push(t("Done.AtSix", { name: target.name, characteristic: which }));
       else changes.push({ key: `system.characteristics.${which}.value`, type: AE_TYPES.ADD, value: String(value) });
     }
     for (const [path, value] of Object.entries(spec.during?.stats ?? {})) changes.push({ key: `system.stats.${path}`, type: AE_TYPES.ADD, value: String(value) });
@@ -356,13 +359,13 @@ export default class Substances {
       undefined,
       {
         messageFlags: { poisonRoll: { actorUuid: actor.uuid, name: poison.name } },
-        onRolled: (message, roll) => this._onRolled(actor, poison, (roll ?? message?.rolls?.[0])?.ffg ?? {}),
+        outcome: { type: "poison", data: { actorUuid: actor.uuid, poison } },
       }
     );
   }
 
   /** What a check to resist came to. */
-  static async _onRolled(actor, poison, ffg) {
+  static async _onRolled(actor, poison, { message, ffg }) {
     const { spec } = poison;
     const threat = nat(ffg.threat);
     const despair = nat(ffg.despair);
@@ -373,7 +376,7 @@ export default class Substances {
       if (strain && track) await applyToTargetActor(actor, { type: "damage", path: `system.stats.${track}.value`, delta: strain });
       return postLines([t("Done.Strain", { name: actor.name, count: strain })], { speaker: speakerOf(actor), icon: "fa-solid fa-face-dizzy" });
     }
-    const outcome = { poison, failed, threat, despair };
+    const outcome = { poison, failed, threat, despair, checkId: message.id };
     const by = poison.by ? await fromUuid(poison.by) : null;
     const talents = TalentAutomation.enabled && by && by.uuid !== actor.uuid;
     // Delayed Dose: whoever gave it decides whether it works now or later
@@ -400,8 +403,12 @@ export default class Substances {
     if (failed) {
       const flags = { substance: { kind: "poison", name, by: poison.by ?? null }, ...(spec.flags ?? {}) };
       const changes = changesFor(actor, spec.changes);
-      for (const which of spec.zero ?? []) changes.push({ key: `system.characteristics.${which}.value`, type: AE_TYPES.ADD, value: String(-charOf(actor, which)) });
-      if (spec.half) for (const track of ["wounds", "strain"]) if (nat(actor.system?.stats?.[track]?.max)) changes.push({ key: `system.stats.${track}.max`, type: AE_TYPES.ADD, value: String(-Math.floor(nat(actor.system.stats[track].max) / 2)) });
+      const again = marker(actor, `talent-drug-${slug(name)}`);
+      for (const which of spec.zero ?? []) {
+        const key = `system.characteristics.${which}.value`;
+        changes.push({ key, type: AE_TYPES.ADD, value: String(-without(again, key, charOf(actor, which))) });
+      }
+      if (spec.half) for (const track of ["wounds", "strain"]) if (nat(actor.system?.stats?.[track]?.max)) changes.push({ key: `system.stats.${track}.max`, type: AE_TYPES.ADD, value: String(-Math.floor(without(again, `system.stats.${track}.max`, nat(actor.system.stats[track].max)) / 2)) });
       let ticks = spec.ticks ? [...spec.ticks] : null;
       if (ticks && spec.tickPerThreat) for (let i = 0; i < threat; i++) ticks.push({ ...ticks.at(-1) });
       if (ticks) ticks = ticks.slice(0, long(ticks.length));
@@ -496,10 +503,11 @@ export default class Substances {
     const victim = row.victimUuid ? await fromUuid(row.victimUuid) : actor;
     switch (row.reaction) {
       case "po-now":
-        await this.land(victim, row.outcome);
+        // part of what the check did: a reroll takes it back as well
+        await CheckOutcome.extend(row.outcome.checkId, () => this.land(victim, row.outcome));
         return [];
       case "po-delay":
-        await mark(actor, { key: `talent-drug-delayed-${foundry.utils.randomID(6)}`, name: t("Marker.Delayed", { name: victim.name, poison: row.outcome.poison.name }), img: POISON_IMG, flags: { delayed: { victimUuid: victim.uuid, outcome: row.outcome } }, life: { session: true } });
+        await CheckOutcome.extend(row.outcome.checkId, () => mark(actor, { key: `talent-drug-delayed-${foundry.utils.randomID(6)}`, name: t("Marker.Delayed", { name: victim.name, poison: row.outcome.poison.name }), img: POISON_IMG, flags: { delayed: { victimUuid: victim.uuid, outcome: row.outcome } }, life: { session: true } }));
         return [t("Done.Delayed", { poison: row.outcome.poison.name })];
       case "po-crit": {
         const { ApplyCrit } = await import("./apply-crit.js");
@@ -578,7 +586,7 @@ export default class Substances {
         if (!victim) return;
         await payDestiny(actor);
         await effect.delete();
-        return this.land(victim, outcome);
+        return CheckOutcome.extend(outcome.checkId, () => this.land(victim, outcome));
       }
     }
   }
@@ -650,6 +658,10 @@ export default class Substances {
   }
 
   static register() {
+    CheckOutcome.define("poison", async ({ actorUuid, poison }, ctx) => {
+      const actor = await fromUuid(actorUuid);
+      if (actor) await this._onRolled(actor, poison, ctx);
+    });
     CONFIG.queries["starwarsffg.substanceCrits"] = async ({ actorUuid, ids } = {}) => {
       const actor = await fromUuid(actorUuid);
       if (!game.user.isGM || !actor) return false;
@@ -673,7 +685,7 @@ export default class Substances {
     });
     Hooks.on("deleteActiveEffect", (effect, options) => {
       const flags = effect.flags?.starwarsffg;
-      if (!this.enabled || !flags?.substanceAfter || options?.ffgCured || !(effect.parent instanceof Actor) || !game.users.activeGM?.isSelf) return;
+      if (!this.enabled || !flags?.substanceAfter || options?.ffgCured || options?.ffgOutcomeUndo || !(effect.parent instanceof Actor) || !game.users.activeGM?.isSelf) return;
       this._woreOff(effect).catch((err) => console.warn("Star Wars FFG | A drug's after-effects failed", err));
     });
   }

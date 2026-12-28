@@ -224,6 +224,8 @@ export class FFGFormApplication extends HandlebarsApplicationMixin(ApplicationV2
     let resolveFlush;
     let rejectFlush;
     this._submitInFlight = new Promise((res, rej) => { resolveFlush = res; rejectFlush = rej; });
+    // the caller below gets the error; this copy of it is for a submit that joined in, if there is one
+    this._submitInFlight.catch(() => {});
     let iter = 0;
     try {
       do {

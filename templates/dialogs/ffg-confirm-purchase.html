@@ -1,14 +1,10 @@
 <select name="purchase" id="ffgPurchase">
   <option>{{localize "SWFFG.Actors.Sheets.Purchase.Dropdown" itemType=itemType}}</option>
   {{#each groups as |group| }}
-    {{#if (eq ../itemCategory "forcepower") }} %}
+    {{#if (eq ../itemCategory "forcepower") }}
       <optgroup label="{{ group }} {{ localize 'SWFFG.ForceRating' }}">
     {{else}}
-        {{#if (eq ../itemCategory "specialization") }}
-          <optgroup label="{{ group }}">
-        {{else}}
-          <optgroup label="{{ group }}">
-        {{/if}}
+          <optgroup label="{{ localize (concat 'SWFFG.Actors.Sheets.Purchase.Group' group) }}">
     {{/if}}
     <!-- force rating -->
     {{#each ../selectableItems as |data id|}}
@@ -22,12 +18,12 @@
         <option value="{{id}}" data-source="{{data.source}}" data-cost="{{../../baseCost}}">{{data.name}} ({{../../baseCost}} XP)</option>
       {{/each}}
     {{/if}}
-    {{#if (eq group "In Career") }}
+    {{#if (eq group "InCareer") }}
       {{#each ../inCareer as |data id|}}
         <option value="{{id}}" data-source="{{data.source}}" data-cost="{{../../baseCost}}">{{data.name}} ({{../../baseCost}} XP)</option>
       {{/each}}
     {{/if}}
-    {{#if (eq group "Out of Career") }}
+    {{#if (eq group "OutOfCareer") }}
       {{#each ../outCareer as |data id|}}
         <option value="{{id}}" data-source="{{data.source}}" data-cost="{{../../baseCost}}">{{data.name}} ({{../../baseCost}} XP)</option>
       {{/each}}

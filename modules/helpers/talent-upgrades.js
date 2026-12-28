@@ -59,6 +59,7 @@ import { AE_TYPES } from "../config/ffg-active-effect-types.js";
 import { STATUS } from "./status-effects.js";
 import { activeCombat, isActorsTurn } from "./combat-turns.js";
 import { applyToTargetActor } from "./gm-bridge.js";
+import CheckOutcome from "../dice/check-outcome.js";
 
 const improved = (talent) => `${talent} (Improved)`;
 const supreme = (talent) => `${talent} (Supreme)`;
@@ -888,10 +889,7 @@ export default class TalentUpgrades {
       difficulty: nat(crit.system?.severity?.value ?? crit.system?.severity) || 1,
       data: { done: true },
       pilot: { spendAction: async () => {} },
-      after: async (_message, roll) => {
-        if (nat(roll?.ffg?.success)) await applyToTargetActor(actor, { type: "heal-crit", itemIds: [crit.id] });
-        await postLines([t(nat(roll?.ffg?.success) ? "Done.trance" : "Done.tranceFailed", { name: nameOf(actor), crit: crit.name })], { speaker: speakerOf(actor), icon: "fa-solid fa-bed-pulse" });
-      },
+      outcome: { type: "healingTrance", data: { actorUuid: actor.uuid, critId: crit.id } },
     });
     return [];
   }
@@ -920,14 +918,8 @@ export default class TalentUpgrades {
       difficulty: Math.max(0, 5 - ranks),
       data: { done: true },
       pilot: { spendAction: async () => {} },
-      after: async (_message, roll) => {
-        const triumph = nat(roll?.ffg?.triumph) > 0;
-        const success = nat(roll?.ffg?.success) * (triumph ? 2 : 1);
-        const total = success ? base + 100 + Math.round((base * (success - 1)) / 10) : Math.round(base * (triumph ? 0.75 : 0.5));
-        await CurrencyManager.add(actor, total);
-        await stamp();
-        await postLines([t(success ? "Done.investWon" : "Done.investLost", { name: actor.name, money: CurrencyManager.format(total) })], { speaker: speakerOf(actor), icon: "fa-solid fa-chart-line" });
-      },
+      after: stamp,
+      outcome: { type: "soundInvestments", data: { actorUuid: actor.uuid, base } },
     });
     return [];
   }
@@ -1077,6 +1069,22 @@ export default class TalentUpgrades {
   }
 
   static register() {
+    CheckOutcome.define("healingTrance", async ({ actorUuid, critId }, { ffg }) => {
+      const actor = await fromUuid(actorUuid);
+      const crit = actor?.items.get(critId);
+      if (!crit) return;
+      if (nat(ffg.success)) await applyToTargetActor(actor, { type: "heal-crit", itemIds: [critId] });
+      await postLines([t(nat(ffg.success) ? "Done.trance" : "Done.tranceFailed", { name: nameOf(actor), crit: crit.name })], { speaker: speakerOf(actor), icon: "fa-solid fa-bed-pulse" });
+    });
+    CheckOutcome.define("soundInvestments", async ({ actorUuid, base }, { ffg }) => {
+      const actor = await fromUuid(actorUuid);
+      if (!actor) return;
+      const triumph = nat(ffg.triumph) > 0;
+      const success = nat(ffg.success) * (triumph ? 2 : 1);
+      const total = success ? base + 100 + Math.round((base * (success - 1)) / 10) : Math.round(base * (triumph ? 0.75 : 0.5));
+      await CurrencyManager.add(actor, total);
+      await postLines([t(success ? "Done.investWon" : "Done.investLost", { name: actor.name, money: CurrencyManager.format(total) })], { speaker: speakerOf(actor), icon: "fa-solid fa-chart-line" });
+    });
     if (CONFIG.queries) {
       CONFIG.queries[FLIP_QUERY] = async ({ actorUuid, count } = {}, { user } = {}) => {
         const actor = await fromUuid(actorUuid);

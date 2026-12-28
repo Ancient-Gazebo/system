@@ -21,6 +21,7 @@ import { skillKeyIn } from "./skill-keys.js";
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
 import { escapeHTML } from "./html.js";
 import Traits from "./traits.js";
+import CheckOutcome from "../dice/check-outcome.js";
 
 const n = (value) => Math.max(0, Math.trunc(Number(value) || 0));
 const t = (key, data) => (data ? game.i18n.format(`SWFFG.LongRecovery.${key}`, data) : game.i18n.localize(`SWFFG.LongRecovery.${key}`));
@@ -173,14 +174,21 @@ export default class LongRecovery {
       undefined,
       {
         profile: DiceHelpers.buildProfileOptions(actor.system, null, rolled, assemble),
-        onRolled: async (message, roll) => {
-          done = true;
-          await this._result(actor, crit, plan, (roll ?? message?.rolls?.[0])?.ffg ?? {});
-        },
+        outcome: { type: "longRecovery", data: { actorUuid: actor.uuid, critId: crit.id, plan: { kind: plan.kind } } },
+        onRolled: () => (done = true),
       }
     );
     await RollBuilderFFG.whenFree();
     return done;
+  }
+
+  /** Call once at ready. */
+  static register() {
+    CheckOutcome.define("longRecovery", async ({ actorUuid, critId, plan }, { ffg }) => {
+      const actor = await fromUuid(actorUuid);
+      const crit = actor?.items.get(critId);
+      if (crit) await this._result(actor, crit, plan, ffg);
+    });
   }
 
   static async _result(actor, crit, plan, ffg) {

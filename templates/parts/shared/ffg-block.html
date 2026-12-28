@@ -7,23 +7,6 @@
         {{else}} {{localize title}}{{/if}}{{#if sendcurrency}}<button type="button" class="ffg2-rest ffg-send-currency-button" data-currency="{{sendcurrency}}" title="{{localize "SWFFG.SendCurrency.Button" currency=title}}"><i class="fa-solid fa-paper-plane"></i></button>{{/if}}
       </div>
       <div class="block-attribute">
-        {{#if (eq blocktype "pills")}}
-        <ul class="item-pill-list">
-          {{#each fields as |item id|}}
-            <li class="item-pill {{#if adjusted}}adjusted{{/if}}" data-item-name="{{../name}}" data-item-index="{{#if adjusted}}{{item.flags.starwarsffg.ffgTempItemIndex}}{{else}}{{id}}{{/if}}">
-            {{item.name}}
-            {{#if item.system.rank_current}}
-              <i class="rank">{{item.system.rank_current}}</i>
-            {{else}}
-              {{#if item.system.rank}}
-              <i class="rank">{{item.system.rank}}</i>
-              {{/if}}
-            {{/if}}
-            {{#if adjusted}}{{else}}<i class="fas fa-times item-delete"></i>{{/if}}
-          </li>
-          {{/each}}
-        </ul>
-        {{/if}}
         {{#if (or (eq blocktype "single") (eq blocktype "double") (eq blocktype "full")) }}
           {{#if (eq type "Boolean")}}
             <input class="ranked-toggle" style="text-align: center;" type="checkbox" name="{{name}}" data-dtype="{{type}}" {{checked value}} />
@@ -49,12 +32,12 @@
                 {{#unless entry.refunded}}{{#if (or (eq entry.action "purchased") (eq entry.action "adjusted")) }}
                   {{#if (eq entry.id undefined) }}
                     {{#if entry.refund}}
-                      <a class="xp refund" title="Refund Purchase" data-refund-kind="{{ entry.refund.kind }}" data-refund-type="{{ entry.refund.type }}" data-refund-item="{{ entry.refund.itemId }}" data-refund-node="{{ entry.refund.nodeId }}" data-refund-name="{{ entry.refund.name }}">
+                      <a class="xp refund" title="{{localize 'SWFFG.Tooltip.RefundPurchase'}}" data-refund-kind="{{ entry.refund.kind }}" data-refund-type="{{ entry.refund.type }}" data-refund-item="{{ entry.refund.itemId }}" data-refund-node="{{ entry.refund.nodeId }}" data-refund-name="{{ entry.refund.name }}">
                         <i class="fa-solid fa-rotate-left"></i>
                       </a>
                     {{/if}}
                   {{else}}
-                    <a class="xp refund" title="Refund Purchase" data-id="{{ entry.id }}">
+                    <a class="xp refund" title="{{localize 'SWFFG.Tooltip.RefundPurchase'}}" data-id="{{ entry.id }}">
                       <i class="fa-solid fa-rotate-left"></i>
                     </a>
                   {{/if}}

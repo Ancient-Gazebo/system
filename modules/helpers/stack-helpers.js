@@ -1,4 +1,5 @@
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
+import { escapeHTML } from "./html.js";
 
 /**
  * Item stacks: splitting and trading.
@@ -135,14 +136,15 @@ export default class StackHelpers {
   /**
    * Move `quantity` of an item from `sourceActor` to `targetActor`. Caller must own both.
    * Adds to the destination first so an add failure cannot silently destroy the stack.
+   * @returns {Promise<number>} how many were moved: a relayed request can ask for more than is left
    */
   static async _executeLocal({ sourceActor, itemId, quantity, targetActor, merge }) {
     const item = sourceActor.items.get(itemId);
     if (!item) throw new Error("Source item no longer exists");
-    const itemData = item.toObject();
-    await this.addStack(targetActor, itemData, quantity, merge);
+    quantity = this.clampInt(quantity, 1, this.getQuantity(item));
+    await this.addStack(targetActor, item.toObject(), quantity, merge);
     await this.reduceStack(sourceActor, itemId, quantity);
-    return itemData;
+    return quantity;
   }
 
   /* -------------------------------------------- */
@@ -353,14 +355,14 @@ export default class StackHelpers {
     const item = sourceActor.items.get(payload.itemId);
     if (!item) return;
     const name = item.name;
-    await this._executeLocal({
+    const moved = await this._executeLocal({
       sourceActor,
       itemId: payload.itemId,
       quantity: payload.quantity,
       targetActor,
       merge: payload.merge,
     });
-    if (!payload.silent) this._postMoveChat(sourceActor, targetActor, name, payload.quantity);
+    if (!payload.silent) this._postMoveChat(sourceActor, targetActor, name, moved);
   }
 
   /** GM-only: perform a relayed in-place split. */
@@ -380,7 +382,7 @@ export default class StackHelpers {
       content: `<p>${this._t(
         "SWFFG.Stacks.OfferBody",
         "{user} offers {qty}{item} to {target}.",
-        { user: payload.requesterName, qty: qtyLabel, item: `<strong>${payload.itemName}</strong>`, target: payload.targetName }
+        { user: escapeHTML(payload.requesterName), qty: qtyLabel, item: `<strong>${escapeHTML(payload.itemName)}</strong>`, target: escapeHTML(payload.targetName) }
       )}</p>`,
       no: { default: true },
       classes: ["dialog", "starwarsffg"],
@@ -404,13 +406,21 @@ export default class StackHelpers {
       ui.notifications.error(this._t("SWFFG.Stacks.NoTargetPerm", "You do not own the recipient actor."));
       return;
     }
-    await this.addStack(targetActor, payload.itemData, payload.quantity, true);
+    // The offer may have waited a while: take what is still there, so a stack offered to two people
+    // is not handed over twice.
+    const offered = (await fromUuid(payload.sourceUuid))?.items?.get(payload.itemId);
+    if (!offered) {
+      ui.notifications.warn(this._t("SWFFG.Stacks.ItemMissing", "That item no longer exists."));
+      return;
+    }
+    const quantity = this.clampInt(payload.quantity, 1, this.getQuantity(offered));
+    await this.addStack(targetActor, payload.itemData, quantity, true);
     game.socket.emit(this.SOCKET, {
       event: "stackTradeAccepted",
       requesterId: payload.requesterId,
       sourceUuid: payload.sourceUuid,
       itemId: payload.itemId,
-      quantity: payload.quantity,
+      quantity,
       recipientName: game.user.name,
       targetName: payload.targetName,
       itemName: payload.itemName,
@@ -454,8 +464,8 @@ export default class StackHelpers {
       speaker: { alias: sourceActor?.name },
       content: `<i>${this._t("SWFFG.Stacks.MoveChat", "Moved {qty} × {item} to {target}.", {
         qty,
-        item: itemName,
-        target: targetActor?.name,
+        item: escapeHTML(itemName),
+        target: escapeHTML(targetActor?.name),
       })}</i>`,
     });
   }
@@ -464,10 +474,10 @@ export default class StackHelpers {
     const qty = this.clampInt(quantity, 1, Number.MAX_SAFE_INTEGER);
     ChatMessage.create({
       content: `<i>${this._t("SWFFG.Stacks.TradeChat", "{source} gave {qty} × {item} to {target}.", {
-        source: sourceName,
+        source: escapeHTML(sourceName),
         qty,
-        item: itemName,
-        target: targetName,
+        item: escapeHTML(itemName),
+        target: escapeHTML(targetName),
       })}</i>`,
     });
   }
@@ -490,7 +500,7 @@ export default class StackHelpers {
     const content = `
       <form class="ffg-stack-dialog">
         <p>${this._t("SWFFG.Stacks.SplitPrompt", "Split off how many of {item} (have {total})?", {
-          item: `<strong>${item.name}</strong>`,
+          item: `<strong>${escapeHTML(item.name)}</strong>`,
           total,
         })}</p>
         <div class="form-group" style="display:flex;align-items:center;gap:8px;">
@@ -513,9 +523,11 @@ export default class StackHelpers {
     if (!item) return;
     const total = this.getQuantity(item);
 
-    // Reasonable recipients: characters (allies), plus ships/homesteads for stashing cargo.
+    // Reasonable recipients: characters (allies), plus ships/homesteads for stashing cargo. A player is
+    // only offered the ones they may see, so the list does not give away the names of the GM's NPCs.
+    const known = (a) => game.user.isGM || a.hasPlayerOwner || a.testUserPermission(game.user, "LIMITED");
     const candidates = game.actors
-      .filter((a) => a.id !== actor.id && ["character", "vehicle", "homestead", "rival", "nemesis"].includes(a.type))
+      .filter((a) => a.id !== actor.id && ["character", "vehicle", "homestead", "rival", "nemesis"].includes(a.type) && known(a))
       .sort((a, b) => a.name.localeCompare(b.name));
     if (!candidates.length) {
       ui.notifications.warn(this._t("SWFFG.Stacks.NoRecipients", "There is no one to give this to."));
@@ -532,7 +544,7 @@ export default class StackHelpers {
       if (user.character && user.character.id !== actor.id) playing.set(user.character.id, user.name);
     }
     const option = (a) =>
-      `<option value="${a.uuid}">${a.name}${playing.has(a.id) ? ` (${playing.get(a.id)})` : ""}</option>`;
+      `<option value="${a.uuid}">${escapeHTML(a.name)}${playing.has(a.id) ? ` (${escapeHTML(playing.get(a.id))})` : ""}</option>`;
     const online = candidates.filter((a) => playing.has(a.id));
     const others = candidates.filter((a) => !playing.has(a.id));
     const options = online.length
@@ -550,7 +562,7 @@ export default class StackHelpers {
     const content = `
       <form class="ffg-stack-dialog">
         <p>${this._t("SWFFG.Stacks.TradePrompt", "Give {item} to:", {
-          item: `<strong>${item.name}</strong>`,
+          item: `<strong>${escapeHTML(item.name)}</strong>`,
         })}</p>
         <div class="form-group" style="display:flex;align-items:center;gap:8px;margin-bottom:6px;">
           <label style="flex:0 0 auto;">${this._t("SWFFG.Stacks.Recipient", "Recipient")}</label>
@@ -588,7 +600,7 @@ export default class StackHelpers {
       return;
     }
     const options = myCharacters
-      .map((a) => `<option value="${a.uuid}">${a.name}</option>`)
+      .map((a) => `<option value="${a.uuid}">${escapeHTML(a.name)}</option>`)
       .join("");
     const qtyRow =
       total > 1
@@ -601,7 +613,7 @@ export default class StackHelpers {
     const content = `
       <form class="ffg-stack-dialog">
         <p>${this._t("SWFFG.Stacks.WithdrawPrompt", "Take {item} (have {total}) into:", {
-          item: `<strong>${item.name}</strong>`,
+          item: `<strong>${escapeHTML(item.name)}</strong>`,
           total,
         })}</p>
         <div class="form-group" style="display:flex;align-items:center;gap:8px;margin-bottom:6px;">

@@ -26,6 +26,8 @@ export class RollFFG extends Roll {
     this.hasFFG = false;
     this.hasStandard = false;
     this.addedResults = [];
+    /** The ship and role of a crew member's attack, for the card. */
+    this.crew = null;
 
     this.terms = this.parseShortHand(this.terms);
 
@@ -360,31 +362,9 @@ export class RollFFG extends Roll {
       // the Apply Ion button (helpers/ion.js), drawn when either weapon has Ion and the Ion rules are on
       ion: !isPrivate && ionRulesOn() && Boolean(WeaponQualities.qualities(this.data)?.ion || (this.twoWeapon?.data && WeaponQualities.qualities(this.twoWeapon.data)?.ion)),
     };
-    if (chatData?.data?.flags?.starwarsffg.hasOwnProperty('crew')) {
-      chatData.data.crew = chatData.data.flags.starwarsffg.crew;
-    }
-    if (chatData.data.hasOwnProperty('data') && (chatData.data.data.adjusteditemmodifier === undefined || chatData.data.data.adjusteditemmodifier.length === 0)) {
-      // extended metadata is missing, lookup the actor ID so we can embed it for future lookups
-      let candidate_actors = game.actors.filter(actor => actor.items.filter(item => item.id === chatData.data._id).length > 0);
-      if (candidate_actors.length > 0) {
-        if (game.settings.get("starwarsffg", "oldWorldCompatability")) {
-          let test_item = game.actors.get(candidate_actors[0].id).items.get(chatData.data._id);
-          // for whatever reason, sometimes the item we read doesn't have modifiers even though the chat item does
-          // check if this is the case and correct it if it is
-          try {
-            if (test_item.data?.data?.itemmodifier.length === 0 && chatData.data?.data?.itemmodifier) {
-              // there aren't any modifiers on the object, try copying the temp object to it so the link works
-              test_item.data.data.itemmodifier = chatData.data.data.itemmodifier;
-            }
-          } catch (exception) {
-            // required data was missing - best to just move along, citizen
-          }
-        }
-        // fake the UUID flag so we can do the lookup within chat messages
-        chatData.data.flags.starwarsffg.ffgUuid = 'Actor.' + candidate_actors[0].id + '.Item.' + chatData.data._id;
-      }
-    }
-
+    // a message from before the roll carried it: the crew used to be written onto the weapon
+    const crew = this.crew === undefined ? this.data.flags?.starwarsffg?.crew : this.crew;
+    if (crew) chatData.data = { ...(this.data instanceof foundry.abstract.Document ? this.data.toObject(false) : this.data), crew };
     const v12ChatData = migrateDataToSystem(chatData);
 
     // Render the roll display template
@@ -436,6 +416,7 @@ export class RollFFG extends Roll {
     json.data = this.data;
     json.addedResults = this.addedResults;
     json.flavorText = this.flavorText;
+    json.crew = this.crew;
     if (this.attackBoosts) json.attackBoosts = this.attackBoosts;
     if (this.specialAmmo) json.specialAmmo = this.specialAmmo;
     if (this.rerolled) json.rerolled = true;
@@ -453,6 +434,7 @@ export class RollFFG extends Roll {
     roll.data = data.data;
     roll.addedResults = data.addedResults;
     roll.flavorText = data.flavorText;
+    roll.crew = data.crew;
     if (data.twoWeapon) roll.twoWeapon = data.twoWeapon;
     if (data.attackBoosts) {
       roll.attackBoosts = data.attackBoosts;

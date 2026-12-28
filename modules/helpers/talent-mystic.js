@@ -43,6 +43,7 @@ import { AE_TYPES } from "../config/ffg-active-effect-types.js";
 import { DicePoolFFG } from "../dice/pool.js";
 import { escapeHTML } from "./html.js";
 import TextTalents from "./text-talents.js";
+import CheckOutcome from "../dice/check-outcome.js";
 
 const { DialogV2 } = foundry.applications.api;
 
@@ -809,11 +810,7 @@ export default class TalentMystic {
   static async afterAnyRoll(before, app, message, roll) {
     if (!before) return;
     const { actor, doomed } = before;
-    const ffg = roll?.ffg ?? ffgOf(message);
-    if (doomed && nat(ffg.success) <= 0) {
-      await mark(actor, { key: MMARK.doomedThreat, name: t("Marker.DoomedThreat"), img: IMG.doom, changes: skillChanges(actor, "threat", 2), life: { encounter: true } });
-      await postLines([t("Done.DoomedFailed", { name: tokenOf(actor)?.name ?? actor.name })], { speaker: speakerOf(actor), whisperLike: message, icon: "fa-solid fa-skull" });
-    }
+    if (doomed) await CheckOutcome.settle(message, "doomedToFail", { actorUuid: actor.uuid });
     // checks that are not an action: strain recovery, fear, a hazard's check, a check made as a maneuver
     const flags = app?.messageFlags ?? {};
     if (["strainRecovery", "fearRoll", "hazardRoll"].some((key) => key in flags) || flags.talentAction?.asManeuver) return;
@@ -1132,12 +1129,15 @@ export default class TalentMystic {
   /* -------------------------------------------- */
 
   /** After a Medicine check that healed wounds, in a fight: a Destiny Point for healing every turn. */
-  static async naturopathOffer(healer, patient) {
+  /** @returns {Promise<?boolean>} true when it was paid for (`paid`: by the check this one rerolls) */
+  static async naturopathOffer(healer, patient, { paid = false } = {}) {
     const ranks = talentRanks(healer, "Naturopath");
     if (!this.enabled || !patient || !has(healer, "Naturopath (Improved)") || !ranks || !activeCombat()) return;
     if (nat(marker(patient, MMARK.naturopath)?.flags.starwarsffg.ranks) >= ranks) return;
-    const yes = await DialogV2.confirm({ window: { title: "Naturopath (Improved)" }, content: `<p>${escapeHTML(t("Ask.Naturopath", { name: patient.name, count: ranks }))}</p>`, rejectClose: false });
-    if (yes === true) return this._naturopath(healer, patient, patient.name);
+    const yes = paid || await DialogV2.confirm({ window: { title: "Naturopath (Improved)" }, content: `<p>${escapeHTML(t("Ask.Naturopath", { name: patient.name, count: ranks }))}</p>`, rejectClose: false });
+    if (yes !== true) return;
+    await this._naturopath(healer, patient, patient.name, paid);
+    return true;
   }
 
   /** The Pilot's button: a drug or potion the character made or gave, taken by the character or an ally. */
@@ -1152,10 +1152,10 @@ export default class TalentMystic {
     if (patient) return this._naturopath(actor, patient, patient === actor ? actor.name : allies.find((token) => token.actor.uuid === uuid).name);
   }
 
-  static async _naturopath(healer, patient, name) {
+  static async _naturopath(healer, patient, name, paid = false) {
     const ranks = talentRanks(healer, "Naturopath");
     const supreme = has(healer, "Naturopath (Supreme)");
-    const point = await payDestiny(healer);
+    const point = paid ? null : await payDestiny(healer);
     await mark(patient, {
       key: MMARK.naturopath,
       name: t(supreme ? "Marker.NaturopathSupreme" : "Marker.Naturopath", { count: ranks }),
@@ -1165,7 +1165,7 @@ export default class TalentMystic {
       flags: { ranks, turn: turnKey() },
       life: { encounter: true },
     });
-    return postLines([t(supreme ? "Done.NaturopathSupreme" : "Done.Naturopath", { name: healer.name, patient: name, count: ranks }), DestinySession.spentText(point.side, point.pool)], { speaker: speakerOf(healer), icon: "fa-solid fa-mortar-pestle" });
+    return postLines([t(supreme ? "Done.NaturopathSupreme" : "Done.Naturopath", { name: healer.name, patient: name, count: ranks }), ...(point ? [DestinySession.spentText(point.side, point.pool)] : [])], { speaker: speakerOf(healer), icon: "fa-solid fa-mortar-pestle" });
   }
 
   /** The start of a turn (active GM): the patient's wounds. */
@@ -1209,6 +1209,12 @@ export default class TalentMystic {
   }
 
   static register() {
+    CheckOutcome.define("doomedToFail", async ({ actorUuid }, { message, ffg }) => {
+      const actor = await fromUuid(actorUuid);
+      if (!actor || nat(ffg.success) > 0) return;
+      await mark(actor, { key: MMARK.doomedThreat, name: t("Marker.DoomedThreat"), img: IMG.doom, changes: skillChanges(actor, "threat", 2), life: { encounter: true } });
+      await postLines([t("Done.DoomedFailed", { name: tokenOf(actor)?.name ?? actor.name })], { speaker: speakerOf(actor), whisperLike: message, icon: "fa-solid fa-skull" });
+    });
     if (!this.enabled) return;
     const guard = (work) => work.catch((err) => CONFIG.logger?.warn?.("Talent Automation (Mystic) failed", err));
     Hooks.on("updateCombat", (combat) => {

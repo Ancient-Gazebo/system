@@ -27,6 +27,7 @@ import { workingAttachments } from "./working-attachments.js";
 import CompetitiveCheck from "./competitive-check.js";
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
 import { escapeHTML } from "./html.js";
+import CheckOutcome from "../dice/check-outcome.js";
 
 const ZONES = ["fore", "port", "starboard", "aft"];
 const KEY = Object.freeze({
@@ -158,7 +159,9 @@ export default class CrewActions {
     await this._open(crew, rolled.dicePool, rolled.label ?? skill, t(`Name.${key}`), vehicle, {
       ...(fitted?.names.length ? { rangeNotice: { lines: [fitted.names.join(", ")], warnings: [] } } : {}),
       messageFlags: { crewAction: { key, vehicleUuid: vehicle.uuid, targetUuid: one ? targets[0].actor.uuid : null } },
-      onRolled: (_message, roll) => this._done(vehicle, key, crew, roll?.ffg ?? {}, { zone: answer.zone, targets, pilot }),
+      outcome: { type: "crewAction", data: { actorUuid: crew.uuid, vehicleUuid: vehicle.uuid, key, zone: answer.zone ?? null, targets: targets.map((target) => target.document.uuid) } },
+      // one attempt at the hull per encounter, success or not
+      onRolled: async () => key === "repairs" && pilot.markHullDone(vehicle),
     });
   }
 
@@ -167,13 +170,37 @@ export default class CrewActions {
     return DiceHelpers.displayRollDialog(await crew.sheet.getData(), pool, `${game.i18n.localize("SWFFG.Rolling")} ${label}: ${crew.name}`, skillLabel, { name: title, type: "skill" }, `${title} (${vehicle.name})`, undefined, options);
   }
 
+  /** Call once at ready. */
+  static register() {
+    const vehicleAnd = (apply) => async (data, ctx) => {
+      const [vehicle, crew] = await Promise.all([fromUuid(data.vehicleUuid), fromUuid(data.actorUuid)]);
+      if (vehicle && crew) await apply(vehicle, crew, data, ctx.ffg);
+    };
+    CheckOutcome.define("crewAction", vehicleAnd(async (vehicle, crew, { key, zone, targets }, ffg) => {
+      const { default: pilot } = await import("../apps/vehicle-pilot.js");
+      const tokens = (await Promise.all(targets.map((uuid) => fromUuid(uuid)))).filter((token) => token?.actor);
+      if (targets.length && !tokens.length) return;
+      await this._done(vehicle, key, crew, ffg, { zone, targets: tokens, pilot });
+    }));
+    CheckOutcome.define("blanketBarrage", vehicleAnd((vehicle, crew, { weapon }, ffg) => this._blanket(vehicle, crew, weapon, ffg)));
+    CheckOutcome.define("hyperspaceJump", vehicleAnd((vehicle, crew, { hours }, ffg) => {
+      const time = (value) => (value >= 72 ? t("Jump.Days", { count: Math.round((value / 24) * 10) / 10 }) : t("Jump.Hours", { count: Math.round(value * 10) / 10 }));
+      return say(vehicle, [t(n(ffg.success) ? "Done.jump" : "Done.jumpFailed", { name: crew.name, from: time(hours[0]), to: time(hours[1]) })]);
+    }));
+    CheckOutcome.define("breakFree", vehicleAnd(async (vehicle, _crew, _data, ffg) => {
+      const free = n(ffg.success) > 0;
+      if (free) await GearRules.breakFree(vehicle);
+      await say(vehicle, [t(free ? "Done.breakfree" : "Done.breakfreeFailed", { name: vehicle.name })]);
+    }));
+  }
+
+  /** @param {{zone: ?string, targets: TokenDocument[], pilot: object}} more */
   static async _done(vehicle, key, crew, ffg, { zone, targets, pilot }) {
     const success = n(ffg.success);
     const extra = Math.max(0, success - 1);
     const advantage = n(ffg.advantage);
     const until = { untilNextTurnStart: true, turnOf: crew.uuid };
     const put = (actor, tool, name, more = {}) => mark(actor, { key: tool, name, img: "icons/svg/upgrade.svg", life: { encounter: true }, ...more });
-    if (key === "repairs") await pilot.markHullDone(vehicle);
     if (!success) return say(vehicle, [t("Done.Failed", { name: crew.name, action: t(`Name.${key}`) })]);
     switch (key) {
       case "plot":
@@ -255,13 +282,15 @@ export default class CrewActions {
     if (!key) return ui.notifications.warn(t("Errors.NoSkill"));
     const rolled = await DiceHelpers.assemblePool({ actorData: gunner.system, baseSkillKey: key, baseDifficulty: 2 });
     return this._open(gunner, rolled.dicePool, rolled.label ?? key, t("Name.blanket"), vehicle, {
-      onRolled: async (_message, roll) => {
-        if (!n(roll?.ffg?.success)) return say(vehicle, [t("Done.Failed", { name: gunner.name, action: t("Name.blanket") })]);
-        const upgrades = 1 + Math.floor(n(roll.ffg.advantage) / 2);
-        await mark(vehicle, { key: KEY.blanket, name: t("Marker.blanket", { count: upgrades }), img: "icons/svg/explosion.svg", flags: { crewCount: upgrades, barrage: { name: weapon.name, damage: n(weapon.system?.damage?.adjusted ?? weapon.system?.damage?.value) } }, life: { untilEndOfNextTurn: true, turnOf: gunner.uuid } });
-        return say(vehicle, [t("Done.blanket", { name: gunner.name, count: upgrades })]);
-      },
+      outcome: { type: "blanketBarrage", data: { actorUuid: gunner.uuid, vehicleUuid: vehicle.uuid, weapon: { name: weapon.name, damage: n(weapon.system?.damage?.adjusted ?? weapon.system?.damage?.value) } } },
     });
+  }
+
+  static async _blanket(vehicle, gunner, weapon, ffg) {
+    if (!n(ffg.success)) return say(vehicle, [t("Done.Failed", { name: gunner.name, action: t("Name.blanket") })]);
+    const upgrades = 1 + Math.floor(n(ffg.advantage) / 2);
+    await mark(vehicle, { key: KEY.blanket, name: t("Marker.blanket", { count: upgrades }), img: "icons/svg/explosion.svg", flags: { crewCount: upgrades, barrage: weapon }, life: { untilEndOfNextTurn: true, turnOf: gunner.uuid } });
+    return say(vehicle, [t("Done.blanket", { name: gunner.name, count: upgrades })]);
   }
 
   /** Apply Damage's row for a concentrated barrage: its weapons' number as damage on one hit, for 1 advantage. */
@@ -606,7 +635,6 @@ export default class CrewActions {
     if (!skill) return ui.notifications.warn(t("Errors.NoSkill"));
     const difficulty = 1 + (answer.droid ? 1 : 0) + (answer.rushed ? 1 : 0) + n(answer.damage) + (answer.charts ? 1 : 0);
     const hours = { sector: [10, 24], region: [10, 72], regions: [72, 168], galaxy: [168, 504] }[answer.trip].map((value) => value * (Number(answer.drive) || 1));
-    const time = (value) => (value >= 72 ? t("Jump.Days", { count: Math.round((value / 24) * 10) / 10 }) : t("Jump.Hours", { count: Math.round(value * 10) / 10 }));
     const rolled = await DiceHelpers.assemblePool({ actorData: crew.system, baseSkillKey: skill, baseDifficulty: Math.min(5, difficulty) });
     if (difficulty > 5) rolled.dicePool.upgradeDifficulty(difficulty - 5);
     // Enhanced Hyperspace Shields
@@ -618,7 +646,7 @@ export default class CrewActions {
     }
     return this._open(crew, rolled.dicePool, rolled.label ?? skill, t("Name.jump"), vehicle, {
       messageFlags: { crewAction: { key: "jump", vehicleUuid: vehicle.uuid } },
-      onRolled: (_message, roll) => say(vehicle, [t(n(roll?.ffg?.success) ? "Done.jump" : "Done.jumpFailed", { name: crew.name, from: time(hours[0]), to: time(hours[1]) })]),
+      outcome: { type: "hyperspaceJump", data: { actorUuid: crew.uuid, vehicleUuid: vehicle.uuid, hours } },
     });
   }
 
@@ -632,11 +660,7 @@ export default class CrewActions {
     const rolled = await DiceHelpers.assemblePool({ actorData: crew.system, baseSkillKey: skill, baseDifficulty: Math.min(5, beam) });
     if (beam > 5) rolled.dicePool.upgradeDifficulty(beam - 5);
     return this._open(crew, rolled.dicePool, rolled.label ?? skill, t("Name.breakfree"), vehicle, {
-      onRolled: async (_message, roll) => {
-        const free = n(roll?.ffg?.success) > 0;
-        if (free) await GearRules.breakFree(vehicle);
-        return say(vehicle, [t(free ? "Done.breakfree" : "Done.breakfreeFailed", { name: vehicle.name })]);
-      },
+      outcome: { type: "breakFree", data: { actorUuid: crew.uuid, vehicleUuid: vehicle.uuid } },
     });
   }
 

@@ -33,6 +33,7 @@ import { askChoices, chargeStrain, marker, mayUse, postLines, slug, stampUse, to
 import { forceRating, mark, rollTalentCheck, skillKeysOf } from "./talent-tactics.js";
 import { isDroid } from "./talent-upgrades.js";
 import Traits from "./traits.js";
+import CheckOutcome from "../dice/check-outcome.js";
 
 const POWERED = "talent-gear-powered";
 const CLAWS = "talent-gear-claws";
@@ -378,7 +379,7 @@ export default class GearRules {
         else if (/Pierce/i.test(part.lines.join(" "))) add({ key: `gr-pierce-${slug(part.name)}`, talent: part.name, label: t("Option.arquebus"), kind: "count", max, strainPer: 1, quality: "Pierce", qualityPer: 1 });
       }
       for (const part of find(live, /ignores target's melee defense/i)) {
-        const target = AttackModifiers.targetOf?.(actor) ?? [...(game.user.targets ?? [])][0];
+        const target = [...(game.user.targets ?? [])][0];
         const defence = nat(target?.actor?.system?.stats?.defence?.melee);
         add({ key: "gr-dualPhase", talent: part.name, label: t("Option.dualPhase"), period: "encounter", apply: (pool) => (pool.setback = Math.max(0, nat(pool.setback) - defence)) });
       }
@@ -857,9 +858,7 @@ export default class GearRules {
         const pool = new DicePoolFFG({ proficiency: 2, difficulty: info.difficulty });
         const roll = await new RollFFG(pool.renderDiceExpression(), {}, pool).evaluate();
         const message = await roll.toMessage({ speaker: ChatMessage.getSpeaker({ actor }), flavor: `${part.name}: ${part.item.name}` });
-        if (!(nat(message?.rolls?.[0]?.ffg?.success ?? roll.ffg?.success) > 0)) return;
-        await ItemDamage.repair(part.item);
-        return say(t("Done.selfRepair", { item: part.item.name }), "fa-solid fa-screwdriver-wrench");
+        return CheckOutcome.settle(message, "selfRepair", { actorUuid: actor.uuid, itemUuid: part.item.uuid });
       }
       case "stimpack":
         if (!(await mayUse(actor, part.name, "session"))) return;
@@ -869,14 +868,7 @@ export default class GearRules {
         const down = [...actor.items].filter((item) => item.flags?.starwarsffg?.ionDisabled && item.flags?.starwarsffg?.config?.countsAsCybernetic);
         if (!down.length) return ui.notifications.info(t("Errors.NothingDown", { name }));
         if (!(await mayUse(actor, part.name, "encounter"))) return;
-        return rollTalentCheck(actor, { key: "gr-surge", talent: part.name, skills: ["Discipline"], difficulty: 2, period: "encounter", pilot, data: { itemIds: down.map((item) => item.id) }, after: async (_message, roll) => {
-          if (!(nat(roll?.ffg?.success) > 0)) return;
-          const chosen = await askChoices({ title: part.name, hint: t("Ask.surge"), choices: down.map((item) => ({ value: item.id, label: item.name, checked: true })), max: down.length });
-          const items = down.filter((item) => chosen?.values.includes(item.id));
-          if (!items.length || !(await chargeStrain(actor, items.length * 2))) return;
-          for (const item of items) await IonRules.setDisabled(actor, item, false);
-          await say(t("Done.surge", { name, items: items.map((item) => item.name).join(", "), count: items.length * 2 }), "fa-solid fa-plug-circle-bolt");
-        } });
+        return rollTalentCheck(actor, { key: "gr-surge", talent: part.name, skills: ["Discipline"], difficulty: 2, period: "encounter", pilot, outcome: { type: "surge", data: { actorUuid: actor.uuid, title: part.name, itemIds: down.map((item) => item.id) } } });
       }
       case "ignoreCrit":
       case "painEditor": {
@@ -939,8 +931,24 @@ export default class GearRules {
 
   /** Bio-Support Dispenser's stimpack, and a Koromondian vest's damage on a Critical Injury. */
   static register() {
+    CheckOutcome.define("selfRepair", async ({ actorUuid, itemUuid }, { ffg }) => {
+      const [actor, item] = await Promise.all([fromUuid(actorUuid), fromUuid(itemUuid)]);
+      if (!actor || !item || !(nat(ffg.success) > 0)) return;
+      await ItemDamage.repair(item);
+      await postLines([t("Done.selfRepair", { item: item.name })], { speaker: ChatMessage.getSpeaker({ actor }), icon: "fa-solid fa-screwdriver-wrench" });
+    });
+    CheckOutcome.define("surge", async ({ actorUuid, title, itemIds }, { ffg }) => {
+      const actor = await fromUuid(actorUuid);
+      const down = itemIds.map((id) => actor?.items.get(id)).filter((item) => item?.flags?.starwarsffg?.ionDisabled);
+      if (!down.length || !(nat(ffg.success) > 0)) return;
+      const chosen = await askChoices({ title, hint: t("Ask.surge"), choices: down.map((item) => ({ value: item.id, label: item.name, checked: true })), max: down.length });
+      const items = down.filter((item) => chosen?.values.includes(item.id));
+      if (!items.length || !(await chargeStrain(actor, items.length * 2))) return;
+      for (const item of items) await IonRules.setDisabled(actor, item, false);
+      await postLines([t("Done.surge", { name: actor.name, items: items.map((item) => item.name).join(", "), count: items.length * 2 })], { speaker: ChatMessage.getSpeaker({ actor }), icon: "fa-solid fa-plug-circle-bolt" });
+    });
     Hooks.on("updateActor", async (actor, change, options, userId) => {
-      if (userId !== game.user.id || !this.enabled || !["character", "nemesis", "rival"].includes(actor.type)) return;
+      if (options?.ffgOutcomeUndo || userId !== game.user.id || !this.enabled || !["character", "nemesis", "rival"].includes(actor.type)) return;
       const wounds = foundry.utils.getProperty(change, "system.stats.wounds.value");
       const before = options.ffgWoundsBefore?.[actor.id] ?? options.ffgWoundsBefore;
       const max = nat(actor.system?.stats?.wounds?.max);
@@ -950,8 +958,8 @@ export default class GearRules {
       await stampUse(actor, part.name, "encounter");
       await MedicalItems.apply(actor, "stim", actor);
     });
-    Hooks.on("createItem", async (item, _options, userId) => {
-      if (userId !== game.user.id || item.type !== "criticalinjury" || !(item.parent instanceof Actor) || !this.enabled) return;
+    Hooks.on("createItem", async (item, options, userId) => {
+      if (options?.ffgOutcomeUndo || userId !== game.user.id || item.type !== "criticalinjury" || !(item.parent instanceof Actor) || !this.enabled) return;
       const part = worn(item.parent, /suffers Critical Injury, armor suffers minor damage/i, ["armour"])[0];
       if (part) await ItemDamage.damage(part.item, 1);
     });

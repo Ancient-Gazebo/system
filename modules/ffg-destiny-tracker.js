@@ -1,3 +1,4 @@
+import DestinySession from "./helpers/destiny-session.js";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
@@ -10,16 +11,16 @@ const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
  *
  * Rendered exactly once at ready (`dTracker.render(true)` in swffg-main); the
  * pool display is updated in place by the dPool settings' onChange (which
- * rewrites #destinyLight/#destinyDark directly), not by re-rendering -- so the
- * one-time _onRender binding of the socket handler below does not accumulate.
+ * rewrites #destinyLight/#destinyDark directly), not by re-rendering.
  * @extends {ApplicationV2}
  */
 export default class DestinyTracker extends HandlebarsApplicationMixin(ApplicationV2) {
   constructor(object = {}, options = {}) {
     super(options);
     this.object = object;
-    this.destinyQueue = [];
-    this.isRunningQueue = false;
+    // a player's flip is made by the active GM, one after the other
+    this._flips = Promise.resolve();
+    if (game.user.isGM) game.socket.on("system.starwarsffg", (data) => this._onFlipRequest(data));
     if (options?.menu) {
       this.menu = options.menu;
     }
@@ -112,24 +113,6 @@ export default class DestinyTracker extends HandlebarsApplicationMixin(Applicati
     // Make the widget draggable by its body and remember the position per-user.
     this._setupDragging(html);
 
-    // future functionality to allow multiple menu items to be passed in
-
-    $.expr.filters.offscreen = function (el) {
-      var rect = el.getBoundingClientRect();
-      return rect.x + rect.width < 0 || rect.y + rect.height < 0 || rect.y + rect.height > window.innerHeight || rect.x + rect.width > window.innerWidth || rect.x > window.innerWidth || rect.y > window.innerHeight;
-    };
-
-    html.find(".dropbtn").click((event) => {
-      const id = `#${$(event.currentTarget).attr("id")}Content`;
-      $(html.find(id)).toggleClass("show");
-
-      if ($(".dropdown-content").is(":offscreen")) {
-        $(html.find(id)).addClass("vertical");
-      } else {
-        $(html.find(id)).removeClass("vertical");
-      }
-    });
-
     html.find(".dropdown-content a").click((event) => {
       event.preventDefault();
       event.stopPropagation();
@@ -143,61 +126,36 @@ export default class DestinyTracker extends HandlebarsApplicationMixin(Applicati
     html.find(".destiny-points").click(async (event) => {
       // Ignore the click that fires at the end of a drag (see _setupDragging).
       if (this._suppressFlip) { this._suppressFlip = false; return; }
-      const pointType = event.currentTarget.dataset.group;
-      var typeName = null;
+      const side = event.currentTarget.dataset.group === "dPoolLight" ? "light" : "dark";
+      const typeName = DestinySession.poolLabel(side);
       const add = event.shiftKey;
       const remove = event.ctrlKey || event.metaKey;
-      var flipType = null;
-      if (pointType == "dPoolLight") {
-        flipType = "dPoolDark";
-        typeName = game.i18n.localize(game.settings.get("starwarsffg", "destiny-pool-light"));
+      let messageText;
+
+      if (add || remove) {
+        if (!game.user.isGM) return void ui.notifications.warn(game.i18n.localize("SWFFG.DestinyGMOnly"));
+        const points = DestinySession.pool()[side] + (add ? 1 : -1);
+        if (points < 0) return;
+        await game.settings.set("starwarsffg", event.currentTarget.dataset.group, points);
+        messageText = game.i18n.format(add ? "SWFFG.DestinyAdded" : "SWFFG.DestinyRemoved", { side: typeName });
       } else {
-        flipType = "dPoolLight";
-        typeName = game.i18n.localize(game.settings.get("starwarsffg", "destiny-pool-dark"));
-      }
-      var messageText;
-
-      if (!add && !remove) {
-        if (game.settings.get("starwarsffg", pointType) == 0) {
-          ui.notifications.warn(`Cannot flip a ${typeName} point; 0 remaining.`);
-          return;
+        const empty = DestinySession.emptyReason(side);
+        if (empty) return void ui.notifications.warn(empty);
+        let pool;
+        if (game.user.isGM) {
+          pool = await DestinySession.spend(side);
         } else {
-          let pool = { light: 0, dark: 0 };
-          if (flipType == "dPoolLight") {
-            pool.light = game.settings.get("starwarsffg", flipType) + 1;
-            pool.dark = game.settings.get("starwarsffg", pointType) - 1;
-          } else if (flipType == "dPoolDark") {
-            pool.dark = game.settings.get("starwarsffg", flipType) + 1;
-            pool.light = game.settings.get("starwarsffg", pointType) - 1;
-          }
+          if (!game.users.activeGM) return void ui.notifications.warn(game.i18n.localize("SWFFG.DestinySession.Errors.NoGM"));
+          pool = DestinySession.afterSpend(side);
+          game.socket.emit("system.starwarsffg", { destinyFlip: side });
+        }
 
-          if (game.user.isGM) {
-            game.settings.set("starwarsffg", "dPoolLight", pool.light);
-            game.settings.set("starwarsffg", "dPoolDark", pool.dark);
-          } else {
-            await game.socket.emit("system.starwarsffg", { pool });
-          }
-
-          messageText = `<div class="destiny-flip ${flipType}">
-          <div class="destiny-title">${game.i18n.localize("SWFFG.DestinyFlipMessage")}: <span class="${typeName}">${typeName}</span></div>
-          <div class="destiny-left ${flipType !== "dPoolDark"} dark">${game.i18n.localize(game.settings.get("starwarsffg", "destiny-pool-dark"))} ${game.i18n.localize("SWFFG.DestinyFlipRemaining")}: ${pool.dark}</div>
-          <div class="destiny-left ${flipType !== "dPoolLight"} light">${game.i18n.localize(game.settings.get("starwarsffg", "destiny-pool-light"))} ${game.i18n.localize("SWFFG.DestinyFlipRemaining")}: ${pool.light}</div>
-          </div>`;
-        }
-      } else if (add) {
-        if (!game.user.isGM) {
-          ui.notifications.warn("Only GMs can add or remove points from the Destiny Pool.");
-          return;
-        }
-        game.settings.set("starwarsffg", pointType, game.settings.get("starwarsffg", pointType) + 1);
-        messageText = "Added a " + typeName + " point.";
-      } else if (remove) {
-        if (!game.user.isGM) {
-          ui.notifications.warn("Only GMs can add or remove points from the Destiny Pool.");
-          return;
-        }
-        game.settings.set("starwarsffg", pointType, game.settings.get("starwarsffg", pointType) - 1);
-        messageText = "Removed a " + typeName + " point.";
+        const flipType = side === "light" ? "dPoolDark" : "dPoolLight";
+        messageText = `<div class="destiny-flip ${flipType}">
+        <div class="destiny-title">${game.i18n.localize("SWFFG.DestinyFlipMessage")}: <span class="${typeName}">${typeName}</span></div>
+        <div class="destiny-left ${flipType !== "dPoolDark"} dark">${DestinySession.poolLabel("dark")} ${game.i18n.localize("SWFFG.DestinyFlipRemaining")}: ${pool.dark}</div>
+        <div class="destiny-left ${flipType !== "dPoolLight"} light">${DestinySession.poolLabel("light")} ${game.i18n.localize("SWFFG.DestinyFlipRemaining")}: ${pool.light}</div>
+        </div>`;
       }
 
       ChatMessage.create({
@@ -205,36 +163,15 @@ export default class DestinyTracker extends HandlebarsApplicationMixin(Applicati
         content: messageText,
       });
     });
+  }
 
-    if (game.user.isGM) {
-      // socket handler for GM
-      game.socket.on("system.starwarsffg", async (...args) => {
-        // check if this is the GM intended to answer the question or not
-        if (game.user.id !== game.users.activeGM?.id) {
-          // limit rolling to a single GM
-          return;
-        }
-
-        // Handle user initiated destiny pool flips
-        if (args[0]?.pool) {
-          const light = await game.settings.get("starwarsffg", "dPoolLight");
-          const dark = await game.settings.get("starwarsffg", "dPoolDark");
-
-          const request = {
-            id: "player",
-            type: "destiny-flip",
-            light: +light - +args[0].pool.light,
-            dark: +dark - +args[0].pool.dark,
-          };
-
-          this.destinyQueue.push(request);
-        }
-
-        if (!this.isRunningQueue) {
-          this._processDestinyRequests();
-        }
-      });
-    }
+  /** A player flipped a point: the active GM flips it, if it is still there. */
+  _onFlipRequest(data) {
+    const side = data?.destinyFlip;
+    if (!["light", "dark"].includes(side) || game.user.id !== game.users.activeGM?.id) return;
+    this._flips = this._flips
+      .then(() => (DestinySession.emptyReason(side) ? null : DestinySession.spend(side)))
+      .catch((err) => CONFIG.logger.warn("Failed to flip a Destiny Point for a player", err));
   }
 
   /**
@@ -317,28 +254,5 @@ export default class DestinyTracker extends HandlebarsApplicationMixin(Applicati
     handle.addEventListener("pointermove", onMove);
     handle.addEventListener("pointerup", onUp);
     handle.addEventListener("pointercancel", onUp);
-  }
-
-  async _processDestinyRequests() {
-    CONFIG.logger.debug(`Processing ${this.destinyQueue.length} Destiny Requests`);
-
-    while (this.destinyQueue.length > 0) {
-      const request = this.destinyQueue.shift();
-      CONFIG.logger.debug(`Processing Destiny Request (${request.type}) from User ${request.id}`, request);
-
-      const light = await game.settings.get("starwarsffg", "dPoolLight");
-      const dark = await game.settings.get("starwarsffg", "dPoolDark");
-
-      switch (request.type) {
-        case "destiny-flip": {
-          await game.settings.set("starwarsffg", "dPoolLight", light - request.light);
-          game.settings.set("starwarsffg", "dPoolDark", dark - request.dark);
-          break;
-        }
-      }
-    }
-
-    CONFIG.logger.debug(`Done Processing Destiny Requests`);
-    this.isRunningQueue = false;
   }
 }

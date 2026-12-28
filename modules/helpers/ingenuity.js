@@ -19,6 +19,7 @@ import { hasAbility } from "./unique-abilities.js";
 import { skillKeyIn } from "./skill-keys.js";
 import { INGENUITY_FLAG, heldByMaker, idleAttachments, ingenuityOf } from "./working-attachments.js";
 import { escapeHTML } from "./html.js";
+import CheckOutcome from "../dice/check-outcome.js";
 
 const NAMES = ["Clerisseau Ingenuity", "Personal Customizations"];
 const MAX = 2;
@@ -86,25 +87,29 @@ export default class Ingenuity {
       t("Flavor", { item: item.name }),
       undefined,
       {
-        onRolled: async (message, roll) => {
-          // net successes: a triumph's success and a despair's failure are already in them
-          const success = int(roll?.ffg?.success) > 0 && this.canImprove(actor, item);
-          if (success) {
-            const count = this.state(item).count + 1;
-            await item.update({
-              "system.hardpoints.value": int(item._source.system.hardpoints?.value) + 1,
-              [`flags.starwarsffg.${INGENUITY_FLAG}`]: { count, maker: actor.id, name: actor.name },
-            });
-          }
-          await postLines([t(success ? "Added" : "Failed", { item: item.name, name: actor.name, count: this.state(item).count, max: MAX })], {
-            speaker: ChatMessage.getSpeaker({ actor }),
-            whisperLike: message,
-            icon: "fa-solid fa-screwdriver-wrench",
-          });
-          await onDone?.({ success });
-        },
+        outcome: { type: "ingenuity", data: { actorUuid: actor.uuid, itemUuid: item.uuid } },
+        onRolled: async (_message, _roll, success) => onDone?.({ success: Boolean(success) }),
       }
     );
+  }
+
+  /** What the check came to. @returns {Promise<boolean>} whether the hard point was added */
+  static async _result(actor, item, { message, ffg }) {
+    // net successes: a triumph's success and a despair's failure are already in them
+    const success = int(ffg.success) > 0 && this.canImprove(actor, item);
+    if (success) {
+      const count = this.state(item).count + 1;
+      await item.update({
+        "system.hardpoints.value": int(item._source.system.hardpoints?.value) + 1,
+        [`flags.starwarsffg.${INGENUITY_FLAG}`]: { count, maker: actor.id, name: actor.name },
+      });
+    }
+    await postLines([t(success ? "Added" : "Failed", { item: item.name, name: actor.name, count: this.state(item).count, max: MAX })], {
+      speaker: ChatMessage.getSpeaker({ actor }),
+      whisperLike: message,
+      icon: "fa-solid fa-screwdriver-wrench",
+    });
+    return success;
   }
 
   /* -------------------------------------------- */
@@ -153,6 +158,10 @@ export default class Ingenuity {
 
   /** Call once at ready. */
   static register() {
+    CheckOutcome.define("ingenuity", async ({ actorUuid, itemUuid }, ctx) => {
+      const [actor, item] = await Promise.all([fromUuid(actorUuid), fromUuid(itemUuid)]);
+      return actor && item ? this._result(actor, item, ctx) : false;
+    });
     if (this.enabled) Hooks.on("renderItemSheetFFG", (app, element) => this.decorateSheet(app, element));
   }
 }

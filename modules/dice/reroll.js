@@ -8,9 +8,9 @@ import { DicePoolFFG } from "./pool.js";
  * ticked, Exceed Specifications' item, the qualities a Spiritual Weapon was granted, a False Trail on the check, a signature ability's own check and the weapons rolled through Shared Memories. A reroll is posted as a new card, and without these the card
  * buttons fell back to whatever was targeted at the click, forgot Auto-fire and the Called Shot, and left
  * the talents out of Apply Crit and Spend Results. What belongs to the old card alone (its Spend Results
- * record, Blast applied, the reroll markers, Caretaker's one-off reroll, a check's own Apply button) stays.
+ * record, Blast applied, the reroll markers, Caretaker's one-off reroll) stays.
  */
-export const CARRIED_FLAGS = ["attack", "check", "finishTheFight", "talentOptions", "talentCritBonus", "exceedSpecs", "sharedMemories", "gmDestiny", "craftingCheck", "spiritualQualities", "falseTrail", "nexusSearch", "forceCheck", "forceCalm", "forceConstrain", "forceCorrupt", "signature", "encouraged", "contest", "nobodysFool", "crewAction", "crewVehicle", "crewPilot", "barrage"];
+export const CARRIED_FLAGS = ["attack", "check", "finishTheFight", "talentOptions", "talentCritBonus", "exceedSpecs", "sharedMemories", "gmDestiny", "craftingCheck", "spiritualQualities", "falseTrail", "nexusSearch", "forceCheck", "forceCalm", "forceConstrain", "forceCorrupt", "signature", "encouraged", "contest", "nobodysFool", "crewAction", "crewVehicle", "crewPilot", "barrage", "fearRoll", "hazardRoll", "ionRoll", "poisonRoll", "strainRecovery", "medicine", "talentAction"];
 
 /**
  * The attack and talent details of a roll card, to put on its reroll's card (`flags.starwarsffg`).
@@ -25,7 +25,19 @@ export function carriedFlags(message) {
   }
   // a concentrated barrage's damage was bought with the old roll's advantage (helpers/crew-actions.js)
   if (out.barrage) delete out.barrage.bought;
+  // a talent's check gets its Apply button again; what the old card's did is taken back (dice/check-outcome.js)
+  if (out.talentAction) for (const key of ["done", "itemUuid"]) delete out.talentAction[key];
   return out;
+}
+
+/**
+ * {@link carriedFlags} for the card of a reroll, which also names the card it replaces. Modules that act on a rolled card
+ * when it lands in chat (SWFFG Netrunning's Break Ice) read `rerollOf`, so it has to be there from the start.
+ * @param {?ChatMessage} message  the card being rerolled
+ * @returns {object}
+ */
+export function rerollFlags(message) {
+  return { ...carriedFlags(message), rerollOf: message?.id ?? null };
 }
 
 /**
@@ -90,6 +102,7 @@ export function buildReroll(original, { escalate = false, adjust = null } = {}) 
   if (original.twoWeapon) reroll.twoWeapon = original.twoWeapon;
   // and Sorry About the Mess's lower Critical rating (helpers/first-strike.js), also lost on a reroll
   if (original.critReduction) reroll.critReduction = original.critReduction;
+  if (original.crew) reroll.crew = original.crew;
   reroll.rerolled = true;
   return reroll;
 }

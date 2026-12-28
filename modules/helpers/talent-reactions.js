@@ -697,7 +697,7 @@ export default class TalentReactions {
   /** Return Fire!: 3 strain, a hit on the attacker with an equipped weapon. Once per round. */
   static async _returnFire(allyUuid, attacker) {
     const ally = await fromUuid(allyUuid).catch(() => null);
-    if (!ally || !attacker) return ui.notifications.warn(t("Errors.NoAttacker"));
+    if (!ally || !attacker) return void ui.notifications.warn(t("Errors.NoAttacker"));
     if (!(await mayUse(ally, "Return Fire!", "round"))) return;
     const weapon = await pickWeapon("Return Fire!", equippedWeapons(ally, [...RANGED, ...MELEE, "gunnery"]));
     if (!weapon) return;
@@ -845,7 +845,8 @@ export default class TalentReactions {
       if (!line) return;
       lines.push(line);
     } else if (row.reaction === "returnFire") {
-      await this._returnFire(actor.uuid, attacker);
+      // Closing the weapon choice leaves the button for another try.
+      if (!(await this._returnFire(actor.uuid, attacker))) return;
     } else if (CharacteristicAbilities.handles(row.reaction) || PcAbilities.handles(row.reaction)) {
       const done = CharacteristicAbilities.handles(row.reaction) ? await CharacteristicAbilities.react(row, actor, data) : await PcAbilities.react(row, actor);
       if (done === false) return;
@@ -1018,15 +1019,16 @@ export default class TalentReactions {
   }
 
   /** Knowledgeable Healing: after a Medicine check heals wounds, a Destiny Point for Knowledge (Science) ranks more. */
-  static async knowledgeableHealing(healer, patient, { remaining }) {
+  static async knowledgeableHealing(healer, patient, { remaining, paid: before = false }) {
     if (!this.enabled || !healer || !patient || healer.uuid === patient.uuid || !(remaining > 0) || talentRanks(healer, "Knowledgeable Healing") <= 0) return;
     const ranks = rankOf(healer, "Knowledge (Science)") || rankOf(healer, "Science");
     if (!ranks) return;
-    const yes = await DialogV2.confirm({ window: { title: "Knowledgeable Healing" }, content: `<p>${escapeHTML(t("Ask.KnowledgeableHealing", { name: patient.name, count: Math.min(ranks, remaining) }))}</p>`, rejectClose: false });
+    const yes = before || await DialogV2.confirm({ window: { title: "Knowledgeable Healing" }, content: `<p>${escapeHTML(t("Ask.KnowledgeableHealing", { name: patient.name, count: Math.min(ranks, remaining) }))}</p>`, rejectClose: false });
     if (yes !== true) return;
-    const paid = await payDestiny(healer);
+    const paid = before ? null : await payDestiny(healer);
     const healed = await recover(patient, "wounds", ranks);
-    return postLines([t("Done.KnowledgeableHealing", { name: healer.name, patient: patient.name, count: healed }), DestinySession.spentText(paid.side, paid.pool)], { speaker: ChatMessage.getSpeaker({ actor: healer }), icon: "fa-solid fa-book-medical" });
+    await postLines([t("Done.KnowledgeableHealing", { name: healer.name, patient: patient.name, count: healed }), ...(paid ? [DestinySession.spentText(paid.side, paid.pool)] : [])], { speaker: ChatMessage.getSpeaker({ actor: healer }), icon: "fa-solid fa-book-medical" });
+    return true;
   }
 
   /* -------------------------------------------- */

@@ -1,4 +1,4 @@
-import { AE_MODES } from "../config/ffg-active-effect-modes.js";
+import { AE_TYPES } from "../config/ffg-active-effect-types.js";
 import ItemHelpers from "../helpers/item-helpers.js";
 import ModifierHelpers from "../helpers/modifiers.js";
 import { FFGFormApplication } from "../apps/ffg-form-application.js";
@@ -429,9 +429,7 @@ export class itemEditor extends FFGFormApplication {
     }
 
     let data;
-    const specialization = this.object;
     const li = event.currentTarget;
-    const talentId = $(li).attr("id");
 
     try {
       data = JSON.parse(event.dataTransfer.getData("text/plain"));
@@ -714,7 +712,7 @@ export class itemEditor extends FFGFormApplication {
               for (const curMod of explodedMods) {
                 changes.push({
                   key: ModifierHelpers.getModKeyPath(curMod['modType'], curMod['mod']),
-                  mode: AE_MODES.ADD,
+                  type: AE_TYPES.ADD,
                   value: formData.system.attributes[modKey].value,
                 });
               }
@@ -769,7 +767,7 @@ export class itemEditor extends FFGFormApplication {
                 for (const curMod of explodedMods) {
                   changes.push({
                     key: ModifierHelpers.getModKeyPath(curMod['modType'], curMod['mod']),
-                    mode: AE_MODES.ADD,
+                    type: AE_TYPES.ADD,
                     value: modifier.system.attributes[modKey].value,
                   });
                 }
@@ -894,7 +892,7 @@ export class itemEditor extends FFGFormApplication {
         for (const curMod of explodedMods) {
           changes.push({
             key: ModifierHelpers.getModKeyPath(curMod['modType'], curMod['mod']),
-            mode: AE_MODES.ADD,
+            type: AE_TYPES.ADD,
             value: formData.system.attributes[modKey].value,
           });
         }
@@ -1083,7 +1081,7 @@ export class talentEditor extends itemEditor {
         for (const curMod of explodedMods) {
           changes.push({
             key: ModifierHelpers.getModKeyPath(curMod['modType'], curMod['mod']),
-            mode: AE_MODES.ADD,
+            type: AE_TYPES.ADD,
             value: formData.attributes[modKey].value,
           });
         }
@@ -1290,7 +1288,7 @@ export class forcePowerEditor extends itemEditor {
         for (const curMod of explodedMods) {
           changes.push({
             key: ModifierHelpers.getModKeyPath(curMod['modType'], curMod['mod']),
-            mode: AE_MODES.ADD,
+            type: AE_TYPES.ADD,
             value: formData.attributes[modKey].value,
           });
         }

@@ -27,7 +27,7 @@ import { charOf, mark, oneTarget, rollTalentCheck } from "./talent-tactics.js";
 import { MARKER, STATUS } from "./status-effects.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { skillKeyIn } from "./skill-keys.js";
-import { AE_MODES } from "../config/ffg-active-effect-modes.js";
+import { AE_TYPES } from "../config/ffg-active-effect-types.js";
 import { escapeHTML } from "./html.js";
 
 const { DialogV2 } = foundry.applications.api;
@@ -143,7 +143,7 @@ export default class TalentSpy {
       key: `${SMARK.packageSecured}-${actor.id}`,
       name: t("Marker.PackageSecured", { symbol: label }),
       img: "icons/svg/chest.svg",
-      changes: Object.keys(token.actor.system?.skills ?? {}).map((key) => ({ key: `system.skills.${key}.${symbol}`, mode: AE_MODES.ADD, value: "1" })),
+      changes: Object.keys(token.actor.system?.skills ?? {}).map((key) => ({ key: `system.skills.${key}.${symbol}`, type: AE_TYPES.ADD, value: "1" })),
       life: { once: true, session: true },
     });
     await stampUse(actor, talent, "session");

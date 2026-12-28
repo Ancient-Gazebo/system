@@ -144,6 +144,9 @@ export default class EncounterRecovery {
     try {
       const { default: TalentReactions } = await import("./talent-reactions.js");
       await TalentReactions.ironSoul(this._strainedCharacters(combat));
+      // Bio-Support Dispenser (helpers/gear-rules.js)
+      const { default: GearRules } = await import("./gear-rules.js");
+      await GearRules.encounterEnd(this._strainedCharacters(combat));
     } catch (err) {
       CONFIG.logger?.warn?.("Iron Soul failed", err);
     }
@@ -167,6 +170,8 @@ export default class EncounterRecovery {
       if (!actor || actor.type !== "character" || !actor.hasPlayerOwner || actors.has(actor.uuid)) return;
       if (strainTrack(actor, false) !== "strain") return;
       if (!(Number(actor.system?.stats?.strain?.value) > 0)) return;
+      // Booster Blue: none at the end of an encounter for the session (helpers/substances.js)
+      if (actor.effects.some((effect) => !effect.disabled && effect.flags?.starwarsffg?.noStrainRecovery)) return;
       actors.set(actor.uuid, actor);
     };
     if (combat) {

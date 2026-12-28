@@ -43,10 +43,14 @@ import TalentSpy from "./talent-spy.js";
 import TalentSwashbuckler from "./talent-swashbuckler.js";
 import TalentMisc from "./talent-misc.js";
 import TalentVeterans from "./talent-veterans.js";
+import TalentUpgrades from "./talent-upgrades.js";
+import TextTalents from "./text-talents.js";
 import ForceTalents from "./force-talents.js";
 import PcAbilities from "./pc-abilities.js";
 import ItemRules from "./item-rules.js";
+import GearRules from "./gear-rules.js";
 import Collisions from "./collisions.js";
+import CrewActions from "./crew-actions.js";
 import ItemDamage from "./item-damage.js";
 import SpecialAmmo from "../integrations/special-ammo.js";
 import Sunder from "./sunder.js";
@@ -488,6 +492,8 @@ export default class SpendResults {
 
     // a despair on a Piloting check: a collision (helpers/collisions.js)
     options.push(...Collisions.spendOptions(message, { roller: this.rollerActor(message) }));
+    // the ship's own table and what its crew does (helpers/crew-actions.js)
+    options.push(...CrewActions.spendOptions(message, { attack, roller: this.rollerActor(message), targetActor: this.targetChoices(message, "target")[0]?.actor ?? null }));
     // Willbreaker on melee attacks and Coercion checks, Master of Arms' spends (helpers/talent-actions.js)
     options.push(
       ...TalentActions.spendOptions(message, {
@@ -537,6 +543,10 @@ export default class SpendResults {
         ...TalentMisc.spendOptions(message, { roller: this.rollerActor(message), rollerToken: this.rollerToken(message) }),
         // Debilitating Shot, Overwhelm Defenses, the Improved repairs (helpers/talent-veterans.js)
         ...TalentVeterans.spendOptions(message, { attack, roller: this.rollerActor(message), targetActor: this.targetChoices(message, "target")[0]?.actor ?? null, history: this.state(message).history.map((entry) => entry.option) }),
+        // Assassinate and Confidence (Improved), Machine Mender, Nobody's Fool (helpers/talent-upgrades.js)
+        ...TalentUpgrades.spendOptions(message, { attack, roller: this.rollerActor(message), targetActor: this.targetChoices(message, "target")[0]?.actor ?? null, critBought: this.critActivations(message) > 0 }),
+        // "spend [AD][AD] or [TR] to ..." of talents nothing else automates (helpers/text-talents.js)
+        ...TextTalents.spendOptions(message, { attack, roller: this.rollerActor(message), targetActor: this.targetChoices(message, "target")[0]?.actor ?? null }),
         // Force Assault, Unity Assault (helpers/force-talents.js)
         ...ForceTalents.spendOptions(message, { attack, roller: this.rollerActor(message) })
       );
@@ -639,6 +649,16 @@ export default class SpendResults {
    */
   static async request(payload) {
     const request = { ...payload, userId: game.user.id };
+    // what the spender has to fill in is asked here, not on the GM's screen
+    const message = game.messages.get(payload.messageId);
+    const automation = message ? this.options(message, payload.context).find((entry) => entry.id === payload.optionId)?.automation : null;
+    if (automation?.type === "tt-spend" && automation.place) {
+      request.placed = await TextTalents.askSpend(automation);
+      if (!request.placed) {
+        SpendResultsDialog.settle();
+        return false;
+      }
+    }
     if (game.user.isGM || !game.users.activeGM) {
       await this.process(request);
       return true;
@@ -710,7 +730,7 @@ export default class SpendResults {
       // be charged for.
       let result;
       try {
-        result = await this._automate(message, option, target, mode);
+        result = await this._automate(message, option, target, mode, request.placed);
       } catch (err) {
         CONFIG.logger?.warn?.("Spend Results: automation failed", err);
         return this._feedback(user.id, err?.message || game.i18n.localize("SWFFG.Spend.Errors.Failed"), "error");
@@ -736,7 +756,7 @@ export default class SpendResults {
    * Apply an option's mechanical effect.
    * @returns {Promise<?{summary: ?string, extraHits?: number, secondHits?: number}>}
    */
-  static async _automate(message, option, target, mode) {
+  static async _automate(message, option, target, mode, placed = null) {
     const automation = option.automation;
     if (!automation) return null;
     const noGM = () => new Error(game.i18n.localize("SWFFG.GMBridge.NoGM"));
@@ -744,17 +764,21 @@ export default class SpendResults {
     if (automation.type === "quality") return WeaponQualities.applyQuality(message, automation, target);
     if (automation.type === "twoWeaponHit" || automation.type === "gunsBlazingImproved") return TwoWeapon.automate(message, automation, this.rollerActor(message));
     if (automation.type === "collision") return Collisions.automate(automation, this.rollerActor(message));
+    if (String(automation.type).startsWith("cw-")) return CrewActions.automate(message, automation, target);
     if (automation.type === "improvisedBreak") return ImprovisedWeapons.breakFromSpend(message);
     if (automation.type === "exceedSpecs") return TalentOptions.automate(message, automation);
     if (automation.type === "sharedMemories") return SharedMemories.automate(automation);
     if (automation.type === "assassinate") return TalentCombat.automate(message, automation, target);
     if (String(automation.type).startsWith("ir-")) return ItemRules.automate(message, automation, target, this.rollerActor(message), this.rollerToken(message));
+    if (automation.type === "gr-spend") return GearRules.automate(message, automation, target, this.rollerActor(message), this.rollerToken(message));
     if (String(automation.type).startsWith("ua-")) return PcAbilities.automate(message, automation, target, this.rollerActor(message));
     if (String(automation.type).startsWith("tm-")) return TalentMystic.automate(message, automation, target, this.rollerActor(message));
     if (String(automation.type).startsWith("ts-")) return TalentSpy.automate(message, automation, target, this.rollerActor(message));
     if (String(automation.type).startsWith("sb-")) return TalentSwashbuckler.automate(message, automation, this.rollerActor(message), this.rollerToken(message));
     if (String(automation.type).startsWith("tx-")) return TalentMisc.automate(message, automation, target, this.rollerActor(message));
+    if (automation.type === "tt-spend") return TextTalents.automate(message, automation, placed);
     if (String(automation.type).startsWith("tv-")) return TalentVeterans.automate(message, automation, target);
+    if (TalentUpgrades.handles(automation.type)) return TalentUpgrades.automate(message, automation, target, this.rollerActor(message));
     if (String(automation.type).startsWith("tr-")) return TalentReactions.automate(message, automation, target, this.rollerActor(message));
     if (String(automation.type).startsWith("tb-")) return TalentAttacks.automate(message, automation, target, this.rollerActor(message), this.rollerToken(message));
     if (["willbreaker", "willbreakerImproved", "masterOfArmsAction", "masterOfArmsMalfunction"].includes(automation.type)) return TalentActions.automate(message, automation, target, this.rollerActor(message));

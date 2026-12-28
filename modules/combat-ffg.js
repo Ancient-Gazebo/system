@@ -1,3 +1,4 @@
+import { messageModeOf } from "./helpers/message-mode.js";
 import {DicePoolFFG, RollFFG} from "./dice-pool-ffg.js";
 import PopoutEditor from "./popout-editor.js";
 
@@ -11,6 +12,7 @@ import { strainTrack } from "./helpers/status-effects.js";
 import { promptDispositionChange } from "./helpers/token-disposition.js";
 import { applyToTargetActor } from "./helpers/gm-bridge.js";
 import BoostCap from "./helpers/boost-cap.js";
+import Traits from "./helpers/traits.js";
 
 /**
  * Extend the base Combat entity.
@@ -311,40 +313,6 @@ export class CombatFFG extends Combat {
   }
 
   /** @override */
-  async _getInitiativeRoll(combatant, formula) {
-    const cData = foundry.utils.duplicate(combatant.actor.system);
-
-    if (combatant.actor.type === "vehicle") {
-      return new RollFFG("0");
-    }
-
-    const skillName = formula;
-    if (formula === "Vigilance") {
-      formula = _getInitiativeFormula(cData.skills.Vigilance, parseInt(cData.characteristics.Willpower.value));
-    } else if (formula === "Cool") {
-      formula = _getInitiativeFormula(cData.skills.Cool, parseInt(cData.characteristics.Presence.value));
-    }
-
-    // See rollInitiative() below: `data` is the payload the chat card and the ffgDiceMessage
-    // hook consume, so it needs an item-like `name`. Copied, never stamped in place.
-    const rollData = {
-      ...(combatant.actor ? combatant.actor.getRollData() : {}),
-      name: ["Vigilance", "Cool"].includes(skillName)
-        ? game.i18n.localize(`SWFFG.SkillsName${skillName}`)
-        : game.i18n.localize("SWFFG.InitiativeRoll"),
-      type: "skill",
-    };
-
-    let roll = await new RollFFG(formula, rollData).roll();
-
-    const total = roll.ffg.success + roll.ffg.advantage * 0.01;
-    roll._result = total;
-    roll._total = total;
-
-    return roll;
-  }
-
-  /** @override */
   _getInitiativeFormula(combatant) {
     return CONFIG.Combat.initiative.formula || game.system.initiative;
   }
@@ -424,6 +392,15 @@ export class CombatFFG extends Combat {
             skillPool.name = skill;
             dicePools.push(skillPool);
           });
+
+          // Hunter's Instincts (helpers/traits.js)
+          for (const skill of Traits.initiativeSkills(c.actor)) {
+            if (dicePools.find((p) => p.name === skill) || !data.skills[skill]) continue;
+            const skillPool = _buildInitiativePool(data, skill);
+            skillPool.label = data.skills[skill].label;
+            skillPool.name = skill;
+            dicePools.push(skillPool);
+          }
 
           // talents that add to initiative: Eyes and Ears Everywhere's Streetwise, Rapid Reaction's strain
           const talents = TalentAutomation.initiative(c.actor, data.skills);
@@ -582,8 +559,7 @@ export class CombatFFG extends Combat {
                   // nothing. Fall back to the combatant's own name and scene.
                   const hidden = c.token?.hidden || c.hidden;
                   const speakerName = c.token?.name ?? c.name;
-                  let messageMode = messageOptions.messageMode
-                    ?? (messageOptions.rollMode ? Roll._mapLegacyRollMode(messageOptions.rollMode) : game.settings.get("core", "messageMode"));
+                  let messageMode = messageOptions.messageMode ?? messageModeOf(messageOptions.rollMode);
                   if (hidden && (messageMode === "public" || messageMode === "ic")) messageMode = "gm";
 
                   // Construct chat message data
@@ -730,7 +706,6 @@ export class CombatFFG extends Combat {
   }
 
   async handleCombatantRemoval(combatant, options, userId) {
-    const claimedSlot = this.findSlotClaims(this.round, combatant.id);
     if (!combatant.combat.started) {
       // the combat hasn't started, remove the actual initiative slot. return here - falling
       // through would run doRemoval() on the already-deleted combatant and throw
@@ -1191,62 +1166,6 @@ export class CombatFFG extends Combat {
     });
   }
 
-  async removeCombatant(el) {
-    const round = this.round;
-    // find the combatant being right-clicked
-    const clickedCombatantId = el.getAttribute("data-alt-id");
-    const clickedCombatantName = this.combatants.get(clickedCombatantId)?.name;
-    CONFIG.logger.debug("Detected combatant removal on custom combat tracker, working...");
-    CONFIG.logger.debug(`Right clicked original actor was ${clickedCombatantName} (${clickedCombatantId})`);
-    // find the claimant on the slot being right-clicked
-    const toRemoveCombatantId = this.getSlotClaims(round, clickedCombatantId);
-    if (!toRemoveCombatantId) {
-      return ui.notifications.warn(game.i18n.localize("SWFFG.Notifications.Combat.Remove.Slot"));
-    }
-    const toRemoveCombatantName = this.combatants.get(toRemoveCombatantId)?.name;
-    CONFIG.logger.debug(`Actor actually being removed is ${toRemoveCombatantName} (${toRemoveCombatantId})`);
-    // pull disposition and initiative from the actor being removed (so we can re-create the slot with those values)
-    const disposition = CONST.TOKEN_DISPOSITIONS[el.getAttribute("data-disposition").replace('Enemy', 'Hostile').toUpperCase()];
-    const initiative = this.combatants.get(toRemoveCombatantId).initiative;
-
-    // see if there is a claim on the slot for the actor being removed (which may not have been the one right-clicked)
-    const toRemoveClaimantId = this.getSlotClaims(round, toRemoveCombatantId);
-    const toRemoveClaimantName = this.combatants.get(toRemoveClaimantId)?.name;
-    // record where the turn pointer is before core's delete handling moves it
-    const priorTurn = this._captureTurnPosition();
-    // prevent constant re-rendering of the tracker
-    this.debounceRender();
-    if (toRemoveClaimantId) {
-      CONFIG.logger.debug(`Located claim on actor's slot by ${toRemoveClaimantName} (${toRemoveClaimantId}), un-claiming it`);
-      // if there is a claim on the slot being removed, un-claim it
-      await this.unclaimSlot(round, toRemoveCombatantId);
-    }
-
-    // un-claim the slot we're removing the actor from
-    CONFIG.logger.debug("Releasing the claim of the actor being removed");
-    await this.unclaimSlot(round, clickedCombatantId);
-    // now delete the toRemoveCombatantId slot
-    CONFIG.logger.debug("Ok, actually removing the actor");
-    await withoutRemovalHandler(() => this.combatants.get(toRemoveCombatantId).delete());
-    // now create a new slot to replace it
-    CONFIG.logger.debug("Re-creating the slot with the same disposition and initiative");
-    const replacementTurnId = await this.addExtraSlot(round, disposition, initiative);
-
-    // if there was a claim on the slot replaced, add it back
-    if (toRemoveClaimantId && toRemoveClaimantId !== toRemoveCombatantId) {
-      CONFIG.logger.debug(`Since this slot was originally claimed by ${toRemoveClaimantName}, we are re-claiming it for them`);
-      await this.claimSlot(round, replacementTurnId, toRemoveClaimantId);
-    }
-    // re-render the tracker / re-order the turns
-    CONFIG.logger.debug("Re-rendering the tracker and emitting a socket event for other clients");
-    this.setupTurns();
-    // core advances the turn pointer when the current document is deleted; since the slot was
-    // re-created in place, put the pointer back where it was (bug: removal skipped a slot)
-    await this._restoreTurnPosition(priorTurn, replacementTurnId);
-    // emit a socket event
-    game.socket.emit("system.starwarsffg", {event: "trackerRender", combatId: this.id});
-  }
-
   /**
    * Take one initiative slot out of the order, after asking. This is "Remove Initiative Slot" on both
    * the sidebar tracker's menu and the combat carousel's, so the two remove a slot the same way.
@@ -1515,7 +1434,6 @@ export class CombatFFG extends Combat {
       }
 
       // determine if we should mark the slot as unneeded
-      const aliveCount = this._getCombatantStateCount(disposition);
       let unused = false;
       turnTracker[disposition]++;
 
@@ -1596,32 +1514,6 @@ export class CombatFFG extends Combat {
     CONFIG.logger.debug(`looked up hidden state for ${token?.name}/${tokenId} on scene ${scene.id}: ${hidden}`);
     return hidden;
   }
-
-    /**
-   * get the number of alive combatants on a given side, including any who have claimed a slot and died
-   * essentially, the claimed and dead ones need to be included to get an accurate count to determine unused slots
-   * @param disposition
-   * @returns {number}
-   * @private
-   */
-  _getCombatantStateCount(disposition) {
-    const total =  this.combatants.filter(i => i.disposition === disposition);
-    const defeated = this.combatants.filter(i => i.disposition === disposition && i.isDefeated);
-    CONFIG.logger.debug(`getting combatant state count for ${disposition}`)
-    CONFIG.logger.debug(`detected ${total.length} real slots, and ${defeated.length} defeated slots`);
-    return total.length - defeated.length;
-  }
-}
-
-function _getInitiativeFormula(skill, ability) {
-  const dicePool = new DicePoolFFG({
-    ability: ability,
-    boost: parseInt(skill.boost),
-    setback: parseInt(skill.setback),
-    force: parseInt(skill.force),
-  });
-  dicePool.upgrade(parseInt(skill.rank));
-  return dicePool.renderDiceExpression();
 }
 
 /**
@@ -1773,7 +1665,6 @@ export class CombatTrackerFFG extends foundry.applications.sidebar.tabs.CombatTr
     }
 
     // create a copy of the turn data, then set hidden to false so non-GMs can view all turns, then set the data back
-    const tempData = foundry.utils.deepClone(this.viewed.turns);
     for (const turn of this.viewed.turns) {
       turn.hidden = false;
     }
@@ -1824,17 +1715,6 @@ export class CombatTrackerFFG extends foundry.applications.sidebar.tabs.CombatTr
       customControl: customControl,
       turnData,
     };
-  }
-
-  /**
-   * get the total number of slots for a given disposition, including any extra slots
-   * @param combat
-   * @param disposition
-   * @returns {number}
-   * @private
-   */
-  _getDispositionSlotCount(combat, disposition) {
-    return combat.combatants.filter(i => i.disposition === disposition).length;
   }
 
   /** @override */

@@ -1,6 +1,6 @@
 import ModifierHelpers from "./modifiers.js";
 import TalentTree from "./talent-tree.js";
-import { AE_MODES } from "../config/ffg-active-effect-modes.js";
+import { AE_TYPES } from "../config/ffg-active-effect-types.js";
 import { careerSkillChanges } from "./skill-keys.js";
 
 export default class ItemHelpers {
@@ -37,7 +37,6 @@ export default class ItemHelpers {
     }
 
     // migrate data to v10 structure
-    let updated_id = formData._id;
     delete formData._id;
 
     foundry.utils.setProperty(formData, `flags.starwarsffg.loaded`, false);
@@ -128,7 +127,7 @@ export default class ItemHelpers {
 
     let changes;
     if (item.type === "armour") {
-      changes = foundry.utils.deepClone(inherent._source.changes ?? []);
+      changes = foundry.utils.deepClone(inherent._source.system?.changes ?? []);
       const wanted = [
         ["Defence", Number(item.system?.defence?.value) || 0],
         ["Soak", Number(item.system?.soak?.value) || 0],
@@ -139,7 +138,7 @@ export default class ItemHelpers {
           if (!key) continue;
           const existing = changes.find((c) => c.key === key);
           if (existing) existing.value = value;
-          else changes.push({ key, mode: AE_MODES.ADD, value });
+          else changes.push({ key, type: AE_TYPES.ADD, value });
         }
       }
     } else {
@@ -292,7 +291,7 @@ export default class ItemHelpers {
         // a legacy row with no `mod` has nothing to apply, and explodeMod throws on it
         if (!attr || typeof attr !== "object" || typeof attr.mod !== "string" || existing.has(key)) continue;
         const changes = (ModifierHelpers.explodeMod(attr.modtype, attr.mod, host.type) ?? [])
-          .map((m) => ({ key: ModifierHelpers.getModKeyPath(m.modType, m.mod), mode: AE_MODES.ADD, value: attr.value }))
+          .map((m) => ({ key: ModifierHelpers.getModKeyPath(m.modType, m.mod), type: AE_TYPES.ADD, value: attr.value }))
           .filter((c) => c.key && c.key !== "system.stats.encumbrance.value");
         if (!changes.length) continue;
         existing.add(key);
@@ -409,7 +408,7 @@ export default class ItemHelpers {
   static hasStaleTarget(effect, targets) {
     const paths = targets.get(effect.name);
     if (!paths?.size) return false;
-    return (effect._source.changes ?? []).some((change) => change.key && !paths.has(change.key));
+    return (effect._source.system?.changes ?? []).some((change) => change.key && !paths.has(change.key));
   }
 
   /**
@@ -523,7 +522,7 @@ export default class ItemHelpers {
             // shape the effect actually has (plus key, priority, and any siblings).
             // Every change, not just the first: a mod such as Defence explodes into several
             // (melee and ranged), all built from the same attribute value.
-            let changes = foundry.utils.deepClone(matchingEffect._source.changes ?? []);
+            let changes = foundry.utils.deepClone(matchingEffect._source.system?.changes ?? []);
             const paths = ItemHelpers.hasStaleTarget(matchingEffect, targets) ? ItemHelpers._modifierPaths(modifier.system.attributes[attr], item.type) : [];
             if (paths.length) changes = paths.map((key) => ({ ...changes[0], key }));
             if (paths.length || changes.some((change) => String(change.value) !== String(newValue))) {

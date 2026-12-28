@@ -1,11 +1,8 @@
 import ItemBaseFFG from "./itembase-ffg.js";
 import PopoutEditor from "../popout-editor.js";
-import ActorOptions from "../actors/actor-ffg-options.js";
-import ImportHelpers from "../importer/import-helpers.js";
 import ModifierHelpers from "../helpers/modifiers.js";
-import Helpers from "../helpers/common.js";
 import ItemHelpers from "../helpers/item-helpers.js";
-import { AE_MODES } from "../config/ffg-active-effect-modes.js";
+import { AE_TYPES } from "../config/ffg-active-effect-types.js";
 import { preparedSystemCopy } from "../datamodels/sheet-data.js";
 import { careerSkillChanges } from "../helpers/skill-keys.js";
 import { normalizeOggDudeBreaks } from "../helpers/oggdude-markup.js";
@@ -199,7 +196,7 @@ export class ItemFFG extends ItemBaseFFG {
             );
             effects.changes.push({
               key: path,
-              mode: AE_MODES.ADD,
+              type: AE_TYPES.ADD,
               value: 0,
             });
           }
@@ -216,7 +213,7 @@ export class ItemFFG extends ItemBaseFFG {
               );
               effects.changes.push({
                 key: path,
-                mode: AE_MODES.ADD,
+                type: AE_TYPES.ADD,
                 value: 0,
               });
             }
@@ -233,7 +230,7 @@ export class ItemFFG extends ItemBaseFFG {
             );
             effects.changes.push({
               key: path,
-              mode: AE_MODES.ADD,
+              type: AE_TYPES.ADD,
               value: 0,
             });
           }
@@ -307,7 +304,7 @@ export class ItemFFG extends ItemBaseFFG {
         for (const curMod of explodedMods) {
           changes.push({
             key: ModifierHelpers.getModKeyPath(curMod['modType'], curMod['mod']),
-            mode: AE_MODES.ADD,
+            type: AE_TYPES.ADD,
             value: attr?.value,
           });
         }
@@ -820,7 +817,6 @@ export class ItemFFG extends ItemBaseFFG {
           talents[upgrade].canLinkRight = false;
         }
 
-        const controlNumber = parseInt(upgrade.replace(itemType, ""), 10);
 
         if (rowcount < 4) {
           talents[upgrade].canCombine = true;

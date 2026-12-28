@@ -39,9 +39,10 @@ import { charOf, mark, oneTarget, rankOf, recover, rollTalentCheck, skillChanges
 import { applyToTargetActor } from "./gm-bridge.js";
 import { MARKER, STATUS, findStatusEffect } from "./status-effects.js";
 import { activeCombat, currentCombatant, isActorsTurn, turnKey } from "./combat-turns.js";
-import { AE_MODES } from "../config/ffg-active-effect-modes.js";
+import { AE_TYPES } from "../config/ffg-active-effect-types.js";
 import { DicePoolFFG } from "../dice/pool.js";
 import { escapeHTML } from "./html.js";
+import TextTalents from "./text-talents.js";
 
 const { DialogV2 } = foundry.applications.api;
 
@@ -457,7 +458,7 @@ export default class TalentMystic {
     const dark = nat(ffg.dark);
     const lines = [];
     if (light >= dark) {
-      await mark(actor, { key: MMARK.balanceSoak, name: t("Marker.BalanceSoak"), img: IMG.soak, changes: [{ key: "system.stats.soak.value", mode: AE_MODES.ADD, value: "2" }], life: { encounter: true } });
+      await mark(actor, { key: MMARK.balanceSoak, name: t("Marker.BalanceSoak"), img: IMG.soak, changes: [{ key: "system.stats.soak.value", type: AE_TYPES.ADD, value: "2" }], life: { encounter: true } });
       lines.push(t("Done.BalanceSoak", { name: actor.name }));
     }
     if (dark >= light) {
@@ -750,6 +751,7 @@ export default class TalentMystic {
     const targets = targetsOf(actor);
     const out = { attackerUuid: actor.uuid, targets: targets.map((token) => token.document?.uuid).filter(Boolean), consumeTargets: [], consumeOwn: [], lines: [], warnings: [] };
     this.situation(actor, null, null, targets, normalize(skill), out);
+    TextTalents.situation(actor, targets, normalize(skill), out);
     return out.lines.length ? out : null;
   }
 

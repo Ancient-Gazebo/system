@@ -74,40 +74,6 @@ export function deregister_crew(vehicle_actor, crew_member, crew_role) {
 }
 
 /**
- *
- * @param vehicle_actor actor object of the vehicle receiving the crew change
- * @param crew_member actor ID of the crew being changed
- * @param old_crew_role old role of the crew member
- * @param new_crew_role new role of the crew member
- */
-export async function change_role(vehicle_actor, crew_member, old_crew_role, new_crew_role) {
-    CONFIG.logger.debug(
-      `Got role change request: vehicle ID: ${vehicle_actor} | crew ID: ${crew_member} | old role: ${old_crew_role} | new role: ${new_crew_role}`
-    );
-    const flag_data = vehicle_actor.getFlag('starwarsffg', 'crew');
-    let new_flag_data = [];
-
-    if (flag_data.filter(i => i.actor_id === crew_member && i.role === new_crew_role).length > 0) {
-      CONFIG.logger.debug("Crew member already has same role, aborting");
-      ui.notifications.warn(game.i18n.localize("SWFFG.Crew.Role.Duplicate"));
-      return;
-    }
-
-    for (let i = 0; i < flag_data.length; i++) {
-        if (flag_data[i].actor_id === crew_member && flag_data[i].role === old_crew_role) {
-            flag_data[i].role = new_crew_role;
-            new_flag_data.push(flag_data[i]);
-        } else {
-            new_flag_data.push(flag_data[i]);
-        }
-    }
-
-    CONFIG.logger.debug("Final updated flag data: ", new_flag_data);
-    // set the updated flag data
-    vehicle_actor.setFlag('starwarsffg', 'crew', new_flag_data);
-}
-
-/**
  * Set the roles of a crew member on a vehicle to a new array of roles (deleting any not in the new array)
  * @param vehicle_actor - actor object of the vehicle receiving the crew change
  * @param crew_member_id - actor ID of the crew member being changed
@@ -269,7 +235,8 @@ export async function buildPilotRoll(vehicle_id, pilot_id, difficulty = 2) {
  */
 export async function handlePilotCheck(vehicle, pilot_id) {
   const crewSheet = game.actors.get(pilot_id)?.sheet;
-  const pool = await buildPilotRoll(vehicle, pilot_id);
+  const { default: CrewActions } = await import("./crew-actions.js");
+  const { pool, options } = await CrewActions.pilotRoll(vehicle, game.actors.get(pilot_id));
 
   // create chat card data
   const card_data = {
@@ -295,7 +262,10 @@ export async function handlePilotCheck(vehicle, pilot_id) {
     pool,
     `${game.i18n.localize("SWFFG.Rolling")} ${skill}`,
     skill,
-    card_data
+    card_data,
+    undefined,
+    undefined,
+    options
   );
 }
 

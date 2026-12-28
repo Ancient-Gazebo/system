@@ -2,6 +2,7 @@ import TalentTree from "../helpers/talent-tree.js";
 import ItemDamage from "../helpers/item-damage.js";
 import { isIdleAttachmentEffect } from "../helpers/working-attachments.js";
 import CareerPowers from "../helpers/career-powers.js";
+import { AE_TYPES } from "../config/ffg-active-effect-types.js";
 
 function disablePushOnItem(options){
   // don't show push/animation if that's an effect from item
@@ -128,9 +129,22 @@ export class ActiveEffectFFG extends ActiveEffect {
    * stripping the malformed core duration here fixes them all centrally: Foundry then
    * applies a valid default. Real integer durations are untouched, and the system never
    * uses core duration for its own lifetimes (it tracks those in flags).
+   *
+   * Change lists written at the top level are moved to `system.changes` and a numeric `mode` is turned
+   * into its `type` here as well: core does both only until V16.
    * @override
    */
   static migrateData(source) {
+    if (Array.isArray(source?.changes) && Object.prototype.propertyIsEnumerable.call(source, "changes") && !Object.isFrozen(source)) {
+      const system = (source.system ??= {});
+      if (!Object.isFrozen(system) && !Array.isArray(system.changes)) system.changes = source.changes;
+      if (Object.getOwnPropertyDescriptor(source, "changes").configurable && Array.isArray(system.changes)) delete source.changes;
+    }
+    for (const change of Array.isArray(source?.system?.changes) ? source.system.changes : []) {
+      if (!change || Object.isFrozen(change) || Object.hasOwn(change, "type") || !Object.prototype.propertyIsEnumerable.call(change, "mode")) continue;
+      change.type = Object.values(AE_TYPES)[change.mode] ?? "add";
+      delete change.mode;
+    }
     if (source?.duration && !Number.isInteger(source.duration.value)) {
       // `delete` throws in strict mode when the property is non-configurable, which is the case
       // whenever the source object has been sealed or frozen -- effect data reached from a
@@ -143,6 +157,11 @@ export class ActiveEffectFFG extends ActiveEffect {
       else if (descriptor.writable !== false) source.duration = {};
     }
     return super.migrateData(source);
+  }
+
+  /** The change list; core's own accessor of this name goes in V16. */
+  get changes() {
+    return this.system.changes;
   }
 
   /**

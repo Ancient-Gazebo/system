@@ -31,6 +31,8 @@ import { escapeHTML } from "./html.js";
 import TalentAutomation from "./talent-automation.js";
 import TalentTactics from "./talent-tactics.js";
 import ItemRules from "./item-rules.js";
+import GearRules from "./gear-rules.js";
+import { isDroid } from "./talent-upgrades.js";
 import { workingAttachments } from "./working-attachments.js";
 import CreatureSize from "./creature-size.js";
 import Sunder from "./sunder.js";
@@ -52,7 +54,7 @@ export const CRIT_ACTIVATION_MAX = 6;
  * on weapons that have none. Anything unrecognised is simply left alone.
  */
 const QUALITY_ALIASES = [
-  ["stundamage", ["stun damage"]],
+  ["stundamage", ["stun damage", "stun damage droid only", "stun damage droids only", "stun damage droids"]],
   // recognised only so that it is never mistaken for Stun; nothing is automated for it
   ["stunsetting", ["stun setting"]],
   ["slowfiring", ["slow-firing", "slow firing"]],
@@ -321,7 +323,7 @@ export default class WeaponQualities {
       if (wanted === Boolean(app._autoFire)) return;
       app._autoFire = wanted;
       // Rain of Death: declared Auto-fire adds no difficulty this turn (helpers/talent-tactics.js)
-      if (!TalentTactics.ignoresAutoFire(app.roll?.data?.document)) app.dicePool.difficulty = Math.max(0, app.dicePool.difficulty + (wanted ? 1 : -1));
+      if (!TalentTactics.ignoresAutoFire(app.roll?.data?.document) && !GearRules.freeAutoFire(app.options?.crewVehicle ?? item?.actor)) app.dicePool.difficulty = Math.max(0, app.dicePool.difficulty + (wanted ? 1 : -1));
       // Poor Recoil: setback per rank on an Auto-fire attack (flags.starwarsffg.poorRecoil, helpers/item-rules.js)
       const recoil = Math.max(0, Math.trunc(Number(item?.flags?.starwarsffg?.poorRecoil)) || 0);
       if (recoil) app.dicePool.setback = Math.max(0, app.dicePool.setback + (wanted ? recoil : -recoil));
@@ -487,6 +489,11 @@ export default class WeaponQualities {
     const actor = target?.actor;
     if (!actor) throw new Error(game.i18n.localize("SWFFG.Spend.Errors.TargetRequired"));
 
+    // gear that shrugs Burn or Disorient off, or shortens them (helpers/gear-rules.js)
+    const resists = GearRules.resists(actor, key);
+    if (resists.immune) return { summary: game.i18n.format("SWFFG.GearRules.Done.immune", { name: target.name, item: resists.immune }) };
+    const lasts = Math.max(1, rank - resists.less);
+
     const applyStatus = async (status) => {
       const result = await applyToTargetActor(actor, { type: "status", status });
       if (!result) throw new Error(game.i18n.localize("SWFFG.GMBridge.NoGM"));
@@ -497,7 +504,7 @@ export default class WeaponQualities {
         await applyStatus({
           statusId: STATUS.burning,
           name: game.i18n.format("SWFFG.Spend.Quality.burn.EffectName", data),
-          rounds: rank,
+          rounds: lasts,
           flags: { quality: key },
         });
         break;
@@ -506,11 +513,11 @@ export default class WeaponQualities {
           key: "staggered",
           name: game.i18n.localize("SWFFG.Status.Staggered"),
           img: "icons/svg/daze.svg",
-          rounds: rank,
+          rounds: lasts,
         });
         break;
       case "disorient":
-        await applyStatus({ statusId: STATUS.disoriented, rounds: rank });
+        await applyStatus({ statusId: STATUS.disoriented, rounds: lasts });
         break;
       case "ensnare":
         // flagged: a GM's Destiny Point cannot contest it (apps/gm-destiny.js)
@@ -538,10 +545,11 @@ export default class WeaponQualities {
    * @param {boolean} vehicleTarget
    * @returns {"wounds"|"strain"}
    */
-  static defaultDamagePool(itemData, vehicleTarget) {
+  static defaultDamagePool(itemData, vehicleTarget, target = null) {
     if (!this.enabled) return "wounds";
     const qualities = this.qualities(itemData);
     if (vehicleTarget) return qualities.ion ? "strain" : "wounds";
+    if (qualities.stundamage && /droid|antique/i.test(qualities.stundamage.name) && target) return isDroid(target) ? "strain" : "wounds";
     return qualities.stundamage ? "strain" : "wounds";
   }
 }

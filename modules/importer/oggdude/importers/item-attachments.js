@@ -1,5 +1,10 @@
 import ImportHelpers from "../../import-helpers.js";
 import { builtInProfile } from "../../../config/ffg-built-in-weapons.js";
+import { readLimits } from "../../../helpers/attachment-fit.js";
+import { systemSkillKey } from "../../../helpers/skill-keys.js";
+
+/** The active skill list's key for a data set's skill key. */
+const skillKey = (key) => systemSkillKey(CONFIG.temporary.skills?.[key]) ?? CONFIG.temporary.skills?.[key];
 
 export default class ItemAttachments {
   static getMetaData() {
@@ -459,6 +464,20 @@ export default class ItemAttachments {
     };
   }
 
+  /**
+   * The skills of the droid brain an attachment adds: ranks from the base modifications, and what each of the optional
+   * ones that raise them adds (`bonus`, by the option's text).
+   * @returns {?{skills: {skill: string, rank: number}[], bonus: {text: string, rank: number}[]}}
+   */
+  static innateSkills(item) {
+    const list = (value) => [value ?? []].flat();
+    const read = (mod) => list(mod?.InnateSkills?.InnateSkill).map((entry) => ({ skill: skillKey(entry.SkillKey), rank: parseInt(entry.SkillRank, 10) || 0 })).filter((entry) => entry.skill && entry.rank);
+    const skills = list(item?.BaseMods?.Mod).flatMap(read);
+    if (!skills.length) return null;
+    const bonus = list(item?.AddedMods?.Mod).map((mod) => ({ text: String(mod.MiscDesc ?? "").trim(), rank: read(mod)[0]?.rank ?? 0 })).filter((entry) => entry.rank);
+    return { skills, bonus };
+  }
+
   static async Import(xml) {
     const base = JXON.xmlToJs(xml);
     let items = base?.ItemAttachments?.ItemAttachment;
@@ -555,6 +574,11 @@ export default class ItemAttachments {
           // the weapon it carries (a bayonet, an under-barrel launcher): helpers/built-in-weapons.js
           const weapon = ItemAttachments.builtInWeapon(item);
           if (weapon) data.flags = foundry.utils.mergeObject(data.flags ?? {}, { starwarsffg: { builtInWeapon: weapon } });
+          // what it can be installed on (helpers/attachment-fit.js), and the skills of a droid brain (helpers/crew-actions.js)
+          const fits = readLimits(item, skillKey);
+          if (fits) data.flags = foundry.utils.mergeObject(data.flags ?? {}, { starwarsffg: { fits } });
+          const innate = ItemAttachments.innateSkills(item);
+          if (innate) data.flags = foundry.utils.mergeObject(data.flags ?? {}, { starwarsffg: { innateSkills: innate } });
 
           // populate tags
           try {

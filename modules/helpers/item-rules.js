@@ -26,12 +26,14 @@ import { escapeHTML } from "./html.js";
 import ItemDamage from "./item-damage.js";
 import { characteristicDiceFields } from "../config/ffg-modifiers.js";
 import { talentRanks } from "./talent-automation.js";
+import GearRules from "./gear-rules.js";
+import Traits from "./traits.js";
 
 const int = (v) => Math.trunc(Number(v)) || 0;
 const flagsOf = (item) => item?.flags?.starwarsffg ?? {};
 const equipped = (item) => Boolean(item?.system?.equippable?.equipped) && item.system.equippable.carried !== false;
 // equipped, and not shut down by Ion or damaged past use (Major: system.status, or a gear's flags.starwarsffg.itemDamage)
-const working = (item) => equipped(item) && !item.flags?.starwarsffg?.ionDisabled
+export const working = (item) => equipped(item) && !item.flags?.starwarsffg?.ionDisabled
   && (item.system?.status ?? "None") !== "Major" && item.flags?.starwarsffg?.itemDamage !== "Major";
 // gear its owner carries, equipped or not, and not destroyed: a potion's Volatile, a talisman's or tool's Brittle work
 // "from any check" of the carrier. A cybernetic is not: it is in use only while installed (equipped), like its rows
@@ -65,10 +67,12 @@ export default class ItemRules {
    */
   static costDelta(item, ammo, target, key) {
     let delta = int(flagsOf(item).spendCosts?.[key]) + int(ammo?.spendCosts?.[key]);
+    // Master of Arms (Supreme): the quality it raised
+    if (flagsOf(item).masterOfArms?.cheaper && flagsOf(item).masterOfArms.cheaper === String(key).toLowerCase()) delta -= 1;
     for (const it of target?.items ?? []) {
       if (equipped(it)) delta += int(flagsOf(it).incomingSpendCosts?.[key]);
     }
-    return delta;
+    return delta + GearRules.costDelta(item, target, String(key));
   }
 
   /** Costs with an advantage change laid on (never below 1; triumph unchanged). */
@@ -173,7 +177,7 @@ export default class ItemRules {
     if (!(crit > 0)) return 0;
     const massive = (options ?? []).includes("exhaustPort") ? 0 : this.massive(target);
     const melee = !item || /melee|brawl|lightsaber/i.test(String(item.system?.skill?.value ?? item.system?.skill ?? ""));
-    return Math.max(1, crit + massive + this.incomingCritRating(target, { melee }));
+    return Math.max(1, crit + massive + this.incomingCritRating(target, { melee }) + GearRules.critAgainst(item, target));
   }
 
   /** More difficulty on Medicine checks to heal the actor (a cybernetic's Neural Static, +1 each). */
@@ -253,8 +257,8 @@ export default class ItemRules {
     };
     consider(actor, flagsOf(actor).firstCheck, null);
     for (const it of actor?.items ?? []) {
-      const list = flagsOf(it).firstCheck;
-      if (!Array.isArray(list) || !list.length) continue;
+      const list = [...(Array.isArray(flagsOf(it).firstCheck) ? flagsOf(it).firstCheck : []), ...(["weapon", "armour", "gear"].includes(it.type) ? GearRules.firstChecks(it) : [])];
+      if (!list.length) continue;
       // a weapon's entries count when it is rolled; anything else's while it is equipped and working
       if (it.type === "weapon") consider(it, list.filter((e) => (e.when ?? "weapon") === "weapon"), it);
       if (working(it)) consider(it, list.filter((e) => (e.when ?? "weapon") !== "weapon" || it.type !== "weapon"), it);
@@ -272,11 +276,11 @@ export default class ItemRules {
    * a droid's social drag on its friends, and a weapon's situations. Returns dice and lines for the dialog.
    */
   static extras(actor, skillKey, rolled, chosen = null) {
-    const out = { boost: 0, setback: 0, remsetback: 0, difficulty: 0, upgradeDifficulty: 0, downgradeDifficulty: 0, upgradeAbility: 0, triumph: 0, despair: 0, advantage: 0, threat: 0, lines: [], first: [] };
+    const out = { boost: 0, setback: 0, remsetback: 0, difficulty: 0, upgradeDifficulty: 0, downgradeDifficulty: 0, upgradeAbility: 0, triumph: 0, despair: 0, advantage: 0, threat: 0, success: 0, failure: 0, dark: 0, light: 0, proficiency: 0, challenge: 0, ability: 0, lines: [], first: [] };
     if (!actor) return out;
     const add = (pool, label) => {
       let any = false;
-      for (const k of ["boost", "setback", "remsetback", "difficulty", "upgradeDifficulty", "downgradeDifficulty", "upgradeAbility", "triumph", "despair", "advantage", "threat"]) {
+      for (const k of ["boost", "setback", "remsetback", "difficulty", "upgradeDifficulty", "downgradeDifficulty", "upgradeAbility", "triumph", "despair", "advantage", "threat", "success", "failure", "dark", "light", "proficiency", "challenge", "ability"]) {
         const v = int(pool?.[k]);
         if (v) { out[k] += v; any = true; }
       }
@@ -315,10 +319,14 @@ export default class ItemRules {
     }
 
     // a weapon's situations and the target's gear (Range Finder, Poor Balance, Armor-Only, Grappling Ropes, Momentum, Parabolic Arc, Glare)
+    const target = token && (rolled?.type === "weapon" || type === "combat") ? this._target(token) : null;
+    const band = target ? RangeBands.measure(token, target).band : null;
+    // what gear, armour and weapons say in their text (helpers/gear-rules.js)
+    GearRules.situation({ actor, skillKey, live: rolled?.type === "weapon" ? GearRules.live(rolled) : null, target, band, token }, add);
+    // species traits and adversaries' abilities, the character's, those close by and the target's (helpers/traits.js)
+    Traits.situation({ actor, skillKey, target, token }, add);
     if (rolled?.type === "weapon") {
       const live = rolled.uuid ? fromUuidSync(rolled.uuid, { strict: false }) ?? rolled : rolled;
-      const target = token ? this._target(token) : null;
-      const band = token && target ? RangeBands.measure(token, target).band : null;
       const ranged = !RangeBands.isMelee?.(live);
       const tActor = target?.actor ?? null;
       const test = (when) => {
@@ -350,7 +358,7 @@ export default class ItemRules {
     const item = app?.roll?.item;
     if (!item || !["weapon", "shipweapon"].includes(item.type)) return [];
     const live = item.uuid ? fromUuidSync(item.uuid, { strict: false }) ?? item : item;
-    return Array.isArray(flagsOf(live).weaponModes) ? flagsOf(live).weaponModes.filter((m) => m?.id) : [];
+    return [...(Array.isArray(flagsOf(live).weaponModes) ? flagsOf(live).weaponModes.filter((m) => m?.id) : []), ...GearRules.modes(live)];
   }
 
   static _mode(app) {
@@ -369,10 +377,12 @@ export default class ItemRules {
 
   /** The chosen mode's damage and qualities, laid over the attack's boosts (roll-builder, as TalentOptions.withBoosts). */
   static async withMode(app, boosts) {
-    const mode = this._mode(app);
+    // Cat Claws count as a mode of a bare-handed attack
+    const mode = this._mode(app) ?? GearRules.claws(app?.roll?.data?.document, app?.roll?.item);
     if (!mode) return boosts;
     const out = boosts ? foundry.utils.deepClone(boosts) : { damage: 0, crit: 0, qualities: [], note: "" };
     out.damage = int(out.damage) + int(mode.damage);
+    out.crit = int(out.crit) + int(mode.crit);
     out.qualities = [...(out.qualities ?? []), ...(mode.qualities ?? []).map((q) => ({ name: q.name, rank: int(q.rank), description: q.description ?? "", img: null }))];
     out.note = [out.note, mode.label].filter(Boolean).join(", ");
     return out.damage || out.crit || out.qualities.length ? out : boosts;
@@ -385,12 +395,19 @@ export default class ItemRules {
       if (!(actor instanceof Actor)) return pool;
       const skillKey = builder._rolledSkillKey?.(actor.system?.skills ?? {}) ?? null;
       const ex = this.extras(actor, skillKey, builder.roll?.item ?? null, builder._itemRulesOptional ?? null);
+      const corrupted = GearRules.forceDark(actor, pool);
+      if (corrupted) {
+        ex.dark += 1;
+        ex.lines.push(corrupted);
+      }
       if (!ex.lines.length) return pool;
       const copy = new DicePoolFFG(pool);
       copy.source = pool.source;
       copy.boost += ex.boost;
       copy.setback = Math.max(0, copy.setback + ex.setback - ex.remsetback);
-      copy.difficulty += ex.difficulty;
+      copy.difficulty = Math.max(0, copy.difficulty + ex.difficulty);
+      copy.success = int(copy.success) + ex.success;
+      for (const k of ["dark", "light", "failure", "proficiency", "challenge", "ability"]) if (ex[k]) copy[k] = int(copy[k]) + ex[k];
       copy.advantage += ex.advantage;
       copy.threat += ex.threat;
       copy.triumph += ex.triumph;
@@ -500,10 +517,12 @@ export default class ItemRules {
         await hit.owner.update({ "flags.starwarsffg.firstCheck": left });
       } else await hit.owner.update({ [`flags.starwarsffg.firstCheckUsed.${hit.entry.id}`]: hit.period });
     }
+    lines.push(...(await Traits.afterRoll(actor, skillKey)));
     if (rolled?.type !== "weapon") return void (await say());
     const weapon = rolled.uuid ? await fromUuid(rolled.uuid) : null;
     const mode = this._mode(builder);
     if (mode?.selfDamage && weapon) await ItemDamage.damage(weapon, int(mode.selfDamage));
+    lines.push(...(await GearRules.modeUsed(actor, weapon, mode)));
     const rules = flagsOf(weapon ?? rolled).damageRules ?? {};
     const ffg = roll?.ffg ?? {};
     // net already: a Triumph's success and a Despair's failure are counted in it
@@ -590,6 +609,8 @@ export default class ItemRules {
         automation: { ...(entry.automation ?? { type: "ir-note" }), hostUuid: host.uuid, entryId: entry.id, session: Boolean(entry.session), source: kind },
       });
     }
+    // those written only in an item's text
+    out.push(...GearRules.spendOptions(message, { roller, attack }));
     return out;
   }
 

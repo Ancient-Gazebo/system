@@ -32,6 +32,36 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.23`
+* **Talents read from their text**: talents, species traits and gear that had no automation now get what their wording says:
+  a tick box in the roll dialog's Talents panel, an entry in the Character Pilot (and the bolt on the talent's row) with the
+  right skill, difficulty and price, a **Place Effect** window for what they do to somebody, options in Spend Results and
+  **Use a Talent on This Roll** in a roll's menu. New talents of a data set come along by themselves. Dice a talent, trait or item already
+  gives through a modifier are never added a second time.
+* About 60 talents with rules of their own, among them the Improved and Supreme versions that did nothing: Assassinate, Body
+  Guard, Calming Aura, Confidence, Hunter, Low Blow, Machine Mender, Nobody's Fool, Rebuke, Brace, Grapple, Resolve, Ride Down, Drive By ...
+* **Opposed checks**: with one creature targeted, the roll dialog has an Opposed By select; social skills start opposed.
+  Roll requests can be opposed too, and **competitive**: one card gathers everybody's results and names the winner.
+* **Poisons and drugs** from the flask button on a gear row: give them to somebody or coat a weapon. The victim rolls to
+  resist, what goes on for rounds ticks by itself, and drugs leave their after-effects. The talents about them count.
+* **Ship crews**: Plot Course, Copilot, Jamming, Boost Shields, Manual Repairs, Fire Discipline, Scan, Slice, Spoof Missiles, the three
+  barrages, droid brains, chases and jumps in the Vehicle Pilot, and the vehicle tables in Spend Results.
+* A **ship's defense zones** now add their setback dice; from silhouette 5 the roll dialog lets the zone be picked.
+* **Gear rules** that were only text: powered armor, self-repair, pain editors, claws, tractor beams, damping emitters, ion and
+  blast protection, countermeasures, targeting computers and more, in Apply Damage, the Pilot, the roll dialog and Spend Results.
+* **Species and adversary abilities**: leaders' boosts for those near them, halved damage, Regeneration, Terrifying, stings that
+  poison, extra maneuvers, gliding and wall crawling.
+* Hazards: gravity, mist and darkness for a whole scene, and immunities (droids and Antiques do not breathe or get poisoned).
+* Carrying over the threshold by the Brawn rating costs the free maneuver, and Vicious counts right on every Critical.
+* Attachments know what they fit on: installing one on the wrong item asks first.
+* OggDude imports bring the limits of attachments, droid brains, and species' encumbrance and cybernetics. A motivation of a category
+  the system does not list no longer stops the ones after it from being imported.
+* Weapons with **Stun Damage (Droid Only)** deal strain to droids and wounds to everybody else.
+* The Place Effect window of a bought result opens for whoever spends it, not on the GM's screen. Unticking a talent takes its
+  failures and Force dice out of the pool again.
+* English only: the other translations, which had fallen years behind, are gone. Formats Foundry V16 drops (template.json,
+  numeric effect modes, legacy roll modes) are no longer used.
+
 `6.0.22`
 * Installed options of an underbarrel weapon (Limited Ammo, Remove Setback, Damage) also count when the attachment was
   imported a while ago.

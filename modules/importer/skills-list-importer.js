@@ -1,4 +1,3 @@
-import Helpers from "../helpers/common.js";
 import { defaultSkillList } from "../config/ffg-skillslist.js";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;

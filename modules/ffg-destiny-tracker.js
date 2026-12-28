@@ -1,4 +1,3 @@
-import { GroupManager } from "./groupmanager-ffg.js";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
@@ -149,7 +148,6 @@ export default class DestinyTracker extends HandlebarsApplicationMixin(Applicati
       const add = event.shiftKey;
       const remove = event.ctrlKey || event.metaKey;
       var flipType = null;
-      var actionType = null;
       if (pointType == "dPoolLight") {
         flipType = "dPoolDark";
         typeName = game.i18n.localize(game.settings.get("starwarsffg", "destiny-pool-light"));
@@ -191,7 +189,6 @@ export default class DestinyTracker extends HandlebarsApplicationMixin(Applicati
           ui.notifications.warn("Only GMs can add or remove points from the Destiny Pool.");
           return;
         }
-        const setting = game.settings.settings.get(`starwarsffg.${pointType}`);
         game.settings.set("starwarsffg", pointType, game.settings.get("starwarsffg", pointType) + 1);
         messageText = "Added a " + typeName + " point.";
       } else if (remove) {
@@ -199,7 +196,6 @@ export default class DestinyTracker extends HandlebarsApplicationMixin(Applicati
           ui.notifications.warn("Only GMs can add or remove points from the Destiny Pool.");
           return;
         }
-        const setting = game.settings.settings.get(`starwarsffg.${pointType}`);
         game.settings.set("starwarsffg", pointType, game.settings.get("starwarsffg", pointType) - 1);
         messageText = "Removed a " + typeName + " point.";
       }

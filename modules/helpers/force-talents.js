@@ -22,13 +22,15 @@ import { endStatuses, pickCrits, stillness } from "./force-rules.js";
 import TalentAutomation, { talentRanks } from "./talent-automation.js";
 import TalentUses from "./talent-uses.js";
 import { askChoices, askCount, chargeStrain, marker, mayUse, payDestiny, postLines, slug, stampUse, targetsOf, tokenOf, tokensNear } from "./talent-combat.js";
-import { charOf, encounterCounter, mark, oneTarget, rankOf, rollTalentCheck, skillChanges, skillKeyOf, spendForcePips, warnBand } from "./talent-tactics.js";
+import { TMARK, charOf, encounterCounter, mark, oneTarget, rankOf, rollTalentCheck, skillChanges, skillKeyOf, spendForcePips, warnBand } from "./talent-tactics.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { STATUS } from "./status-effects.js";
 import { activeCombat } from "./combat-turns.js";
 import { CONCEALED } from "./attack-modifiers.js";
-import { AE_MODES } from "../config/ffg-active-effect-modes.js";
+import { AE_TYPES } from "../config/ffg-active-effect-types.js";
 import { DicePoolFFG } from "../dice/pool.js";
+import TalentUpgrades from "./talent-upgrades.js";
+import { postReactions } from "./talent-reactions.js";
 
 const ID = "talents";
 const IMG = "icons/svg/aura.svg";
@@ -37,7 +39,7 @@ const SOCIAL = ["charm", "coercion", "deception", "leadership", "negotiation"];
 const t = (key, data) => (data ? game.i18n.format(`SWFFG.ForceTalents.${key}`, data) : game.i18n.localize(`SWFFG.ForceTalents.${key}`));
 const has = (actor, name) => talentRanks(actor, name) > 0;
 const used = (actor, name, period) => TalentUses.enabled && TalentUses.used(actor, slug(name), period);
-const add = (key, value) => ({ key, mode: AE_MODES.ADD, value: String(value) });
+const add = (key, value) => ({ key, type: AE_TYPES.ADD, value: String(value) });
 const speakerOf = (actor) => ({ speaker: ChatMessage.getSpeaker({ actor }), icon: "fa-solid fa-jedi" });
 const say = (actor, key, data) => postLines([t(`Done.${key}`, { name: actor.name, ...data })], speakerOf(actor));
 const textOf = (actor, name) => (actor?.talentList ?? []).find((talent) => norm(talent?.name) === norm(name))?.description ?? "";
@@ -57,6 +59,7 @@ const JOIN = {
   "Intuitive Shot": { when: ({ kind, weapon }) => weapon && ["rangedheavy", "rangedlight"].includes(kind) },
   "Essential Kill": { when: ({ kind, weapon }) => weapon && kind !== "gunnery" },
   "Intuitive Strike": { when: ({ item }) => item?.type === "shipweapon" },
+  "Empty The Self (Supreme)": { when: ({ actor }) => !!marker(actor, TMARK.emptyTheSelf), period: "session" },
   Ravage: { when: ({ weapon, engaged }) => weapon && engaged, strain: 3, period: "encounter" },
   "Quick Movement": { when: () => true, strain: 2 },
   "Sapith Sundering": { when: ({ kind, weapon }) => weapon && kind === "brawl" },
@@ -69,6 +72,7 @@ const JOIN = {
 };
 
 const MANY = "The user may activate this multiple times.";
+const EACH = "Spend [FP] to add [SU] to the result.[P]Spend [FP] to add [AD] to the result.";
 const EITHER = `Spend [FP] to add [SU] or [AD] to the result. ${MANY}`;
 /** What each talent's Force points buy. Rules text, so English like the talents themselves. */
 const SPENDS = {
@@ -91,6 +95,7 @@ const SPENDS = {
   "Hawk Bat Swoop": `Spend [FP] to engage the target.[P]Spend [FP] to add [AD] to the result. ${MANY}`,
   "Draw Closer": `Spend [FP] to move the target one range band closer. ${MANY}[P]Spend [FP] to add [SU] to the result. ${MANY}`,
   "Disruptive Strike": `Spend [FP] to add [FA] to the next combat check the target makes. ${MANY}`,
+  "Empty The Self (Supreme)": EACH,
   "Against All Odds": `Spend [FP] to add [SU] to the result. ${MANY}`,
   "Sense the Scene": `Spend [FP] to identify the emotional characteristics of one person involved in the crime. ${MANY}`,
   "Identify Ingredients": "Spend [FP][FP] to immediately identify the substance's composition and effects.",
@@ -751,6 +756,7 @@ export default class ForceTalents {
       difficulty: opposed ? 2 : difficulty,
       opposed: opposed ? { actor: target.actor, skill: difficulty } : null,
       force: force ? forceFree(actor) : 0,
+      asManeuver: key === "secretLore" && has(actor, "Secret Lore (Supreme)") && Boolean(await askCount("Secret Lore (Supreme)", game.i18n.localize("SWFFG.TalentUpgrades.SecretLoreManeuver"), 1)),
       period: period ?? (key === "againstAllOdds" && /once per session/i.test(textOf(actor, talent)) ? "session" : null),
       pilot,
       data: target ? { targetUuid: target.document.uuid, targetName: target.name } : {},
@@ -1082,6 +1088,9 @@ export default class ForceTalents {
         const healed = await harm([targetOf(actor, null)], "wounds", -nat(ranks));
         await effect.update({ "flags.starwarsffg.forceTrance.encounter": now });
         if (healed.length) await postLines([t("Done.healingTrance", { names: healed.join(", ") })], speakerOf(actor));
+        // Improved: a Resilience check for a Critical Injury (helpers/talent-upgrades.js)
+        const row = healed.length ? TalentUpgrades.tranceRow(actor) : null;
+        if (row) await postReactions([row], { speaker: ChatMessage.getSpeaker({ actor }) });
       }
     }
   }

@@ -10,7 +10,7 @@ import { DicePoolFFG } from "./pool.js";
  * the talents out of Apply Crit and Spend Results. What belongs to the old card alone (its Spend Results
  * record, Blast applied, the reroll markers, Caretaker's one-off reroll, a check's own Apply button) stays.
  */
-export const CARRIED_FLAGS = ["attack", "check", "finishTheFight", "talentOptions", "talentCritBonus", "exceedSpecs", "sharedMemories", "gmDestiny", "craftingCheck", "spiritualQualities", "falseTrail", "nexusSearch", "forceCheck", "forceCalm", "forceConstrain", "forceCorrupt", "signature", "encouraged"];
+export const CARRIED_FLAGS = ["attack", "check", "finishTheFight", "talentOptions", "talentCritBonus", "exceedSpecs", "sharedMemories", "gmDestiny", "craftingCheck", "spiritualQualities", "falseTrail", "nexusSearch", "forceCheck", "forceCalm", "forceConstrain", "forceCorrupt", "signature", "encouraged", "contest", "nobodysFool", "crewAction", "crewVehicle", "crewPilot", "barrage"];
 
 /**
  * The attack and talent details of a roll card, to put on its reroll's card (`flags.starwarsffg`).
@@ -23,6 +23,8 @@ export function carriedFlags(message) {
   for (const key of CARRIED_FLAGS) {
     if (source[key] !== undefined && source[key] !== null) out[key] = foundry.utils.deepClone(source[key]);
   }
+  // a concentrated barrage's damage was bought with the old roll's advantage (helpers/crew-actions.js)
+  if (out.barrage) delete out.barrage.bought;
   return out;
 }
 

@@ -1,4 +1,4 @@
-import { AE_MODES } from "../config/ffg-active-effect-modes.js";
+import { AE_TYPES } from "../config/ffg-active-effect-types.js";
 
 /**
  * The key, in the active skill list, of the skill a name stands for. Careers and specializations
@@ -63,7 +63,7 @@ export function careerSkillChanges(careerSkills) {
       const skill = careerSkills[slot];
       return {
         key: skill && skill !== "(none)" ? `system.skills.${skill}.careerskill` : "(none)",
-        mode: AE_MODES.ADD,
+        type: AE_TYPES.ADD,
         value: true,
       };
     });

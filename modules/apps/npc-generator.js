@@ -40,7 +40,7 @@ import PopoutEditor from "../popout-editor.js";
 import { escapeHTML, loc } from "../helpers/html.js";
 import { systemSkillKey } from "../helpers/skill-keys.js";
 import ModifierHelpers from "../helpers/modifiers.js";
-import { AE_MODES } from "../config/ffg-active-effect-modes.js";
+import { AE_TYPES } from "../config/ffg-active-effect-types.js";
 import { normalizeOggDudeBreaks } from "../helpers/oggdude-markup.js";
 import CreatureSize from "../helpers/creature-size.js";
 import { ADDONS, POWER_LEVELS, ROLES } from "../config/ffg-npc-roles.js";
@@ -190,7 +190,7 @@ function armourEffectStats(data) {
       if (!key) continue;
       const existing = changes.find((change) => change.key === key);
       if (existing) existing.value = value;
-      else if (value) changes.push(changes[0] ? { ...changes[0], key, value } : { key, mode: AE_MODES.ADD, value });
+      else if (value) changes.push(changes[0] ? { ...changes[0], key, value } : { key, type: AE_TYPES.ADD, value });
     }
   }
 }

@@ -20,6 +20,7 @@ import { resolveHitDamage, scaleProfile } from "./apply-damage.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { strainTrack } from "./status-effects.js";
 import { escapeHTML } from "./html.js";
+import TalentAutomation, { talentRanks } from "./talent-automation.js";
 
 const SETTING = "enableSunderRules";
 const CARD_FLAG = "sunder";
@@ -99,25 +100,27 @@ export default class Sunder {
     if (!actor) return { summary: null };
     const blocked = this.blocked(message, actor, context);
     if (blocked) throw new Error(blocked);
-    if (!this.mayResist(actor)) return ItemDamage.fromSpend(message, "target", target);
+    // Sunder (Improved), the attacker's talent: each activation damages two steps
+    const steps = TalentAutomation.enabled && talentRanks(TalentAutomation.attacker(message), "Sunder (Improved)") > 0 ? 2 : 1;
+    if (!this.mayResist(actor)) return ItemDamage.fromSpend(message, "target", target, null, steps);
 
     const item = await ItemDamage.pickSunder(actor);
     if (!item) return { summary: game.i18n.localize("SWFFG.ItemDamage.NoItem") };
-    await this._ask(message, actor, item, { name: target.name, weapon: context?.name ?? "" });
+    await this._ask(message, actor, item, { name: target.name, weapon: context?.name ?? "", steps });
     return { summary: t("Waiting", { name: target.name, item: item.name }) };
   }
 
   /** The card asking whether the item is saved. A styled div title: Chat Portrait takes an <h3> over. */
-  static async _ask(message, actor, item, { name, weapon }) {
+  static async _ask(message, actor, item, { name, weapon, steps = 1 }) {
     const button = (action, icon, label) => `<button type="button" class="ffg-sunder-action" data-sunder-action="${action}"><i class="${icon}"></i> <span>${escapeHTML(label)}</span></button>`;
     const data = {
       speaker: ChatMessage.getSpeaker({ actor }),
       content: `<div class="ffg-spend-card ffg-sunder-card">
         <div class="ffg-spend-card-title"><i class="fa-solid fa-hammer"></i> <strong>${escapeHTML(t("Card.Title", { weapon }))}</strong></div>
-        <div class="ffg-spend-card-desc">${escapeHTML(t("Card.Ask", { name, item: item.name }))}</div>
+        <div class="ffg-spend-card-desc">${escapeHTML(t(steps > 1 ? "Card.AskTwo" : "Card.Ask", { name, item: item.name }))}</div>
         <div class="ffg-chat-actions">${button("resist", "fa-solid fa-shield-halved", this._resistLabel(actor))}${button("take", "fa-solid fa-hammer", t("Card.Take"))}</div>
       </div>`,
-      flags: { starwarsffg: { [CARD_FLAG]: { actorUuid: actor.uuid, itemId: item.id, resolved: null } } },
+      flags: { starwarsffg: { [CARD_FLAG]: { actorUuid: actor.uuid, itemId: item.id, resolved: null, ...(steps > 1 ? { steps } : {}) } } },
     };
     // as private as the attack was, but whoever has to answer sees it
     const whisper = (message.whisper ?? []).map((entry) => entry?.id ?? entry).filter(Boolean);
@@ -195,7 +198,7 @@ export default class Sunder {
       } else {
         await message.update({ [`flags.starwarsffg.${CARD_FLAG}.resolved`]: action });
         // posts its own card, with what the item's own rules add
-        await ItemDamage.damage(item, 1);
+        await ItemDamage.damage(item, Math.max(1, Math.trunc(Number(message.flags.starwarsffg[CARD_FLAG].steps)) || 1));
       }
       return true;
     } finally {

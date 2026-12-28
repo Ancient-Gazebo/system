@@ -19,21 +19,6 @@ export default class Helpers {
     },
   };
 
-  static async getSpecializationTalent(itemId, packName) {
-    let item = game.items.get(itemId);
-    if (item) {
-      return item;
-    } else {
-      const pack = await game.packs.get(packName);
-      if ( !pack.indexed ) await pack.getIndex();
-      const entry = await pack.getIndex({fields: ["name", "type"]});
-      if (entry) {
-        const entryId = entry.filter((i) => i._id === itemId);
-        return await pack.getDocument(entryId[0]._id);
-      }
-    }
-  }
-
   /**
    * Uploads a file to Foundry without the UI Notification
    * @param  {string} source

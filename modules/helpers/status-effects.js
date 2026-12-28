@@ -296,14 +296,6 @@ export async function applyStackedStatusLocal(actor, statusId, amount = 1) {
 }
 
 /**
- * Remove stacks of a next-check status from an actor the current client can modify.
- * @returns {Promise<{count: number, previous: number}>}
- */
-export async function removeNextCheckLocal(actor, kind, amount = 1) {
-  return removeStackedStatusLocal(actor, NEXT_CHECK[kind], amount);
-}
-
-/**
  * Remove stacks of a stacking status (see {@link isStackableStatus}) from an actor the current client
  * can modify; the last stack removes the effect.
  * @returns {Promise<{count: number, previous: number}>}

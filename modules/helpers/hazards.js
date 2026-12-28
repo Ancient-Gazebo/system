@@ -25,6 +25,10 @@ import { currentCombatant, turnKey } from "./combat-turns.js";
 import { escapeHTML, loc } from "./html.js";
 import ItemRules from "./item-rules.js";
 import TalentVeterans from "./talent-veterans.js";
+import immune from "./immunities.js";
+import SceneConditions from "./scene-conditions.js";
+import Traits from "./traits.js";
+import TalentAutomation, { talentRanks } from "./talent-automation.js";
 
 const { ApplicationV2 } = foundry.applications.api;
 
@@ -128,6 +132,7 @@ export default class Hazards extends ApplicationV2 {
           <p class="notes">${loc("SWFFG.Hazards.RatingHint")}</p>` : ""}
         <p class="notes">${loc(`SWFFG.Hazards.Explain.${state.kind}`)}</p>
       </section>
+      ${SceneConditions.html()}
       <footer class="ffg-hazards-footer">
         <button type="button" data-hazard="apply"><i class="fa-solid fa-radiation"></i> ${loc(falling ? "SWFFG.Hazards.Fall" : "SWFFG.Hazards.Expose")}</button>
         <button type="button" data-hazard="tick"><i class="fa-solid fa-forward-step"></i> ${loc("SWFFG.Hazards.TickRound")}</button>
@@ -153,6 +158,7 @@ export default class Hazards extends ApplicationV2 {
     root.querySelector("[name=band]")?.addEventListener("change", (event) => (state.band = event.currentTarget.value));
     root.querySelector("[name=check]")?.addEventListener("change", (event) => (state.check = event.currentTarget.checked));
     root.querySelector("[name=rating]")?.addEventListener("input", (event) => (state.rating = Math.max(1, n(event.currentTarget.value))));
+    SceneConditions.bind(root);
     for (const button of root.querySelectorAll("[data-hazard]")) {
       button.addEventListener("click", async () => {
         const chosen = Hazards.chosenActors();
@@ -188,10 +194,10 @@ export default class Hazards extends ApplicationV2 {
    */
   static async apply(actor, { kind, band = "short", rating = 3, check = true } = {}) {
     if (kind === "falling") {
-      if (!check) return this.fall(actor, band, null);
+      if (!check || Traits.fallsSafely(actor)) return this.fall(actor, band, null);
       const player = playerFor(actor);
       const skill = this.fallSkill(actor);
-      const request = { actorUuid: actor.uuid, skill, difficulty: 2, upgrades: 0, label: game.i18n.format("SWFFG.Hazards.FallLabel", { band: game.i18n.localize(`SWFFG.RangeBands.Band.${band}`) }), hazard: { kind: "falling", band } };
+      const request = { actorUuid: actor.uuid, skill, difficulty: 2 - Traits.easierFall(actor), upgrades: 0, label: game.i18n.format("SWFFG.Hazards.FallLabel", { band: game.i18n.localize(`SWFFG.RangeBands.Band.${band}`) }), hazard: { kind: "falling", band } };
       if (player) {
         const { default: RollRequestApp } = await import("../apps/roll-request.js");
         return RollRequestApp.send({ ...request, userId: player.id });
@@ -199,6 +205,8 @@ export default class Hazards extends ApplicationV2 {
       return this.openRoll(request);
     }
     if (!ONGOING.includes(kind)) return;
+    const safe = this.unharmed(actor, kind);
+    if (safe) return this.card(actor, [game.i18n.format("SWFFG.Hazards.Unharmed", { name: actor.name, hazard: game.i18n.localize(`SWFFG.Hazards.Kind.${kind}`) })]);
     const hazard = { kind, rating: ["fire", "acid", "corrosive"].includes(kind) ? Math.max(1, n(rating)) : 0, held: 0, lastTurn: null };
     const name = hazard.rating ? game.i18n.format("SWFFG.Hazards.Marker.Rated", { kind: game.i18n.localize(`SWFFG.Hazards.Kind.${kind}`), rating: hazard.rating }) : game.i18n.localize(`SWFFG.Hazards.Kind.${kind}`);
     const existing = this.markers(actor).find((effect) => effect.flags.starwarsffg[FLAG].kind === kind);
@@ -208,6 +216,14 @@ export default class Hazards extends ApplicationV2 {
     if (showAlways !== undefined) marker.showIcon = showAlways;
     await actor.createEmbeddedDocuments("ActiveEffect", [marker]);
     await this.card(actor, [game.i18n.format("SWFFG.Hazards.Exposed", { name: actor.name, hazard: name })]);
+  }
+
+  /** Whether a hazard does nothing to somebody: no lungs, gills, or a drug that keeps fire off (helpers/immunities.js). */
+  static unharmed(actor, kind) {
+    if (kind === "suffocation") return immune(actor, "breath");
+    if (kind === "vacuum") return immune(actor, "vacuum");
+    if (kind === "drowning") return immune(actor, "breath") || immune(actor, "water");
+    return kind === "fire" && [...(actor.effects ?? [])].some((effect) => !effect.disabled && effect.flags?.starwarsffg?.fireproof);
   }
 
   /** The better of Athletics and Coordination, as the character would choose. */
@@ -224,6 +240,10 @@ export default class Hazards extends ApplicationV2 {
 
   /** Open the softening check for a fall (or putting out fire / acid), on the owner's client. */
   static async openRoll(request) {
+    if (request.hazard?.kind === "poison") {
+      const { default: Substances } = await import("./substances.js");
+      return Substances.openRoll(request);
+    }
     const actor = await fromUuid(request.actorUuid);
     if (!actor?.isOwner) return ui.notifications.warn(game.i18n.localize("SWFFG.RollRequest.Errors.NotOwner"));
     const rolled = await DiceHelpers.assemblePool({ actorData: actor.system, baseSkillKey: request.skill, baseDifficulty: n(request.difficulty) });
@@ -267,6 +287,8 @@ export default class Hazards extends ApplicationV2 {
     actor = (await fromUuid(actor.uuid)) ?? actor;
     let index = Math.max(0, BANDS.indexOf(band));
     const lines = [];
+    const glides = Traits.fallsSafely(actor);
+    if (glides) return this.card(actor, [game.i18n.format("SWFFG.Traits.Done.glides", { name: actor.name, ability: glides })]);
     if (ffg && n(ffg.triumph) && index > 0) {
       index -= 1;
       lines.push(game.i18n.format("SWFFG.Hazards.Shorter", { band: game.i18n.localize(`SWFFG.RangeBands.Band.${BANDS[index]}`) }));
@@ -275,6 +297,12 @@ export default class Hazards extends ApplicationV2 {
     const shorter = await TalentVeterans.shortenFall(actor, index);
     index = shorter.index;
     lines.push(...shorter.lines);
+    // Freerunning (Supreme): one band less, and nothing at all from a short one
+    if (TalentAutomation.enabled && talentRanks(actor, "Freerunning (Supreme)") > 0) {
+      if (index <= 0) return this.card(actor, [...lines, game.i18n.format("SWFFG.TalentUpgrades.Done.freeFall", { name: actor.name })]);
+      index -= 1;
+      lines.push(game.i18n.format("SWFFG.Hazards.Shorter", { band: game.i18n.localize(`SWFFG.RangeBands.Band.${BANDS[index]}`) }));
+    }
     const row = FALL[BANDS[index]];
     const softDamage = ffg ? n(ffg.success) : 0;
     const softStrain = ffg ? n(ffg.advantage) : 0;
@@ -341,6 +369,8 @@ export default class Hazards extends ApplicationV2 {
     let addWounds = 0;
     let addStrain = 0;
     let crits = 0;
+    // Meditative Trance: 1 strain or wound a round where others take 3
+    const trance = TalentAutomation.enabled && talentRanks(actor, "Meditative Trance") > 0;
 
     for (const effect of markers) {
       const hazard = { ...effect.flags.starwarsffg[FLAG] };
@@ -353,8 +383,8 @@ export default class Hazards extends ApplicationV2 {
         if (hazard.kind !== "corrosive") buttons.push({ action: "putout", of: hazard.kind });
       }
       if (hazard.kind === "vacuum") {
-        addWounds += 3;
-        lines.push(game.i18n.format("SWFFG.Hazards.Tick.Vacuum", { name: actor.name }));
+        addWounds += trance ? 1 : 3;
+        lines.push(trance ? game.i18n.format("SWFFG.TalentUpgrades.Done.tranceVacuum", { name: actor.name }) : game.i18n.format("SWFFG.Hazards.Tick.Vacuum", { name: actor.name }));
         if (wasOverWounds) crits += 1;
       }
       let suffocating = hazard.kind === "suffocation";
@@ -364,8 +394,8 @@ export default class Hazards extends ApplicationV2 {
         else lines.push(game.i18n.format("SWFFG.Hazards.Tick.Breath", { name: actor.name, left: brawn - hazard.held }));
       }
       if (suffocating) {
-        addStrain += 3;
-        lines.push(game.i18n.format(strainKey === "wounds" ? "SWFFG.Hazards.Tick.SuffocateWounds" : "SWFFG.Hazards.Tick.Suffocate", { name: actor.name }));
+        addStrain += trance ? 1 : 3;
+        lines.push(trance ? game.i18n.format("SWFFG.TalentUpgrades.Done.tranceBreath", { name: actor.name }) : game.i18n.format(strainKey === "wounds" ? "SWFFG.Hazards.Tick.SuffocateWounds" : "SWFFG.Hazards.Tick.Suffocate", { name: actor.name }));
         if (wasOverStrain) crits += 1;
       }
       effectUpdates.push({ _id: effect.id, [`flags.starwarsffg.${FLAG}`]: hazard });

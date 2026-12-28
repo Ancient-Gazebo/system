@@ -1,5 +1,5 @@
 import PopoutModifiers from "../popout-modifiers.js";
-import { AE_MODES } from "../config/ffg-active-effect-modes.js";
+import { AE_TYPES } from "../config/ffg-active-effect-types.js";
 import { characteristicDiceFields } from "../config/ffg-modifiers.js";
 import TalentTree from "./talent-tree.js";
 import { workingAttachments } from "./working-attachments.js";
@@ -245,26 +245,6 @@ export default class ModifierHelpers {
     }
   }
 
-  static getBaseValue(items, key, modtype) {
-    let total = 0;
-
-    items.forEach((item) => {
-      if (item.type === "species") {
-        const attrsToApply = Object.keys(item.system.attributes ?? {})
-          .filter((id) => item.system.attributes[id].mod === key && item.system.attributes[id].modtype === modtype)
-          .map((i) => item.system.attributes[i]);
-
-        if (attrsToApply.length > 0) {
-          attrsToApply.forEach((attr) => {
-            total += (parseInt(attr.value, 10) || 0);
-          });
-        }
-      }
-    });
-
-    return total;
-  }
-
   /**
    * DOM event
    * @param  {object} event
@@ -342,34 +322,10 @@ export default class ModifierHelpers {
    */
   static async popoutModiferWindow(event) {
     event.preventDefault();
-    const a = event.currentTarget.parentElement;
 
     const title = `${game.i18n.localize("SWFFG.TabModifiers")}: ${this.object.name}`;
 
     new PopoutModifiers(this.object, {
-      title,
-    }).render(true);
-  }
-
-  static async popoutModiferWindowUpgrade(event) {
-    event.preventDefault();
-    const a = event.currentTarget.parentElement;
-    const keyname = a.dataset.itemid;
-
-    const title = `${game.i18n.localize("SWFFG.TabModifiers")}: ${this.object.system.upgrades[keyname].name}`;
-
-    const data = {
-      parent: this.object,
-      keyname,
-      data: {
-        data: {
-          ...this.object.system.upgrades[keyname],
-        },
-      },
-      isUpgrade: true,
-    };
-
-    new PopoutModifiers(data, {
       title,
     }).render(true);
   }
@@ -744,7 +700,7 @@ export default class ModifierHelpers {
         if (!changeKey) continue;
         const existing = changes.find((c) => c.key === changeKey);
         if (existing) existing.value = attr.value;
-        else changes.push({ key: changeKey, mode: AE_MODES.ADD, value: attr.value });
+        else changes.push({ key: changeKey, type: AE_TYPES.ADD, value: attr.value });
       }
     }
     const num = (value) => parseInt(value, 10) || 0;
@@ -843,7 +799,7 @@ export default class ModifierHelpers {
       // same failure wearing a different hat - the modifier is stored, the effect that should apply
       // it is empty - so it gets its changes rebuilt. An effect that already has changes is never
       // rewritten here; that is the item sheet's job.
-      if (match && (match._source.changes ?? []).length) continue;
+      if (match && (match._source.system?.changes ?? []).length) continue;
       const explodedMods = ModifierHelpers.explodeMod(attribute?.modtype, attribute?.mod, item.type) ?? [];
       const changes = [];
       for (const curMod of explodedMods) {
@@ -853,7 +809,7 @@ export default class ModifierHelpers {
         if (changeKey) {
           changes.push({
             key: changeKey,
-            mode: AE_MODES.ADD,
+            type: AE_TYPES.ADD,
             value: attribute.value,
           });
         }
@@ -871,7 +827,7 @@ export default class ModifierHelpers {
     const toDelete = existing
       .filter(effect => effect.name?.startsWith("attr")
         && !wanted.has(effect.name)
-        && !(effect._source.changes ?? []).length)
+        && !(effect._source.system?.changes ?? []).length)
       .map(effect => effect.id);
 
     if (toUpdate.length) {
@@ -920,7 +876,7 @@ export default class ModifierHelpers {
       const changes = [];
       for (const curMod of ModifierHelpers.explodeMod(attribute.modtype, attribute.mod, actor.type) ?? []) {
         const changeKey = ModifierHelpers.getModKeyPath(curMod.modType, curMod.mod);
-        if (changeKey) changes.push({key: changeKey, mode: AE_MODES.ADD, value});
+        if (changeKey) changes.push({key: changeKey, type: AE_TYPES.ADD, value});
       }
       if (!changes.length) continue;
       const label = game.i18n.localize(Object.values(CONFIG.FFG?.allowableModifierChoices?.[attribute.modtype] ?? {})
@@ -942,7 +898,7 @@ export default class ModifierHelpers {
         continue;
       }
       seen.add(key);
-      const stored = effect._source?.changes ?? effect._source?.system?.changes ?? [];
+      const stored = effect._source?.system?.changes ?? [];
       const sameChanges = ModifierHelpers._changesSignature(stored) === ModifierHelpers._changesSignature(want.changes);
       if (!sameChanges || effect.name !== want.name) {
         toUpdate.push({_id: effect.id, name: want.name, ...(sameChanges ? {} : {changes: want.changes})});
@@ -987,24 +943,22 @@ export default class ModifierHelpers {
    */
   static async updateEffectChanges(effect, changes) {
     if (!effect) return false;
-    const stored = effect._source?.changes ?? effect._source?.system?.changes ?? [];
+    const stored = effect._source?.system?.changes ?? [];
     if (ModifierHelpers._changesSignature(stored) === ModifierHelpers._changesSignature(changes)) return false;
     await effect.update({changes});
     return true;
   }
 
   /**
-   * Order-sensitive fingerprint of a change list for updateEffectChanges. Reads `type` first so a
-   * V14 change's deprecated `mode` getter (which warns on every read) is never touched; plain
-   * change objects built by this system carry only `mode`, which is a real property.
+   * Order-sensitive fingerprint of a change list for updateEffectChanges. Reads `type`, never
+   * the deprecated `mode` getter, which warns on every read.
    * @param {object[]} changes
    * @returns {string}
    */
   static _changesSignature(changes) {
-    const MODE_TYPES = ["custom", "multiply", "add", "downgrade", "upgrade", "override"];
     return JSON.stringify((changes ?? []).map((change) => [
       change?.key ?? "",
-      change?.type ?? MODE_TYPES[change?.mode] ?? String(change?.mode),
+      change?.type ?? "add",
       String(change?.value ?? ""),
       change?.phase ?? "initial",
     ]));
@@ -1071,7 +1025,7 @@ export default class ModifierHelpers {
             // throw and wipe the in-progress edits). Mirrors the create path in item-ffg.js.
             inherentEffect.changes.push({
               key: modPath,
-              mode: AE_MODES.ADD,
+              type: AE_TYPES.ADD,
               value: formData.data.attributes[k].value,
             });
           }
@@ -1189,7 +1143,7 @@ export default class ModifierHelpers {
         for (const curMod of explodedMods) {
           changes.push({
             key: ModifierHelpers.getModKeyPath(curMod['modType'], curMod['mod']),
-            mode: AE_MODES.ADD,
+            type: AE_TYPES.ADD,
             value: formData.data.attributes[k].value,
           });
         }

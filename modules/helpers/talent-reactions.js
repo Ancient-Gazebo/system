@@ -40,7 +40,7 @@ import { applyToTargetActor } from "./gm-bridge.js";
 import { activeCombat } from "./combat-turns.js";
 import { MARKER, VEHICLE_STATUS, crewActors, findStatusEffect, strainTrack } from "./status-effects.js";
 import { pilotSkillKey } from "./crew.js";
-import { AE_MODES } from "../config/ffg-active-effect-modes.js";
+import { AE_TYPES } from "../config/ffg-active-effect-types.js";
 import { escapeHTML } from "./html.js";
 import CharacteristicAbilities from "./characteristic-abilities.js";
 import PcAbilities from "./pc-abilities.js";
@@ -48,6 +48,10 @@ import TalentMystic from "./talent-mystic.js";
 import TalentSwashbuckler from "./talent-swashbuckler.js";
 import TalentMisc from "./talent-misc.js";
 import TalentVeterans from "./talent-veterans.js";
+import TalentUpgrades, { involuntaryStrain } from "./talent-upgrades.js";
+import Traits from "./traits.js";
+import GearRules from "./gear-rules.js";
+import Substances from "./substances.js";
 import { resolveHitDamage, scaleProfile } from "./apply-damage.js";
 import { shownStat } from "./shown-stat.js";
 import { hasFixedDamage } from "./weapon-qualities.js";
@@ -240,9 +244,11 @@ export default class TalentReactions {
         const count = Math.clamp(Math.trunc(Number(picked?.form?.count) || 0), 0, max);
         if (!ally || !count) return;
         const track = await chargeStrain(actor, count);
-        await mark(ally.actor, PcAbilities.guardMarker(actor, ally.actor, count));
+        const takes = await TalentUpgrades.takesAttacks(actor, ally);
+        const guard = PcAbilities.guardMarker(actor, ally.actor, count);
+        await mark(ally.actor, { ...guard, flags: { ...guard.flags, ...takes.flags } });
         await stampUse(actor, "Personal Body Guard", "encounter");
-        return postLines([game.i18n.format(track === "wounds" ? "SWFFG.TalentCombat.Done.BodyGuardWounds" : "SWFFG.TalentCombat.Done.BodyGuard", { name: actor.name, ally: ally.name, count })], { speaker, icon: "fa-solid fa-user-shield" });
+        return postLines([game.i18n.format(track === "wounds" ? "SWFFG.TalentCombat.Done.BodyGuardWounds" : "SWFFG.TalentCombat.Done.BodyGuard", { name: actor.name, ally: ally.name, count }), ...takes.lines], { speaker, icon: "fa-solid fa-user-shield" });
       }
       case "unnaturalReflexes": {
         if (!(await mayUse(actor, "Unnatural Reflexes", "round"))) return;
@@ -334,7 +340,7 @@ export default class TalentReactions {
         const throttle = key === "fullThrottle";
         const amount = throttle && talentRanks(actor, "Full Throttle (Supreme)") > 0 ? 2 : 1;
         const rounds = Math.max(1, charOf(actor, throttle ? "Cunning" : "Intellect"));
-        await mark(vehicle, { key: throttle ? RMARK.fullThrottle : RMARK.pushTheSpecs, name: t(throttle ? "Marker.FullThrottle" : "Marker.PushTheSpecs", { count: amount }), img: "icons/svg/wingfoot.svg", changes: [{ key: "system.stats.speed.max", mode: AE_MODES.ADD, value: String(amount) }], life: { rounds } });
+        await mark(vehicle, { key: throttle ? RMARK.fullThrottle : RMARK.pushTheSpecs, name: t(throttle ? "Marker.FullThrottle" : "Marker.PushTheSpecs", { count: amount }), img: "icons/svg/wingfoot.svg", changes: [{ key: "system.stats.speed.max", type: AE_TYPES.ADD, value: String(amount) }], life: { rounds } });
         return { lines: [t("Done.TopSpeed", { vehicle: vehicle.name, count: amount, rounds })] };
       }
       case "mustafarSpecial": {
@@ -513,7 +519,7 @@ export default class TalentReactions {
       for (const uuid of talent ? message.flags?.starwarsffg?.attack?.targets ?? [] : []) {
         const token = fromUuidSync(uuid, { strict: false });
         if (!token?.actor || talentRanks(token.actor, `${talent} (Improved)`) <= 0 || incapacitated(token.actor)) continue;
-        const cost = talentRanks(token.actor, `${talent} (Supreme)`) > 0 ? 2 : 3;
+        const cost = (talentRanks(token.actor, `${talent} (Supreme)`) > 0 ? 2 : 3) - (talent === "Deflect" && GearRules.saber(token.actor).reflectStrain ? 1 : 0) + Traits.dearerBlock(TalentAutomation.attacker(message), talent, message.rolls?.[0]?.data);
         add(`${talent.toLowerCase()}-${token.id}`, `${talent}Improved`, negative(cost), { type: talent === "Block" ? "tr-blockBack" : "tr-deflectBack", tokenUuid: uuid, from: token.name }, { name: token.name });
       }
       // Barrel Roll (Supreme): the vehicle rolled away from an Auto-fire, Blast or Guided weapon's hit
@@ -547,18 +553,22 @@ export default class TalentReactions {
         return { summary: t(weapon ? "Done.Disarmed" : "Done.DisarmedByHand", { name: foe.name, from: automation.from, talent: automation.talent, weapon: weapon?.name ?? "" }) };
       }
       case "tr-strain": {
-        const track = await chargeStrain(foe, automation.amount);
+        const suffered = involuntaryStrain(foe, automation.amount).amount;
+        const track = await chargeStrain(foe, suffered);
+        let pushed = null;
         if (automation.stamp) {
           const source = await fromUuid(automation.stamp).catch(() => null);
           if (source) await stampUse(source, automation.talent, "turn");
+          if (automation.talent === "Rebuke") pushed = await TalentUpgrades.rebuked(source, foe);
         }
-        return { summary: t(track === "wounds" ? "Done.StrainWounds" : "Done.Strain", { name: foe.name, count: automation.amount, from: automation.from }) };
+        return { summary: [t(track === "wounds" ? "Done.StrainWounds" : "Done.Strain", { name: foe.name, count: suffered, from: automation.from }), pushed].filter(Boolean).join(" ") };
       }
       case "tr-twistedWords": {
         const defender = await fromUuid(automation.actorUuid).catch(() => null);
         if (defender) await chargeStrain(defender, 1);
-        const track = await chargeStrain(foe, automation.amount);
-        return { summary: t(track === "wounds" ? "Done.TwistedWordsWounds" : "Done.TwistedWords", { name: foe.name, count: automation.amount, from: defender?.name ?? "" }) };
+        const suffered = involuntaryStrain(foe, automation.amount).amount;
+        const track = await chargeStrain(foe, suffered);
+        return { summary: t(track === "wounds" ? "Done.TwistedWordsWounds" : "Done.TwistedWords", { name: foe.name, count: suffered, from: defender?.name ?? "" }) };
       }
       case "tr-respondInKind":
         await mark(foe, { key: RMARK.respondInKind, name: t("Marker.RespondInKind", { name: automation.from }), img: "icons/svg/sound.svg", flags: { side: automation.side }, life: { encounter: true } });
@@ -588,7 +598,7 @@ export default class TalentReactions {
         if (!picked) throw new Error(t("Errors.NoFoeMedium"));
         // "the same damage as the initial hit"
         const itemData = message.rolls?.[0]?.data;
-        const success = hasFixedDamage(itemData) ? 0 : Math.max(0, Number(ffgOf(message)?.success) || 0);
+        const success = hasFixedDamage(itemData) ? 0 : Math.max(0, Number(ffgOf(message)?.success) || 0) + GearRules.saber(defender?.actor).reflectDamage;
         const hit = await hitFor(shownStat(itemData?.system?.damage) + success, itemData, picked.actor);
         return { summary: t("Done.Deflected", { name: picked.name, from: automation.from, damage: hit.damage, count: hit.applied }) };
       }
@@ -791,7 +801,7 @@ export default class TalentReactions {
       }
     }
     // the characteristics' special abilities and the characters' unique ones
-    rows.push(...CharacteristicAbilities.damageRows(message, { target }), ...PcAbilities.damageRows(message, { attacker, target, applied, pool }), ...TalentMystic.damageRows(message, { target }), ...TalentSwashbuckler.damageRows(message, { attacker, target, applied, pool }), ...(await TalentMisc.afterDamage({ attacker, target, applied, pool })));
+    rows.push(...Substances.hitRows(message, actor, pool === "strain" ? 0 : applied), ...Traits.hitRows((text) => Substances.read(text), attacker, actor, message.rolls?.[0]?.data, pool === "strain" ? 0 : applied), ...CharacteristicAbilities.damageRows(message, { target }), ...PcAbilities.damageRows(message, { attacker, target, applied, pool }), ...TalentMystic.damageRows(message, { target }), ...TalentSwashbuckler.damageRows(message, { attacker, target, applied, pool }), ...(await TalentMisc.afterDamage({ message, attacker, target, applied, pool })));
     await postReactions(rows, context);
   }
 
@@ -846,6 +856,14 @@ export default class TalentReactions {
       lines.push(...done);
     } else if (TalentSwashbuckler.handles(row.reaction)) {
       const done = await TalentSwashbuckler.react(row, actor, data, attacker);
+      if (done === false) return;
+      lines.push(...done);
+    } else if (TalentUpgrades.handles(row.reaction)) {
+      const done = await TalentUpgrades.react(row, actor);
+      if (done === false) return;
+      lines.push(...done);
+    } else if (Substances.handles(row.reaction)) {
+      const done = await Substances.react(row, actor);
       if (done === false) return;
       lines.push(...done);
     } else if (TalentMisc.handles(row.reaction)) {

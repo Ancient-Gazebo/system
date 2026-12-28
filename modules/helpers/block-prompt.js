@@ -23,6 +23,8 @@
  */
 import TalentAutomation, { talentRanks } from "./talent-automation.js";
 import TalentUses from "./talent-uses.js";
+import Traits from "./traits.js";
+import GearRules from "./gear-rules.js";
 import DefensePrompt from "./defense-prompt.js";
 import HitTalents, { DECK, LEAD, TAKE, UNYIELDING, UNYIELDING_STRAIN } from "./hit-talents.js";
 import { skillKind } from "./talent-combat.js";
@@ -65,17 +67,18 @@ export default class BlockPrompt {
    * @returns {?{talent: string, value: number, unarmed: boolean, bareHanded: boolean}} value: the damage it takes off;
    *   unarmed: has Unarmed Block; bareHanded: with no weapon equipped, so probably using it
    */
-  static talentOf(actor, itemData) {
+  static talentOf(actor, itemData, attacker = null) {
     if (!actor || actor.type === "vehicle" || incapacitated(actor) || itemData?.flags?.starwarsffg?.ram) return null;
     const kind = skillKind(itemData?.system?.skill?.value ?? itemData?.system?.skill);
     const talent = kind === "melee" ? "Block" : kind === "ranged" ? "Deflect" : null;
-    if (!talent) return null;
+    // a Flickerphase Blade cannot be blocked
+    if (!talent || (talent === "Block" && GearRules.noParry(itemData))) return null;
     const has = (name) => talentRanks(actor, name) > 0;
     const value = has(`${talent} (Supreme)`) ? 7 : has(`${talent} (Improved)`) ? 5 : has(talent) ? 4 : 0;
     if (!value) return null;
     const unarmed = talent === "Block" && has("Unarmed Block");
     const bareHanded = unarmed && !actor.items.some((item) => item.type === "weapon" && item.system?.equippable?.equipped);
-    return { talent, value, unarmed, bareHanded };
+    return { talent, value, unarmed, bareHanded, less: (talent === "Deflect" ? Math.min(2, GearRules.saber(actor).reflectStrain) : 0) - Traits.dearerBlock(attacker, talent, itemData) };
   }
 
   /* -------------------------------------------- */
@@ -191,7 +194,7 @@ export default class BlockPrompt {
     const current = () => nat(root.querySelector('[name="hits"]')?.value) || 1;
     // a hit blocked leaves nothing to ask about it: a second blocker never, a guard only while there are other hits
     const blocked = (uses) => questions.filter((entry) => entry.only === "block" || (entry.only === "take" && uses >= current()));
-    const cost = (unarmed) => STRAIN - (unarmed ? 1 : 0);
+    const cost = (unarmed, less = 0) => STRAIN - (unarmed ? 1 : 0) - less;
     const fill = (holder, uses, unarmed) => {
       const set = (field, value) => {
         const input = root.querySelector(`[name="${field}"]`);
@@ -199,7 +202,7 @@ export default class BlockPrompt {
       };
       set("block", holder.offers.block.value);
       set("blockUses", uses);
-      set("strainPerUse", cost(unarmed));
+      set("strainPerUse", cost(unarmed, holder.offers.block.less));
       set("blockBy", holder.guard ? "guard" : "");
       blockedBy = holder;
     };
@@ -285,7 +288,7 @@ export default class BlockPrompt {
       // the tick boxes are in this user's window already
       if (offers.block) {
         const { talent, value, bareHanded } = offers.block;
-        const row = this._row(line, t("Has", { name: holder.name, talent, value, cost: cost(bareHanded) }));
+        const row = this._row(line, t("Has", { name: holder.name, talent, value, cost: cost(bareHanded, holder.offers.block?.less) }));
         this._button(row, t("UseTalent", { talent }), () => {
           fill(holder, current(), bareHanded);
           this._callOff(blocked(current()));
@@ -320,12 +323,12 @@ export default class BlockPrompt {
     };
     const target = holder(actor, token.name);
     target.offers = {
-      block: this.talentOf(actor, itemData),
+      block: this.talentOf(actor, itemData, attackerActor),
       lead: HitTalents.subordinates(actor, attackerActor?.uuid),
       unyielding: HitTalents.mayUnyield(actor, itemData),
       deck: HitTalents.mayHitTheDeck(actor, itemData) ? HitTalents.deckOffer(token, actor) : null,
     };
-    const block = guard ? this.talentOf(guard, itemData) : null;
+    const block = guard ? this.talentOf(guard, itemData, attackerActor) : null;
     if (block) {
       const entry = holder(guard, guard.name);
       entry.guard = true;
@@ -438,7 +441,7 @@ export default class BlockPrompt {
     const track = strainTrack(actor, true);
     const trackName = trackLabel(actor);
     const stat = actor.system?.stats?.[track];
-    const price = (uses) => (block.uses === null ? uses : Math.min(uses, block.uses)) * STRAIN;
+    const price = (uses) => (block.uses === null ? uses : Math.min(uses, block.uses)) * (STRAIN - (block.less ?? 0));
 
     const lines = [
       question.blast

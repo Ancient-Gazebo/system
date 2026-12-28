@@ -25,7 +25,7 @@
  *
  * Writes to a vehicle the user does not own go through the GM bridge.
  */
-import { buildPilotRoll } from "../helpers/crew.js";
+import CrewActions from "../helpers/crew-actions.js";
 import DiceHelpers from "../helpers/dice-helpers.js";
 import TalentAutomation from "../helpers/talent-automation.js";
 import { applyToTargetActor } from "../helpers/gm-bridge.js";
@@ -38,6 +38,7 @@ import Collisions from "../helpers/collisions.js";
 import RangeBands from "../helpers/range-bands.js";
 import TalentReactions from "../helpers/talent-reactions.js";
 import TalentVeterans from "../helpers/talent-veterans.js";
+import TalentUpgrades from "../helpers/talent-upgrades.js";
 
 const FLAG = "vehiclePilot";
 const COUNTER = "recoveryEncounter";
@@ -159,6 +160,8 @@ export default class VehiclePilot {
         </div>
       </section>
 
+      ${CrewActions.html(vehicle, button)}
+
       ${this._talentSection(vehicle)}
 
       <section class="ffg-pilot-section">
@@ -210,6 +213,7 @@ export default class VehiclePilot {
   }
 
   static async onAction(action, data, vehicle) {
+    if (action.startsWith("vehicle-crew-")) return CrewActions.onAction(action, data, vehicle, this);
     const stats = vehicle.system?.stats ?? {};
     const speed = n(stats.speed?.value);
     const maxSpeed = n(stats.speed?.max);
@@ -239,6 +243,8 @@ export default class VehiclePilot {
         const key = action === "vehicle-evasive" ? "evasive" : "stayOnTarget";
         if (findStatusEffect(vehicle, VEHICLE_STATUS[key]) || !(await this.pilotManeuver(vehicle))) return;
         await applyToTargetActor(vehicle, { type: "status", status: { statusId: VEHICLE_STATUS[key], ...untilPilotsNextTurn } });
+        // Corellian Slip: allied vehicles close by as well (helpers/talent-upgrades.js)
+        if (key === "evasive") for (const wing of await TalentUpgrades.wingmen(vehicle, "Corellian Slip", "Vigilance")) await applyToTargetActor(wing.actor, { type: "status", status: { statusId: VEHICLE_STATUS[key], ...untilPilotsNextTurn } });
         return say(key === "evasive" ? "Said.Evasive" : "Said.StayOnTarget");
       }
       case "vehicle-extra": {
@@ -338,7 +344,7 @@ export default class VehiclePilot {
     const theirs = n(target.actor.system?.stats?.speed?.value);
     // Table 7-3: Speed Advantage Difficulty
     const difficulty = ours > theirs ? 1 : ours === theirs ? 2 : ours === theirs - 1 ? 3 : 4;
-    const pool = await buildPilotRoll(vehicle, pilot.id, difficulty);
+    const { pool, options } = await CrewActions.pilotRoll(vehicle, pilot, difficulty);
     const label = game.i18n.localize("SWFFG.VehiclePilot.GainAdvantage");
     await DiceHelpers.displayRollDialog(
       await pilot.sheet.getData(),
@@ -349,17 +355,41 @@ export default class VehiclePilot {
       t("Flavor.Advantage", { vehicle: vehicle.name, target: target.name }),
       undefined,
       {
-        rangeNotice: { lines: [t("Notice.Advantage", { ours, theirs, difficulty: game.i18n.localize(`SWFFG.Difficulty${["Simple", "Easy", "Average", "Hard", "Daunting"][difficulty]}`) })], warnings: [] },
+        ...options,
+        rangeNotice: { lines: [...(options.rangeNotice?.lines ?? []), t("Notice.Advantage", { ours, theirs, difficulty: game.i18n.localize(`SWFFG.Difficulty${["Simple", "Easy", "Average", "Hard", "Daunting"][difficulty]}`) })], warnings: [] },
         onRolled: async (_message, roll) => {
           // the Pilot Only action is spent once the check is actually made
           const fresh = (await fromUuid(vehicle.uuid)) ?? vehicle;
           await this.saveState(fresh, { ...this.state(fresh), action: true });
           if (n(roll?.ffg?.success) < 1) return this.announce(vehicle, t("Said.AdvantageFailed", { vehicle: vehicle.name, target: target.name }));
           await applyToTargetActor(vehicle, { type: "status", status: { statusId: VEHICLE_STATUS.gainedAdvantage, rounds: 1, flags: { advantageOver: target.actor.uuid } } });
+          // Form On Me
+          for (const wing of await TalentUpgrades.wingmen(vehicle, "Form On Me", "Leadership")) await applyToTargetActor(wing.actor, { type: "status", status: { statusId: VEHICLE_STATUS.gainedAdvantage, rounds: 1, flags: { advantageOver: target.actor.uuid } } });
           return this.announce(vehicle, t("Said.Advantage", { vehicle: vehicle.name, target: target.name }));
         },
       }
     );
+  }
+
+  /** The encounter a hull repair is counted in. */
+  static _encounter() {
+    const combat = activeCombat();
+    if (combat?.started) return `c:${combat.id}`;
+    try {
+      return `e:${n(game.settings.get("starwarsffg", COUNTER)) || 1}`;
+    } catch (err) {
+      return "e:1";
+    }
+  }
+
+  /** Whether hull trauma has been worked on this encounter: one try, by Damage Control or Manual Repairs. */
+  static hullDone(vehicle) {
+    return this.state(vehicle).hull === this._encounter();
+  }
+
+  static async markHullDone(vehicle) {
+    const fresh = (await fromUuid(vehicle.uuid)) ?? vehicle;
+    return this.saveState(fresh, { ...this.state(fresh), hull: this._encounter() });
   }
 
   /** Damage Control: repair system strain, hull trauma or a Critical Hit with a Mechanics check. */
@@ -368,16 +398,7 @@ export default class VehiclePilot {
     const level = (value, max) => (value > max ? 3 : value >= max / 2 ? 2 : 1);
     const strain = n(stats.systemStrain?.value);
     const hull = n(stats.hullTrauma?.value);
-    const encounter = (() => {
-      const combat = activeCombat();
-      if (combat?.started) return `c:${combat.id}`;
-      try {
-        return `e:${n(game.settings.get("starwarsffg", COUNTER)) || 1}`;
-      } catch (err) {
-        return "e:1";
-      }
-    })();
-    const hullDone = this.state(vehicle).hull === encounter;
+    const hullDone = this.hullDone(vehicle);
     const crits = vehicle.items.filter((item) => item.type === "criticaldamage");
     const choices = [];
     if (strain) choices.push({ value: "strain", label: t("Repair.Strain", { value: strain, difficulty: this._difficultyName(level(strain, n(stats.systemStrain?.max))) }) });
@@ -427,7 +448,7 @@ export default class VehiclePilot {
           const successes = n(roll?.ffg?.success);
           const fresh = (await fromUuid(vehicle.uuid)) ?? vehicle;
           // one attempt at the hull per encounter, success or not
-          if (choice === "hull") await this.saveState(fresh, { ...this.state(fresh), hull: encounter });
+          if (choice === "hull") await this.markHullDone(fresh);
           if (!successes) return this.announce(fresh, t("Said.RepairFailed", { vehicle: fresh.name, name: mechanic.name }));
           if (choice === "strain") {
             // Fine Tuning (helpers/talent-veterans.js)
@@ -512,7 +533,7 @@ export default class VehiclePilot {
     const itemData = Ramming.itemData(vehicle, { speed, silhouette, blast: answer.blast, target, driver });
 
     // the vehicle's piloting check (handling included), facing the target as a melee attack does
-    const pool = await buildPilotRoll(vehicle, driver.id, 2);
+    const { pool, options } = await CrewActions.pilotRoll(vehicle, driver, 2);
     const melee = { value: "Melee" };
     const asAttack = { type: "weapon", actor: vehicle };
     pool.setback += DiceHelpers.getDefenseDice(melee, asAttack);
@@ -537,7 +558,8 @@ export default class VehiclePilot {
       r("Flavor", { vehicle: vehicle.name, target: target.name }),
       undefined,
       {
-        rangeNotice: { lines: [r("Notice.Melee"), ...details.slice(0, 1)], warnings },
+        ...options,
+        rangeNotice: { lines: [...(options.rangeNotice?.lines ?? []), r("Notice.Melee"), ...details.slice(0, 1)], warnings },
         onRolled: async (message, roll) => {
           // the pilot's action is spent once the check is actually made
           const fresh = (await fromUuid(vehicle.uuid)) ?? vehicle;

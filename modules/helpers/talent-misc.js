@@ -34,6 +34,7 @@ import TalentChecks from "./talent-checks.js";
 import TalentReactions, { equippedWeapons, incapacitated, pickWeapon, postReactions } from "./talent-reactions.js";
 import TalentSwashbuckler from "./talent-swashbuckler.js";
 import TalentUses from "./talent-uses.js";
+import TalentUpgrades from "./talent-upgrades.js";
 import DestinySession from "./destiny-session.js";
 import PcAbilities, { tookDown } from "./pc-abilities.js";
 import CurrencyManager from "./currency.js";
@@ -333,11 +334,12 @@ export default class TalentMisc {
   }
 
   /** Apply Damage: Bloodlust by itself, the rest as rows for its reaction card. */
-  static async afterDamage({ attacker, target, applied, pool }) {
+  static async afterDamage({ message = null, attacker, target, applied, pool }) {
     const foe = target?.actor;
     if (!this.enabled || !attacker || !foe || foe.uuid === attacker.uuid || !this.tookDown(foe, applied, pool)) return [];
     const line = await this._bloodlust(attacker);
     if (line) await postLines([line], { speaker: speakerOf(attacker), icon: "fa-solid fa-droplet" });
+    await TalentUpgrades.felled(message, attacker);
     return this._downRows(attacker, target, true);
   }
 
@@ -349,6 +351,8 @@ export default class TalentMisc {
   static async felled(message, target, { defeated = true } = {}) {
     const attacker = message ? TalentAutomation.attacker(message) : null;
     if (!this.enabled || !attacker || !target?.actor || target.actor.uuid === attacker.uuid) return;
+    // Hunter (Improved) (helpers/talent-upgrades.js)
+    await TalentUpgrades.felled(message, attacker);
     const line = await this._bloodlust(attacker);
     if (line) await postLines([line], { speaker: speakerOf(attacker), icon: "fa-solid fa-droplet" });
     const rows = this._downRows(attacker, target, defeated);

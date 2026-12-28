@@ -16,6 +16,8 @@
  */
 import { shownStat } from "./shown-stat.js";
 import { activeCombat, usesSlots } from "./combat-turns.js";
+import TalentUpgrades from "./talent-upgrades.js";
+import GearRules from "./gear-rules.js";
 
 const MARK = "critReductionApplied";
 const WEAPON_TYPES = ["weapon", "shipweapon"];
@@ -88,7 +90,13 @@ export default class FirstStrike {
     if (talentRanks(actor, SORRY_ABOUT_THE_MESS) > 0 && (shootFirst || allFresh(game.user.targets))) sources.push(SORRY_ABOUT_THE_MESS);
     // Nature's Balance's dark side, for the encounter (helpers/talent-mystic.js)
     if (actor.effects.some((effect) => !effect.disabled && effect.flags?.starwarsffg?.tool === NATURES_BALANCE_CRIT)) sources.push("Nature's Balance");
-    return sources.length ? { amount: sources.length, source: sources.join(", ") } : null;
+    // Overcharged Battery (helpers/talent-upgrades.js)
+    const battery = TalentUpgrades.critReduction(app);
+    if (battery) sources.push(battery);
+    // Tibanna-Jacked (helpers/gear-rules.js)
+    const jacked = GearRules.critReduction(app);
+    if (jacked) sources.push(jacked.source);
+    return sources.length ? { amount: sources.length + (jacked ? jacked.amount - 1 : 0), source: sources.join(", ") } : null;
   }
 
   /**

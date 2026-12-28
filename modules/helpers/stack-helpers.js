@@ -42,10 +42,6 @@ export default class StackHelpers {
     return Number.isFinite(value) ? value : 0;
   }
 
-  static isStackable(item) {
-    return foundry.utils.hasProperty(item ?? {}, "system.quantity.value");
-  }
-
   static clampInt(value, min, max) {
     let n = Math.trunc(Number(value));
     if (!Number.isFinite(n)) n = min;

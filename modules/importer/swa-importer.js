@@ -1,4 +1,3 @@
-import ItemBaseFFG from "../items/itembase-ffg.js";
 import ImportHelpers from "./import-helpers.js";
 import { loadImporterLibs } from "../helpers/lazy-libs.js";
 
@@ -125,23 +124,6 @@ export default class SWAImporter extends HandlebarsApplicationMixin(ApplicationV
     if (pack) {
       this._importLogger(`Deleting compendium: ${pack.metadata.name}`);
       await pack.deleteCompendium();
-    }
-  }
-
-  _loadSkillsList(data) {
-    if (data.length > 0) {
-      CONFIG.temporary["swa_skills"] = {};
-      data.forEach((item) => {
-        CONFIG.temporary["swa_skills"][item.name] = item;
-
-        const skill = Object.keys(CONFIG.FFG.skills).find((skill) => item.name.includes(skill));
-
-        if (skill) {
-          CONFIG.temporary["swa_skills"][item.name].ffg = skill;
-        } else {
-          CONFIG.temporary["swa_skills"][item.name].ffg = "custom";
-        }
-      });
     }
   }
 

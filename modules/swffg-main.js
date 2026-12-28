@@ -41,7 +41,6 @@ import { registerChatTimestampGuard } from "./helpers/chat-timestamp-guard.js";
 // Import Dice Types
 import { AbilityDie, BoostDie, ChallengeDie, DifficultyDie, ForceDie, ProficiencyDie, SetbackDie } from "./dice-pool-ffg.js";
 import { createFFGMacro, handlesHotbarDrop, updateMacro } from "./helpers/macros.js";
-import EmbeddedItemHelpers from "./helpers/embeddeditem-helpers.js";
 import ItemHelpers from "./helpers/item-helpers.js";
 import DataImporter from "./importer/data-importer.js";
 import PauseFFG from "./apps/pause-ffg.js";
@@ -83,7 +82,7 @@ import { relinkCareers, relinkSpecies, repairCareerSkills } from "./helpers/care
 import {register_system_tours} from "./helpers/tours.js";
 import CriticalRollerFFG from "./helpers/critical-roller.js";
 import TalentTree from "./helpers/talent-tree.js";
-import { AE_MODES } from "./config/ffg-active-effect-modes.js";
+import { AE_TYPES } from "./config/ffg-active-effect-types.js";
 import RollRequestApp from "./apps/roll-request.js";
 import CharacterPilot from "./apps/character-pilot.js";
 import DefensePrompt from "./helpers/defense-prompt.js";
@@ -101,6 +100,8 @@ import DestinySession from "./helpers/destiny-session.js";
 import FlynsEcho from "./helpers/flyns-echo.js";
 import CareerPowers from "./helpers/career-powers.js";
 import SpeciesChoices from "./helpers/species-choices.js";
+import AttachmentFit from "./helpers/attachment-fit.js";
+import CompetitiveCheck from "./helpers/competitive-check.js";
 import { buildReroll, carriedFlags } from "./dice/reroll.js";
 import { registerCombatCarousel, registerCombatCarouselSettings } from "./apps/combat-carousel.js";
 import { registerDefenseSkillSettings } from "./settings/defense-skills-settings.js";
@@ -132,6 +133,9 @@ import TalentSpy from "./helpers/talent-spy.js";
 import TalentSwashbuckler from "./helpers/talent-swashbuckler.js";
 import TalentMisc from "./helpers/talent-misc.js";
 import TalentVeterans from "./helpers/talent-veterans.js";
+import TalentUpgrades from "./helpers/talent-upgrades.js";
+import GearRules from "./helpers/gear-rules.js";
+import Substances from "./helpers/substances.js";
 import WeaponTiming from "./helpers/weapon-timing.js";
 import ForceEffects from "./helpers/force-effects.js";
 import ForceTalents from "./helpers/force-talents.js";
@@ -141,6 +145,7 @@ import CharacteristicAbilities from "./helpers/characteristic-abilities.js";
 import PcAbilities from "./helpers/pc-abilities.js";
 import PcForms from "./helpers/pc-forms.js";
 import TalentRerolls from "./helpers/talent-rerolls.js";
+import TextTalents from "./helpers/text-talents.js";
 import Caretaker from "./helpers/caretaker.js";
 import TalentAttacks from "./helpers/talent-attacks.js";
 import ForceDuel from "./apps/force-duel.js";
@@ -155,6 +160,7 @@ import BuiltInWeapons from "./helpers/built-in-weapons.js";
 
 import { GuardedDialogV2 as DialogV2 } from "./helpers/dialog-helpers.js";
 import { shownStat } from "./helpers/shown-stat.js";
+import Traits from "./helpers/traits.js";
 
 /* -------------------------------------------- */
 /*  Foundry VTT Initialization                  */
@@ -536,6 +542,7 @@ Hooks.once("init", async function () {
   DestinyReroll.registerSettings();
   DestinyReroll.registerContextMenu();
   TalentRerolls.registerContextMenu();
+  TextTalents.registerContextMenu();
   VoiceInMyHead.registerContextMenu();
   BondInvocation.registerContextMenu();
   registerCombatCarouselSettings();
@@ -888,57 +895,57 @@ Hooks.once("init", async function () {
     for (const skill of Object.keys(CONFIG.FFG.skills)) {
       allSkillChanges['boost'].push({
         key: `system.skills.${skill}.boost`,
-        mode: AE_MODES.ADD,
+        type: AE_TYPES.ADD,
         value: "1",
       });
       allSkillChanges['setback'].push({
         key: `system.skills.${skill}.setback`,
-        mode: AE_MODES.ADD,
+        type: AE_TYPES.ADD,
         value: "1",
       });
       allSkillChanges['upgrade'].push({
         key: `system.skills.${skill}.upgrades`,
-        mode: AE_MODES.ADD,
+        type: AE_TYPES.ADD,
         value: "1",
       });
       allSkillChanges['upgradeDifficulty'].push({
         key: `system.skills.${skill}.upgradeDifficulty`,
-        mode: AE_MODES.ADD,
+        type: AE_TYPES.ADD,
         value: "1",
       });
       allSkillChanges['success'].push({
         key: `system.skills.${skill}.success`,
-        mode: AE_MODES.ADD,
+        type: AE_TYPES.ADD,
         value: "1",
       });
       allSkillChanges['advantage'].push({
         key: `system.skills.${skill}.advantage`,
-        mode: AE_MODES.ADD,
+        type: AE_TYPES.ADD,
         value: "1",
       });
       allSkillChanges['failure'].push({
         key: `system.skills.${skill}.failure`,
-        mode: AE_MODES.ADD,
+        type: AE_TYPES.ADD,
         value: "1",
       });
       allSkillChanges['threat'].push({
         key: `system.skills.${skill}.threat`,
-        mode: AE_MODES.ADD,
+        type: AE_TYPES.ADD,
         value: "1",
       });
       allSkillChanges['difficulty'].push({
         key: `system.skills.${skill}.difficulty`,
-        mode: AE_MODES.ADD,
+        type: AE_TYPES.ADD,
         value: "1",
       });
       allSkillChanges['light'].push({
         key: `system.skills.${skill}.light`,
-        mode: AE_MODES.ADD,
+        type: AE_TYPES.ADD,
         value: "1",
       });
       allSkillChanges['dark'].push({
         key: `system.skills.${skill}.dark`,
-        mode: AE_MODES.ADD,
+        type: AE_TYPES.ADD,
         value: "1",
       });
     }
@@ -1241,12 +1248,12 @@ Hooks.once("init", async function () {
       changes: [
         {
           key: "system.stats.defence.melee",
-          mode: AE_MODES.ADD,
+          type: AE_TYPES.ADD,
           value: "2",
         },
         {
           key: "system.stats.defence.ranged",
-          mode: AE_MODES.ADD,
+          type: AE_TYPES.ADD,
           value: "2",
         },
       ],
@@ -1261,7 +1268,7 @@ Hooks.once("init", async function () {
       changes: [
         {
           key: "system.stats.defence.ranged",
-          mode: AE_MODES.ADD,
+          type: AE_TYPES.ADD,
           value: "1",
         },
       ],
@@ -1272,7 +1279,7 @@ Hooks.once("init", async function () {
       id: "starwarsffg-concealed",
       img: "icons/svg/cowled.svg",
       name: "SWFFG.Status.Concealed",
-      changes: AttackModifiers.concealedChanges(CONFIG.FFG.skills, AE_MODES.ADD),
+      changes: AttackModifiers.concealedChanges(CONFIG.FFG.skills, AE_TYPES.ADD),
       flags: { starwarsffg: { stackable: true } },
     });
     // Guarded Stance: +1 melee defence, and a setback on the character's own combat checks.
@@ -1283,14 +1290,14 @@ Hooks.once("init", async function () {
       changes: [
         {
           key: "system.stats.defence.melee",
-          mode: AE_MODES.ADD,
+          type: AE_TYPES.ADD,
           value: "1",
         },
         ...Object.entries(CONFIG.FFG.skills)
           .filter(([, skill]) => skill?.type === "Combat")
           .map(([skill]) => ({
             key: `system.skills.${skill}.setback`,
-            mode: AE_MODES.ADD,
+            type: AE_TYPES.ADD,
             value: "1",
           })),
       ],
@@ -1438,7 +1445,9 @@ Hooks.once("init", async function () {
     }
 
   // Register sheet application classes
-  foundry.documents.collections.Actors.unregisterSheet("core", foundry.appv1.sheets.ActorSheet);
+  // Core's V1 sheets, gone with the V1 applications in V16
+  const coreSheets = foundry.appv1?.sheets;
+  if (coreSheets?.ActorSheet) foundry.documents.collections.Actors.unregisterSheet("core", coreSheets.ActorSheet);
   // V2-full migration: the V1/V2 actor + adversary sheets now resolve to the
   // same native ApplicationV2 sheet. ActorSheetFFG / AdversarySheetFFG are the
   // real classes (ActorSheetFFG takes makeDefault); the V2 names stay registered
@@ -1449,7 +1458,7 @@ Hooks.once("init", async function () {
   foundry.documents.collections.Actors.registerSheet("ffg", ActorSheetFFGV2, { label: "Actor Sheet v2 (deprecated, use Actor Sheet)" });
   foundry.documents.collections.Actors.registerSheet("ffg", AdversarySheetFFG, { types: ["character"], label: "Adversary Sheet" });
   foundry.documents.collections.Actors.registerSheet("ffg", AdversarySheetFFGV2, { types: ["character"], label: "Adversary Sheet v2 (deprecated, use Adversary Sheet)" });
-  foundry.documents.collections.Items.unregisterSheet("core", foundry.appv1.sheets.ItemSheet);
+  if (coreSheets?.ItemSheet) foundry.documents.collections.Items.unregisterSheet("core", coreSheets.ItemSheet);
   // V2-full migration: ItemSheetFFG and ItemSheetFFGV2 now resolve to the same
   // native ApplicationV2 sheet. ItemSheetFFG is the real, default class;
   // ItemSheetFFGV2 stays registered (no makeDefault) only as a deprecated alias
@@ -1713,6 +1722,7 @@ Hooks.on("renderChatMessageHTML", async (app, html, messageData) => {
     if (TalentAutomation.enabled) TalentAttacks.decorateCritCard(app, html);
     TalentActions.bindChatMessage(app, html);
     TalentRerolls.bindChatMessage(app, html);
+    TextTalents.bindChatMessage(app, html);
     Caretaker.bindChatMessage(app, html);
     TalentReactions.bindChatMessage(app, html);
     VoiceInMyHead.bindChatMessage(app, html);
@@ -1857,7 +1867,6 @@ Hooks.once("ready", async () => {
 
   const currentVersion = game.settings.get("starwarsffg", "systemMigrationVersion");
 
-  const version = game.system.version;
   const isAlpha = game.system.version.includes("alpha");
 
   if (isAlpha && game.user.isGM) {
@@ -2266,7 +2275,6 @@ Hooks.once("ready", async () => {
   });
 
   // Display Destiny Pool
-  let destinyPool = { light: game.settings.get("starwarsffg", "dPoolLight"), dark: game.settings.get("starwarsffg", "dPoolDark") };
 
   // What a new session resets or rolls: the per-session Destiny Point spends and talents (one
   // session id, helpers/destiny-session.js), Flyn's Echo, and the dice passed on out of combat that
@@ -2390,7 +2398,14 @@ Hooks.once("ready", async () => {
   TalentSwashbuckler.register();
   TalentMisc.register();
   TalentVeterans.register();
+  TalentUpgrades.register();
+  GearRules.register();
+  Traits.register();
+  Substances.register();
+  TextTalents.register();
   WeaponTiming.register();
+  AttachmentFit.register();
+  CompetitiveCheck.register();
   PcAbilities.register();
   ForceEffects.register();
   ForceTalents.register();
@@ -2817,21 +2832,6 @@ async function registerCrewRoles() {
   } catch (e) {
     CONFIG.logger?.warn?.(`Unable to load currency configuration: ${e}`);
   }
-}
-
-/**
- * Check if all built-in compendiums are empty or not
- * @returns {Promise<boolean>}
- */
-async function compendiumsEmpty() {
-  const compendiums = game.packs.contents.filter(i => i.collection.includes("starwars"));
-  for (const compendium of compendiums) {
-    if ((await compendium.getDocuments()).length !== 0) {
-      return false;
-    }
-  }
-
-  return compendiums.length > 0;
 }
 
 /**

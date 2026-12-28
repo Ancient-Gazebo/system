@@ -83,6 +83,8 @@ import { GuardedDialogV2 as DialogV2 } from "../helpers/dialog-helpers.js";
 import { chargeActionStrain, turnRestrictions } from "../helpers/crit-automation.js";
 import { hasAbility } from "../helpers/unique-abilities.js";
 import SpecialAmmo from "../integrations/special-ammo.js";
+import GearRules from "../helpers/gear-rules.js";
+import Traits from "../helpers/traits.js";
 
 const { ApplicationV2 } = foundry.applications.api;
 
@@ -261,11 +263,20 @@ export default class CharacterPilot extends ApplicationV2 {
   }
 
   /**
-   * The free maneuver: one, unless a critical injury has taken it away, and those of Unmatched Mobility and of a
+   * Carrying more than the encumbrance threshold by the Brawn rating or more costs the free maneuver; both that are then
+   * made cost strain (Age of Rebellion p.159).
+   */
+  static overburdened(actor) {
+    const over = Number(actor?.system?.stats?.encumbranceOverThreshold) || 0;
+    return over > 0 && over >= Math.max(1, Number(actor.system.characteristics?.Brawn?.value) || 0);
+  }
+
+  /**
+   * The free maneuver: one, unless a critical injury or what is carried has taken it away, and those of Unmatched Mobility and of a
    * species with Additional Limbs (which keeps to the limit, so its second one costs no strain).
    */
   static freeManeuvers(actor) {
-    return (turnRestrictions(actor).noFreeManeuver ? 0 : 1) + SignatureRules.maneuvers(actor).free + (hasAbility(actor, "Additional Limbs") ? 1 : 0);
+    return (turnRestrictions(actor).noFreeManeuver || this.overburdened(actor) ? 0 : 1) + SignatureRules.maneuvers(actor).free + Math.max(hasAbility(actor, "Additional Limbs") ? 1 : 0, Traits.freeManeuvers(actor));
   }
 
   /** The most maneuvers this turn may hold: the character's limit, or less for a critical injury. */
@@ -458,7 +469,9 @@ export default class CharacterPilot extends ApplicationV2 {
       case "guarded":
         if (findStatusEffect(actor, STATUS.guardedStance)) return;
         if (!(await pay())) return;
-        return applyStatusLocal(actor, { statusId: STATUS.guardedStance, untilEndOfNextTurn: true });
+        await applyStatusLocal(actor, { statusId: STATUS.guardedStance, untilEndOfNextTurn: true });
+        // Droid Brain Defense System (helpers/gear-rules.js)
+        return GearRules.guarded(actor);
 
       case "cover":
         // Leaving cover is free; getting into it is the maneuver.
@@ -487,7 +500,9 @@ export default class CharacterPilot extends ApplicationV2 {
         if (!(await pay())) return;
         // Encouraging Words (Improved) / (Supreme) build on any assistance (helpers/talent-veterans.js)
         await TalentVeterans.recordAssist(actor, ally);
-        return applyToTargetActor(ally, { type: "next-check", kind: "boost", amount: 1 });
+        const given = Traits.assist(actor);
+        await applyToTargetActor(ally, { type: "next-check", kind: "boost", amount: given.boost });
+        return Traits.afterAssist(actor, given);
       }
 
       case "gear": {
@@ -794,6 +809,7 @@ export default class CharacterPilot extends ApplicationV2 {
     root.innerHTML = `${header}
 
       <div class="ffg-pilot-banner${blocked ? " blocked" : ""}">${banner}</div>
+      ${this.constructor.overburdened(actor) ? `<div class="ffg-pilot-banner ffg-pilot-crits"><i class="fa-solid fa-weight-hanging"></i> ${loc("SWFFG.Pilot.Overburdened")}</div>` : ""}
       ${limits.sources.length ? `<div class="ffg-pilot-banner ffg-pilot-crits"><i class="fa-solid fa-user-injured"></i> ${escapeHTML(limits.sources.join(", "))}</div>` : ""}
 
       <section class="ffg-pilot-state">

@@ -34,11 +34,6 @@ export async function killMinion(actor) {
   return true;
 }
 
-export async function killMinionGroup(actor) {
-  await actor.update(getKillMinionGroupUpdate(actor));
-  return true;
-}
-
 /**
  * Vehicle minion groups — a formation of ships run under the minion rules. The group shares one hull
  * trauma and one system strain threshold (each the sum of its ships'), derived in

@@ -12,6 +12,7 @@ import PcForms from "./pc-forms.js";
 import TalentAutomation from "./talent-automation.js";
 import { activeCombat } from "./combat-turns.js";
 import { askChoices, tokenOf, tokensNear } from "./talent-combat.js";
+import TalentUpgrades from "./talent-upgrades.js";
 
 const MAX_USES = 5;
 const PATCH_HEAL = 3;
@@ -103,6 +104,7 @@ export default class MedicalItems {
     await actor.update({ [this.usesPath(kind)]: used + 1, "system.stats.wounds.value": Math.max(wounds - heal, 0) });
     // Just To Take The Edge Off... (helpers/pc-forms.js)
     if (kind !== "patch") await PcForms.tookDrug(actor);
+    else await TalentUpgrades.patched(actor, healer);
     return true;
   }
 

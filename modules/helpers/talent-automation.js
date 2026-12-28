@@ -24,6 +24,7 @@
  *                      (Improved) (+1 speed, to 6) and Custom Loadout (+2 hard points). The Vehicle
  *                      Pilot's Damage Control upgrades the character's Mechanics check on that vehicle.
  *
+ *   Witchcraft         a Force rating of 1 for whoever has none, likewise.
  *   Strong Arm         a thrown weapon's range one band longer (a Ranged weapon named or described as a
  *                      grenade / thrown / throwing), in ActorFFG#prepareDerivedData.
  *
@@ -37,7 +38,7 @@ import { ANTIQUE } from "./ion.js";
 import { STATUS, MARKER, findStatusEffect, findMarkerEffect } from "./status-effects.js";
 import { skillKeyIn } from "./skill-keys.js";
 import ModifierHelpers from "./modifiers.js";
-import { AE_MODES } from "../config/ffg-active-effect-modes.js";
+import { AE_TYPES } from "../config/ffg-active-effect-types.js";
 import { escapeHTML } from "./html.js";
 
 const { DialogV2 } = foundry.applications.api;
@@ -129,6 +130,7 @@ export default class TalentAutomation {
       !!findStatusEffect(actor, STATUS.immobilized) ||
       !!findStatusEffect(actor, STATUS.prone) ||
       !!findStatusEffect(actor, "poisoned") ||
+      actor.effects.some((effect) => !effect.disabled && effect.flags?.starwarsffg?.substance?.kind === "poison") ||
       !!findMarkerEffect(actor, MARKER.staggered) ||
       this.incapacitated(actor)
     );
@@ -173,8 +175,17 @@ export default class TalentAutomation {
    * ActorFFG#prepareDerivedData next to the other derived weapon stats.
    * @param {Actor} actor
    */
+  /** Witchcraft: a Force rating of 1, unless the character already has one. */
+  static _witchcraft(actor) {
+    const pool = actor.system?.stats?.forcePool;
+    // the stored rating is what edit mode shows and saves
+    if (!pool || Number(pool.max) >= 1 || actor.flags?.starwarsffg?.config?.enableEditMode) return;
+    if (talentRanks(actor, "Witchcraft")) pool.max = 1;
+  }
+
   static applyDerived(actor) {
     if (!this.enabled) return;
+    this._witchcraft(actor);
     this._strongArm(actor);
     this._burlyWeight(actor);
     const ranks = talentRanks(actor, TALENT.ironBody);
@@ -325,7 +336,7 @@ export default class TalentAutomation {
   /** The effect a character's talents put on its Signature Vehicle. */
   static vehicleChanges(actor, vehicle) {
     const changes = [];
-    const add = (key, value) => value && changes.push({ key, mode: AE_MODES.ADD, value: String(value) });
+    const add = (key, value) => value && changes.push({ key, type: AE_TYPES.ADD, value: String(value) });
     add("system.stats.systemStrain.max", 2 * talentRanks(actor, TALENT.coolingUnit));
     add("system.stats.handling.value", talentRanks(actor, TALENT.thrusters));
     if (talentRanks(actor, TALENT.signatureVehicleImproved) > 0) {
@@ -333,6 +344,8 @@ export default class TalentAutomation {
       add("system.stats.speed.max", Math.max(0, Math.min(1, MAX_SPEED - base)));
     }
     if (talentRanks(actor, TALENT.customLoadout) > 0) add("system.stats.customizationHardPoints.value", 2);
+    add("system.stats.armour.value", talentRanks(actor, "Bolstered Armor"));
+    add("system.stats.hullTrauma.max", talentRanks(actor, "Fortified Vacuum Seal"));
     return changes;
   }
 
@@ -419,6 +432,7 @@ export default class TalentAutomation {
     if (thrusters) parts.push(t("SignatureVehicle.Part.Thrusters", { count: thrusters }));
     if (talentRanks(actor, TALENT.signatureVehicleImproved) > 0) parts.push(t("SignatureVehicle.Part.Speed"));
     if (talentRanks(actor, TALENT.customLoadout) > 0) parts.push(t("SignatureVehicle.Part.Loadout"));
+    for (const talent of ["Bolstered Armor", "Fortified Vacuum Seal"]) if (talentRanks(actor, talent) > 0) parts.push(`${talent} +${talentRanks(actor, talent)}`);
     return t("SignatureVehicle.Effects", { list: parts.join(", ") });
   }
 

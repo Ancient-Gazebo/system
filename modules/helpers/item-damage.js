@@ -296,12 +296,12 @@ export default class ItemDamage {
   }
 
   /** Spend Results: the attack's own weapon damaged (Weapon Damaged), or an item the target wields (Sunder). */
-  static async fromSpend(message, which, target, weapon) {
+  static async fromSpend(message, which, target, weapon, steps = 1) {
     let item = null;
     if (which === "own") item = weapon ?? null;
     else if (target?.actor) item = await this.pickSunder(target.actor);
     if (!item) return { summary: game.i18n.localize("SWFFG.ItemDamage.NoItem") };
-    const result = await this.damage(item, 1);
+    const result = await this.damage(item, steps);
     return { summary: result ? game.i18n.format("SWFFG.ItemDamage.Damaged", { item: item.name, step: this.label(result.to) }) : null };
   }
 

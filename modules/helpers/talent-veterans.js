@@ -43,7 +43,7 @@ import Medicine from "./medicine.js";
 import { ANTIQUE } from "./ion.js";
 import Collisions from "./collisions.js";
 import ModifierHelpers from "./modifiers.js";
-import { AE_MODES } from "../config/ffg-active-effect-modes.js";
+import { AE_TYPES } from "../config/ffg-active-effect-types.js";
 import { vehiclePilots } from "./talent-reactions.js";
 import { askChoices, chargeStrain, marker, mayUse, payDestiny, postLines, slug, stampUse, targetsOf, tokenOf, tokensNear } from "./talent-combat.js";
 import { mark, rankOf, recover, rollTalentCheck, skillChanges } from "./talent-tactics.js";
@@ -112,7 +112,7 @@ const nameOf = (actor) => tokenOf(actor)?.name ?? actor?.token?.name ?? actor?.n
 const charOf = (actor, name) => nat(actor?.system?.characteristics?.[name]?.value);
 const weaponSkill = (item) => normalize(item?.system?.skill?.value ?? item?.system?.skill);
 const succeeded = (message) => Number(message?.rolls?.find?.((roll) => roll?.ffg)?.ffg?.success) > 0;
-const add = (key, value) => ({ key, mode: AE_MODES.ADD, value: String(value) });
+const add = (key, value) => ({ key, type: AE_TYPES.ADD, value: String(value) });
 
 /** Whether this client speaks for an actor: its first player online, else the active GM. */
 function speaksFor(actor) {

@@ -1,6 +1,6 @@
 import ModifierHelpers from "./helpers/modifiers.js";
 import ItemHelpers from "./helpers/item-helpers.js";
-import { AE_MODES } from "./config/ffg-active-effect-modes.js";
+import { AE_TYPES } from "./config/ffg-active-effect-types.js";
 import { repairCriticalItems } from "./helpers/crit-automation.js";
 import { repairCriticalTables } from "./helpers/crit-tables.js";
 
@@ -359,7 +359,7 @@ async function migrateTo1907() {
                   for (const curMod of explodedMods) {
                     changes.push({
                       key: ModifierHelpers.getModKeyPath(curMod['modType'], curMod['mod']),
-                      mode: AE_MODES.ADD,
+                      type: AE_TYPES.ADD,
                       value: item.system.talents[`talent${i}`].attributes[nk].value,
                     });
                   }
@@ -401,7 +401,7 @@ async function migrateTo1907() {
                   for (const curMod of explodedMods) {
                     changes.push({
                       key: ModifierHelpers.getModKeyPath(curMod['modType'], curMod['mod']),
-                      mode: AE_MODES.ADD,
+                      type: AE_TYPES.ADD,
                       value: item.system.upgrades[`upgrade${i}`].attributes[nk].value,
                     });
                   }
@@ -445,7 +445,7 @@ async function migrateTo1907() {
                   for (const curMod of explodedMods) {
                     changes.push({
                       key: ModifierHelpers.getModKeyPath(curMod['modType'], curMod['mod']),
-                      mode: AE_MODES.ADD,
+                      type: AE_TYPES.ADD,
                       value: item.system.upgrades[`upgrade${i}`].attributes[nk].value,
                     });
                   }
@@ -988,7 +988,7 @@ export async function repairModifierEffectTargets() {
         const targets = ItemHelpers.modifierTargets(item);
         const broken = (effect) =>
           ItemHelpers.hasStaleTarget(effect, targets) ||
-          (targets.has(effect.name) && (effect._source.changes ?? []).some((change) => change.key && String(change.value) === "NaN"));
+          (targets.has(effect.name) && (effect._source.system?.changes ?? []).some((change) => change.key && String(change.value) === "NaN"));
         const stale = item.effects.some(broken);
         const created = !item.actor || item.actor.type === "character" ? await ItemHelpers.createMissingModifierEffects(item) : 0;
         if (stale) await ItemHelpers.syncAEStatus(item, item.effects);

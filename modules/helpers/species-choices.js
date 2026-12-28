@@ -43,6 +43,18 @@ export default class SpeciesChoices {
     return item?.flags?.[SCOPE]?.[PICKS]?.[key] ?? null;
   }
 
+  /** What the species adds to (or takes off) its character's cybernetics cap, a subspecies' own figure once it is picked. */
+  static cyberneticsCap(actor) {
+    const species = actor?.items?.find((item) => item.type === "species");
+    if (!species) return 0;
+    let cap = Number(species.flags?.[SCOPE]?.cyberneticsCap) || 0;
+    for (const choice of this.choices(species)) {
+      const taken = this.pick(species, choice.key)?.option;
+      cap += Number(choice.options.find((option) => option.name === taken)?.cybernetics) || 0;
+    }
+    return cap;
+  }
+
   static isOpen(item) {
     return this.choices(item).some((choice) => !this.pick(item, choice.key));
   }

@@ -45,7 +45,7 @@ import ItemDamage from "./item-damage.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { attackTarget, ownTargetsOnly, playersMayApply } from "./attack-target.js";
 import { strainTrack } from "./status-effects.js";
-import { escapeHTML, loc } from "./html.js";
+import { escapeHTML } from "./html.js";
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
 
 const SETTING = "enableIonRules";
@@ -135,11 +135,6 @@ export default class IonRules {
   /* -------------------------------------------- */
   /*  Items and actors                            */
   /* -------------------------------------------- */
-
-  /** @returns {boolean} whether an item has been shut down by Ion (and the rules are on) */
-  static isDisabled(item) {
-    return Boolean(item?.flags?.starwarsffg?.[DISABLED_FLAG]) && this.enabled;
-  }
 
   static isCybernetic(item) {
     return Boolean(item?.flags?.starwarsffg?.config?.countsAsCybernetic);

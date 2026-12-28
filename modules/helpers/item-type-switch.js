@@ -15,7 +15,7 @@
  * Modifiers over every skill (ModifierHelpers.explodeMod), a weapon keeps them to its own attacks.
  */
 import ModifierHelpers from "./modifiers.js";
-import { AE_MODES } from "../config/ffg-active-effect-modes.js";
+import { AE_TYPES } from "../config/ffg-active-effect-types.js";
 import { markDeleted } from "./update-operators.js";
 
 /** The weapon fields gear has no place for, kept in the profile flag. */
@@ -106,7 +106,7 @@ export default class ItemTypeSwitch {
       if (!effect || attr?.modtype === undefined || attr?.mod === undefined) continue;
       const changes = ModifierHelpers.explodeMod(attr.modtype, attr.mod, item.type).map((mod) => ({
         key: ModifierHelpers.getModKeyPath(mod.modType, mod.mod),
-        mode: AE_MODES.ADD,
+        type: AE_TYPES.ADD,
         value: attr.value,
       }));
       await ModifierHelpers.updateEffectChanges(effect, changes);

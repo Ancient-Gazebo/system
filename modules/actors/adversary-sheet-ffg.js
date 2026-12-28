@@ -1,5 +1,4 @@
 import { ActorSheetFFG } from "./actor-sheet-ffg.js";
-import ActorOptions from "./actor-ffg-options.js";
 
 export class AdversarySheetFFG extends ActorSheetFFG {
   constructor(...args) {

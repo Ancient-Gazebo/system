@@ -31,7 +31,9 @@ import { payDestiny } from "../helpers/talent-combat.js";
 import DestinySession from "../helpers/destiny-session.js";
 import { MARKER, applyStatusLocal, strainTrack } from "../helpers/status-effects.js";
 import { escapeHTML, loc } from "../helpers/html.js";
-import { AE_MODES } from "../config/ffg-active-effect-modes.js";
+import { AE_TYPES } from "../config/ffg-active-effect-types.js";
+import TalentUpgrades from "../helpers/talent-upgrades.js";
+import { applyToTargetActor } from "../helpers/gm-bridge.js";
 
 const { ApplicationV2 } = foundry.applications.api;
 
@@ -58,7 +60,7 @@ function encounter() {
 
 /** Every skill's `field`, +1: how a marker adds a die to all checks. */
 function allSkills(field) {
-  return Object.keys(CONFIG.FFG.skills ?? {}).map((key) => ({ key: `system.skills.${key}.${field}`, mode: AE_MODES.ADD, value: "1" }));
+  return Object.keys(CONFIG.FFG.skills ?? {}).map((key) => ({ key: `system.skills.${key}.${field}`, type: AE_TYPES.ADD, value: "1" }));
 }
 
 /** The online player who owns an actor, if any. */
@@ -101,7 +103,8 @@ export default class FearCheck extends ApplicationV2 {
 
   /** @returns {boolean} whether a Triumph has made the actor fearless this encounter */
   static immune(actor) {
-    return Number(actor?.getFlag?.("starwarsffg", IMMUNE_FLAG)) === encounter();
+    // or a drug that leaves no room for fear (helpers/substances.js: Yarrock)
+    return Number(actor?.getFlag?.("starwarsffg", IMMUNE_FLAG)) === encounter() || Boolean(actor?.effects?.some?.((effect) => !effect.disabled && effect.flags?.starwarsffg?.fearless));
   }
 
   /** The characters on offer: every player's character, then the actors of the scene's tokens. */
@@ -283,11 +286,18 @@ export default class FearCheck extends ApplicationV2 {
     const confidence = TalentAutomation.confidence(actor, skill);
     // Valor / Horrify's Buoy and Bane, from anybody near enough
     const aura = fearAura(actor);
+    // Confidence (Improved), Overwhelming Aura (Improved) (helpers/talent-upgrades.js)
+    const steady = TalentUpgrades.fear(actor, fear?.label ?? "");
     const assemble = async (overrides) => {
       const assembled = await DiceHelpers.assemblePool({ actorData: actor.system, baseSkillKey: skill, overrides, baseDifficulty: Math.max(0, n(request.difficulty) - confidence) });
       assembled.dicePool.upgradeDifficulty(n(request.upgrades) + aura.difficulty);
       if (aura.ability) assembled.dicePool.upgrade(aura.ability);
+      // Vutalamine (helpers/substances.js)
+      const drug = actor.effects.find((effect) => !effect.disabled && effect.flags?.starwarsffg?.fearUpgrade);
+      if (drug) assembled.dicePool.upgrade(n(drug.flags.starwarsffg.fearUpgrade));
       assembled.dicePool.boost += n(request.boost) + boost;
+      assembled.dicePool.success += steady.success;
+      assembled.dicePool.failure += steady.failure;
       assembled.dicePool.setback += n(request.setback);
       return assembled;
     };
@@ -302,14 +312,17 @@ export default class FearCheck extends ApplicationV2 {
       { name: label, type: "skill" },
       game.i18n.format("SWFFG.FearCheck.Flavor", { source: fear?.label || game.i18n.localize("SWFFG.FearCheck.Title") }) +
         (confidence ? ` ${game.i18n.format("SWFFG.TalentAutomation.Confidence", { count: confidence })}` : "") +
-        aura.names.map((line) => ` (${line})`).join(""),
+        [...aura.names, ...steady.names].map((line) => ` (${line})`).join(""),
       undefined,
       {
         rollMode: request.rollMode,
         // Force of Personality rolls Discipline with Presence (helpers/talent-mystic.js)
         ...(TalentMystic.swapsDiscipline(actor, skill) ? { profile: DiceHelpers.buildProfileOptions(actor.system, null, rolled, assemble) } : {}),
         messageFlags: { [ROLL_FLAG]: { actorUuid: actor.uuid, cardId: fear?.cardId ?? null } },
-        onRolled: (message, roll) => this.apply(actor, fear, roll ?? message?.rolls?.[0]),
+        onRolled: async (message, roll) => {
+          if (steady.used) await applyToTargetActor(actor, { type: "remove-marker", key: steady.used });
+          return this.apply(actor, fear, roll ?? message?.rolls?.[0]);
+        },
       }
     );
   }

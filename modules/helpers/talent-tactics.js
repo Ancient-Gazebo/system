@@ -72,9 +72,10 @@ import { askChoices, askCount, chargeStrain, marker, mayUse, payDestiny, postLin
 import { applyToTargetActor } from "./gm-bridge.js";
 import { MARKER, NEXT_CHECK, STATUS, applyNextCheckLocal, findMarkerEffect, findStatusEffect, strainTrack } from "./status-effects.js";
 import { activeCombat, usesSlots } from "./combat-turns.js";
-import { AE_MODES } from "../config/ffg-active-effect-modes.js";
+import { AE_TYPES } from "../config/ffg-active-effect-types.js";
 import { escapeHTML } from "./html.js";
 import ForcePoints from "./force-points.js";
+import { involuntaryStrain } from "./talent-upgrades.js";
 
 const { DialogV2 } = foundry.applications.api;
 const FLAG = "talentAction";
@@ -149,6 +150,13 @@ export function skillKeyOf(actor, name) {
   return Object.keys(skills).find((key) => normalize(key) === wanted || normalize(game.i18n.localize(skills[key]?.label ?? "")) === wanted) ?? null;
 }
 
+/** Every skill a name stands for: "Computers" is both Computers skills where the list splits it. */
+export function skillKeysOf(actor, name) {
+  const key = skillKeyOf(actor, name);
+  if (key) return [key];
+  return normalize(name) === "computers" ? Object.keys(actor?.system?.skills ?? {}).filter((entry) => normalize(entry).startsWith("computers")) : [];
+}
+
 export function rankOf(actor, name) {
   const key = skillKeyOf(actor, name);
   return Math.max(0, Number(actor?.system?.skills?.[key]?.rank) || 0);
@@ -166,7 +174,7 @@ export function forceRating(actor) {
 export function skillChanges(actor, field, value = 1, only = null) {
   return Object.keys(actor?.system?.skills ?? {})
     .filter((key) => !only || only.includes(normalize(key)))
-    .map((key) => ({ key: `system.skills.${key}.${field}`, mode: AE_MODES.ADD, value: String(value) }));
+    .map((key) => ({ key: `system.skills.${key}.${field}`, type: AE_TYPES.ADD, value: String(value) }));
 }
 
 /**
@@ -251,9 +259,9 @@ export async function askAmounts({ title, hint = "", tokens, rows, extra = 0, ex
  * takes its difficulty from the opponent's characteristic and ranks. `swap` lets the dialog change the skill or
  * characteristic (Force of Personality), `after` runs once the check is rolled.
  */
-export async function rollTalentCheck(actor, { key, talent, skills, difficulty = 2, opposed = null, characteristic = null, force = 0, period = null, pilot = {}, data = {}, asManeuver = false, swap = false, after = null }) {
+export async function rollTalentCheck(actor, { key, talent, skills, difficulty = 2, opposed = null, characteristic = null, force = 0, period = null, pilot = {}, data = {}, asManeuver = false, swap = false, after = null, downgrade = 0, boost = 0 }) {
   // alternatives may name the same skill ("Knowledge (Science)" and "Science"): offer it once
-  const keys = [...new Set(skills.map((name) => skillKeyOf(actor, name)).filter(Boolean))];
+  const keys = [...new Set(skills.flatMap((name) => skillKeysOf(actor, name)))];
   let chosen = keys[0] ?? null;
   if (keys.length > 1) {
     chosen = await DialogV2.prompt({
@@ -283,6 +291,11 @@ export async function rollTalentCheck(actor, { key, talent, skills, difficulty =
   const assemble = async (overrides) => {
     const assembled = await DiceHelpers.assemblePool({ actorData: actor.system, baseSkillKey: chosen, baseDifficulty: base, overrides: overrides?.skill || overrides?.characteristic ? overrides : characteristic ? { characteristic } : null, talentExtras });
     if (upgrades) assembled.dicePool.upgradeDifficulty(upgrades);
+    for (let left = downgrade; left > 0 && assembled.dicePool.challenge > 0; left--) {
+      assembled.dicePool.challenge -= 1;
+      assembled.dicePool.difficulty += 1;
+    }
+    if (boost) assembled.dicePool.boost += boost;
     // the same dice a talent of the data set may have put on the skill already
     if (force) assembled.dicePool.force = Math.max(Number(assembled.dicePool.force) || 0, force);
     return assembled;
@@ -302,6 +315,14 @@ export async function rollTalentCheck(actor, { key, talent, skills, difficulty =
       if (!asManeuver) await pilot.spendAction?.();
     },
   });
+}
+
+/** Target Acquired (Improved): how many of the conditions it names a foe suffers. */
+function conditions(foe) {
+  const statuses = [STATUS.disoriented, STATUS.prone, STATUS.immobilized, "burning"];
+  const marks = [MARKER.staggered, "talent-tv-crippling-blow"];
+  const burning = [...(foe?.effects ?? [])].some((effect) => !effect.disabled && effect.flags?.starwarsffg?.hazard?.kind === "fire");
+  return statuses.filter((status) => foe?.statuses?.has?.(status)).length + marks.filter((key) => marker(foe, key) || findMarkerEffect(foe, key)).length + (burning && !foe.statuses?.has?.("burning") ? 1 : 0);
 }
 
 /** Ask whether a talent with a Supreme / Improved maneuver form is used as one. */
@@ -499,7 +520,7 @@ export default class TalentTactics {
         const target = oneTarget(actor);
         if (!target) return;
         warnBand(actor, target, "medium");
-        return rollTalentCheck(actor, { key: fullKey, talent: "Target Acquired", skills: ["Coercion"], opposed: { actor: target.actor, skill: "Discipline" }, pilot, data: { targetUuid: target.document.uuid, targetName: target.name } });
+        return rollTalentCheck(actor, { key: fullKey, talent: "Target Acquired", skills: ["Coercion"], opposed: { actor: target.actor, skill: "Discipline" }, boost: talentRanks(actor, "Target Acquired (Improved)") > 0 ? conditions(target.actor) : 0, pilot, data: { targetUuid: target.document.uuid, targetName: target.name } });
       }
       case "huntersQuarry": {
         const target = oneTarget(actor);
@@ -766,8 +787,9 @@ export default class TalentTactics {
             const healed = await recover(token.actor, strainTrack(token.actor, false) ?? "strain", amount);
             lines.push(t("Done.RhetoricHealed", { name: token.name, count: healed }));
           } else {
-            const track = await chargeStrain(token.actor, amount);
-            lines.push(t(track === "wounds" ? "Done.TiradeWounds" : "Done.Tirade", { name: token.name, count: amount }));
+            const suffered = involuntaryStrain(token.actor, amount).amount;
+            const track = await chargeStrain(token.actor, suffered);
+            lines.push(t(track === "wounds" ? "Done.TiradeWounds" : "Done.Tirade", { name: token.name, count: suffered }));
           }
           if (improved && rounds > 0) {
             await mark(token.actor, { key: rhetoric ? TMARK.inspiringRhetoric : TMARK.scathingTirade, name: t(rhetoric ? "Marker.Rhetoric" : "Marker.Tirade", { count: rounds }), img: rhetoric ? IMG.boost : IMG.setback, changes: skillChanges(token.actor, rhetoric ? "boost" : "setback", 1), life: { rounds } });
@@ -791,7 +813,9 @@ export default class TalentTactics {
         return { lines: [t("Done.NextSuccess", { names: chosen.map((token) => token.name).join(", ") })] };
       }
       case "sageAdvice": {
-        const chosen = await pickTokens(flag.talent, t("Ask.Allies", { count: 1 }), near("ally", "medium"), 1);
+        // Improved: one more for two advantage or a triumph
+        const sage = 1 + (talentRanks(actor, "Sage Advice (Improved)") > 0 ? Math.floor(advantage / 2) + triumph : 0);
+        const chosen = await pickTokens(flag.talent, t("Ask.Allies", { count: sage }), near("ally", "medium"), sage);
         if (!chosen) return null;
         for (const token of chosen) await mark(token.actor, { key: TMARK.sageAdvice, name: t("Marker.Decrease"), img: IMG.next, changes: skillChanges(token.actor, "decreaseDifficulty", 1), life: { once: true } });
         return { lines: [t("Done.NextDecrease", { names: chosen.map((token) => token.name).join(", ") })] };
@@ -820,10 +844,11 @@ export default class TalentTactics {
       }
       case "standFirm": {
         const presence = charOf(actor, "Presence");
+        const thresholds = talentRanks(actor, "Stand Firm! (Improved)") > 0 ? ["wounds", "strain"] : ["wounds"];
         const chosen = await pickTokens(flag.talent, t("Ask.Allies", { count: success }), near("ally", "medium"), success);
         if (!chosen) return null;
-        for (const token of chosen) await mark(token.actor, { key: TMARK.standFirm, name: t("Marker.StandFirm", { count: presence }), img: IMG.shield, changes: [{ key: "system.stats.wounds.max", mode: AE_MODES.ADD, value: String(presence) }], life: { encounter: true } });
-        return { lines: [t("Done.StandFirm", { names: chosen.map((token) => token.name).join(", "), count: presence })] };
+        for (const token of chosen) await mark(token.actor, { key: TMARK.standFirm, name: t("Marker.StandFirm", { count: presence }), img: IMG.shield, changes: thresholds.map((track) => ({ key: `system.stats.${track}.max`, type: AE_TYPES.ADD, value: String(presence) })), life: { encounter: true } });
+        return { lines: [t(thresholds.length > 1 ? "Done.StandFirmImproved" : "Done.StandFirm", { names: chosen.map((token) => token.name).join(", "), count: presence })] };
       }
       case "trustTheCaptain": {
         const ranks = talentRanks(actor, "Trust the Captain");
@@ -832,7 +857,7 @@ export default class TalentTactics {
         for (const token of tokens) {
           const discipline = skillKeyOf(token.actor, "Discipline");
           if (!discipline) continue;
-          await mark(token.actor, { key: TMARK.trustTheCaptain, name: t("Marker.TrustTheCaptain", { count: ranks }), img: IMG.shield, changes: [{ key: `system.skills.${discipline}.rank`, mode: AE_MODES.ADD, value: String(ranks) }], life: { encounter: true } });
+          await mark(token.actor, { key: TMARK.trustTheCaptain, name: t("Marker.TrustTheCaptain", { count: ranks }), img: IMG.shield, changes: [{ key: `system.skills.${discipline}.rank`, type: AE_TYPES.ADD, value: String(ranks) }], life: { encounter: true } });
         }
         return { lines: [t("Done.TrustTheCaptain", { names: tokens.map((token) => token.name).join(", "), count: ranks })] };
       }
@@ -888,7 +913,12 @@ export default class TalentTactics {
           foes = [target, ...(more ?? [])];
         }
         for (const foe of foes) await mark(foe.actor, { statusId: STATUS.immobilized, life: { rounds: 1 } });
-        return { lines: [t("Done.TargetAcquired", { names: foes.map((foe) => foe.name).join(", ") })] };
+        const lines = [t("Done.TargetAcquired", { names: foes.map((foe) => foe.name).join(", ") })];
+        if (triumph > 0 && talentRanks(actor, "Target Acquired (Improved)") > 0) {
+          await mark(target.actor, { key: MARKER.staggered, name: game.i18n.localize("SWFFG.Status.Staggered"), img: IMG.stagger, life: { rounds: 1 } });
+          lines.push(t("Done.TerrifyStaggered", { names: target.name }));
+        }
+        return { lines };
       }
       case "reachForTheSky": {
         const max = charOf(actor, "Willpower");
@@ -967,9 +997,10 @@ export default class TalentTactics {
       }
       case "makashiFlourish": {
         if (!target?.actor) return void ui.notifications.warn(game.i18n.localize("SWFFG.ApplyCrit.TargetGone"));
-        const track = await chargeStrain(target.actor, success);
+        const suffered = involuntaryStrain(target.actor, success).amount;
+        const track = await chargeStrain(target.actor, suffered);
         const healed = await recover(actor, "strain", success);
-        return { lines: [t(track === "wounds" ? "Done.MakashiWounds" : "Done.Makashi", { name: target.name, count: success, actor: actor.name, healed })] };
+        return { lines: [t(track === "wounds" ? "Done.MakashiWounds" : "Done.Makashi", { name: target.name, count: suffered, actor: actor.name, healed })] };
       }
       case "hardHeaded": {
         if (flag.improved) {
@@ -1003,7 +1034,6 @@ export default class TalentTactics {
     if (!this.enabled || !actor) return;
     const ranged = kind === "ranged";
     const attack = Boolean(weapon);
-    const own = tokenOf(actor);
     out.threat ??= 0;
     out.success ??= 0;
     out.advantage ??= 0;

@@ -29,7 +29,7 @@ import { payDestiny, targetsOf } from "./talent-combat.js";
 import { charOf, mark, skillChanges } from "./talent-tactics.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { STATUS, strainTrack } from "./status-effects.js";
-import { AE_MODES } from "../config/ffg-active-effect-modes.js";
+import { AE_TYPES } from "../config/ffg-active-effect-types.js";
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
 import { escapeHTML, loc } from "./html.js";
 import { commitEffects, mentionsSide, parsePower, powerKind, repeatRule, sideOf } from "./force-power-text.js";
@@ -354,7 +354,7 @@ export default class ForcePowers {
     let changes = [];
     if (effect?.characteristic) {
       const raise = Math.min(effect.amount, MAX_CHARACTERISTIC - charOf(actor, effect.characteristic));
-      if (raise > 0) changes = [{ key: `system.characteristics.${effect.characteristic}.value`, mode: AE_MODES.ADD, value: String(raise) }];
+      if (raise > 0) changes = [{ key: `system.characteristics.${effect.characteristic}.value`, type: AE_TYPES.ADD, value: String(raise) }];
     } else if (effect?.skills) changes = skillChanges(actor, "upgrades", effect.amount, effect.skills.map(normalize));
     // what the upgrade does while the dice stay committed (force-rules.js)
     held ??= commitment(actor, actor.items?.get(itemId), name, { dice, label, text });

@@ -1,4 +1,3 @@
-import PopoutEditor from "../popout-editor.js";
 import RollBuilderFFG from "../dice/roll-builder.js";
 import ModifierHelpers from "../helpers/modifiers.js";
 import ImportHelpers from "../importer/import-helpers.js";
@@ -8,9 +7,12 @@ import { additionalDefenseKind } from "../settings/defense-skills-settings.js";
 import WeaponQualities, { bareQualityName } from "./weapon-qualities.js";
 import RangeBands from "./range-bands.js";
 import AttackModifiers from "./attack-modifiers.js";
+import ShipDefense from "./ship-defense.js";
+import OpposedCheck from "./opposed-check.js";
 import AttackMinimum from "./attack-minimum.js";
 import { VEHICLE_STATUS, attackUpgradesAgainst, findStatusEffect } from "./status-effects.js";
 import ImprovisedWeapons from "./improvised-weapons.js";
+import CrewActions from "./crew-actions.js";
 import TalentCombat from "./talent-combat.js";
 import SpecialAmmo from "../integrations/special-ammo.js";
 import SharedMemories from "./shared-memories.js";
@@ -126,6 +128,7 @@ export default class DiceHelpers {
     extraBoost = 0,
     extraAdvantage = 0,
     extraDifficulty = 0,
+    difficultyUpgrades = 0,
     upgradeType = null,
     incoming = null,
     consumeUpgrades = true,
@@ -163,6 +166,8 @@ export default class DiceHelpers {
       minDifficulty: !item && !attacker ? 0 : AttackMinimum.forAttack(this.attackKind({ value: profile.baseSkill ?? profile.skill }, itemData), attacker ?? item?.actor),
     });
 
+    // an opponent's ranks (helpers/opposed-check.js)
+    if (difficultyUpgrades) dicePool.upgradeDifficulty(difficultyUpgrades);
     // boost from the situation (a prone target, see helpers/attack-modifiers.js)
     if (extraBoost) dicePool.boost += extraBoost;
 
@@ -283,15 +288,19 @@ export default class DiceHelpers {
     await SpendResults.handOver(obj.actor ?? actor);
     const talentExtras = TalentCombat.situation(obj.actor ?? actor, item, skillName);
 
+    // the target's skill in place of the set difficulty (helpers/opposed-check.js)
+    const opposed = OpposedCheck.start(obj.actor ?? actor, item);
     // Re-assembled from scratch whenever the roll dialog's skill/characteristic dropdowns change, so
     // the dice shown are always the dice that pair would really roll rather than a patched-up delta.
-    const assemble = async (overrides) =>
-      this.assemblePool({
+    const assemble = async (overrides) => {
+      const start = OpposedCheck.dice(opposed, overrides?.skill ?? skillName, startDifficulty); // default average
+      return this.assemblePool({
         actorData: data.data,
         item,
         baseSkillKey: skillName,
         overrides,
-        baseDifficulty: startDifficulty, // default average
+        baseDifficulty: start.difficulty,
+        difficultyUpgrades: start.upgrades,
         extraDifficulty: status.difficulty,
         extraSetback: status.setback + (situation?.setback ?? 0),
         extraBoost: situation?.boost ?? 0,
@@ -300,6 +309,7 @@ export default class DiceHelpers {
         talentExtras,
         attacker: obj.actor ?? actor,
       });
+    };
 
     const rolled = await assemble(null);
     const itemData = item || { name: game.i18n.localize(rolled.label), type: "skill" };
@@ -312,7 +322,7 @@ export default class DiceHelpers {
       itemData,
       flavorText,
       sound,
-      { profile: this.buildProfileOptions(data.data, item, rolled, assemble), rangeNotice: AttackModifiers.mergeNotices(range, ship, situation, TalentCombat.notice(talentExtras)), attackOptions: situation?.options ?? [], talentCombat: talentExtras, attackSkill: skillName }
+      { profile: this.buildProfileOptions(data.data, item, rolled, assemble), rangeNotice: AttackModifiers.mergeNotices(range, ship, situation, TalentCombat.notice(talentExtras)), attackOptions: situation?.options ?? [], talentCombat: talentExtras, attackSkill: skillName, opposed }
     );
   }
 
@@ -396,10 +406,11 @@ export default class DiceHelpers {
       const kind = this.attackKind(skill, itemData);
       if (kind === "ranged" || kind === "melee") {
         for (const target of game.user.targets) {
-          // Personal ranged/melee defense only exists on actors that carry a stats.defence
-          // block (character, nemesis, rival, minion). Vehicles use silhouette/shields and
-          // have no stats.defence, so a targeted vehicle contributes no setback here rather
-          // than throwing a TypeError.
+          // a vehicle's defense zones (helpers/ship-defense.js); a ship is never its own target
+          if (target?.actor?.type === "vehicle") {
+            if (target.actor.uuid !== itemData?.actor?.uuid) defenseDice = Math.max(defenseDice, ShipDefense.dice(target.actor));
+            continue;
+          }
           const defence = target?.actor?.system?.stats?.defence;
           if (!defence) continue;
           defenseDice = Math.max(defenseDice, Number(defence[kind]) || 0);
@@ -589,6 +600,13 @@ export default class DiceHelpers {
         ui.notifications.error(game.i18n.format("SWFFG.Ion.Errors.WeaponDown", { item: item.name }));
         return null;
       }
+    }
+
+    // a ship weapon a slicer shut down (helpers/crew-actions.js)
+    const sliced = CrewActions.weaponDown(item);
+    if (sliced) {
+      ui.notifications.error(sliced);
+      return null;
     }
 
     // an improvised weapon that broke (helpers/improvised-weapons.js)
@@ -803,8 +821,8 @@ export function statusSkillUpgrades(actor, skillKey) {
   for (const effect of actor.effects) {
     if (!effect.statuses?.size || !effect.active) continue;
     let sum = 0;
-    // `_source.changes` reads the stored list (core keeps it at system.changes)
-    for (const change of effect._source?.changes ?? []) {
+    // the list as stored
+    for (const change of effect._source.system?.changes ?? []) {
       const value = Number(change?.value) || 0;
       if (change?.key === up) sum += value;
       else if (change?.key === down) sum -= value;

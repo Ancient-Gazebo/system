@@ -23,7 +23,7 @@ import { charOf, rankOf, skillChanges, skillKeyOf } from "./talent-tactics.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { CONCEALED } from "./attack-modifiers.js";
 import { MARKER, STATUS, findStatusEffect, temporaryStatusEffects } from "./status-effects.js";
-import { AE_MODES } from "../config/ffg-active-effect-modes.js";
+import { AE_TYPES } from "../config/ffg-active-effect-types.js";
 import { getGroupCount } from "./minions.js";
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
 
@@ -32,7 +32,7 @@ const SOCIAL = ["charm", "coercion", "deception", "leadership", "negotiation"];
 
 const say = (key, data) => t(`Done.${key}`, data);
 const act = (key, icon, run, extra = {}) => ({ key, label: t(`Do.${key}`, extra.data), icon: `fa-solid fa-${icon}`, run, ...extra });
-const add = (key, value) => ({ key, mode: AE_MODES.ADD, value: String(value) });
+const add = (key, value) => ({ key, type: AE_TYPES.ADD, value: String(value) });
 const skillName = (actor, key) => game.i18n.localize(actor.system?.skills?.[key]?.label ?? key);
 const isDroid = (actor) => actor.type !== "vehicle" && TalentAutomation.isDroid(actor);
 const isVehicle = (actor) => actor.type === "vehicle";

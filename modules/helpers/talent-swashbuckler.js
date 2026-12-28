@@ -29,6 +29,7 @@ import { charOf, mark, oneTarget, rankOf, recover, rollTalentCheck, skillKeyOf, 
 import { MARKER } from "./status-effects.js";
 import { activeCombat } from "./combat-turns.js";
 import { applyToTargetActor } from "./gm-bridge.js";
+import { involuntaryStrain } from "./talent-upgrades.js";
 
 const { DialogV2 } = foundry.applications.api;
 
@@ -324,9 +325,10 @@ export default class TalentSwashbuckler {
   static async _partingShot(actor, foe, name) {
     const count = this._partingStrain(actor);
     if (!count || !foe || !(await mayUse(actor, PARTING, "round"))) return null;
-    const track = await chargeStrain(foe, count);
+    const suffered = involuntaryStrain(foe, count).amount;
+    const track = await chargeStrain(foe, suffered);
     await stampUse(actor, PARTING, "round");
-    return t(track === "wounds" ? "Done.PartingShotWounds" : "Done.PartingShot", { name: actor.name, foe: name, count });
+    return t(track === "wounds" ? "Done.PartingShotWounds" : "Done.PartingShot", { name: actor.name, foe: name, count: suffered });
   }
 
   /** From the Pilot: the targeted foes, else those still close by. */

@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `6.0.22`, compatibility minimum 14 /
+(`system.json`: id `starwarsffg`, version `6.0.23`, compatibility minimum 14 /
 verified `"14.371"` — **V14 only**; V13 support was dropped in 5.0.27). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -19,9 +19,9 @@ the names V14 replaced. Use `messageMode` / `applyMode` (not `rollMode` / `apply
 `applyOperators` (not `performDeletions`), an ActiveEffect change's `type` (not `mode`),
 and `label` / `visible` / `onClick(event, target)` on context-menu entries (not `name` /
 `condition` / `callback`). Reading a deprecated accessor logs a warning even when you do
-not use the value. Two older vocabularies are still in use on purpose, because core
-converts them: change lists the system BUILDS carry the numeric `mode` (`AE_MODES`), and
-`RollFFG#toMessage` still takes a `rollMode` ("gmroll"), which it maps.
+not use the value. Change lists carry `type: AE_TYPES.ADD` (config/ffg-active-effect-types.js; the numeric
+`mode` is gone since 6.0.23). `RollFFG#toMessage` still takes a `rollMode` ("gmroll"), which
+`messageModeOf` (helpers/message-mode.js) maps, since core's own map goes with V16.
 
 The whole tree ships to end users as the installed system, so runtime assets
 (`lib/`, `images/`, `fonts/`, compiled `styles/*.css`) are all version-controlled
@@ -41,7 +41,7 @@ on purpose — they are not build output to be regenerated.
     `ffg-form-application.js` (settings/importer/editor windows, plus
     `executeInlineScripts`).
   - `datamodels/` — DataModels for every actor/item subtype. **Auto-generated
-    from `template.json`; do not hand-edit** (see that folder's README.md).
+    from a former `template.json`; do not hand-edit** (see that folder's README.md).
   - `active-effects/active-effect-ffg.js` — `ActiveEffectFFG`, the customized
     Active Effects pipeline (suppression + apply overrides feed the dice pool).
   - `helpers/`, `apps/`, `config/`, `importer/` (OggDude/SWA import),
@@ -458,6 +458,20 @@ on purpose — they are not build output to be regenerated.
     by period on `flags.starwarsffg.talentUses`), `apps/vehicle-pilot.js` (the Character Pilot's
     vehicle mode; its Evasive Maneuvers / Stay on Target / Gained the Advantage statuses are read by
     `DiceHelpers.vehicleManeuvers`) and `apps/force-duel.js` (a duel kept on a GM chat card).
+    Since 6.0.23: `helpers/talent-text.js` + `helpers/text-talents.js` (talents, traits and gear nothing else automates, read
+    from their WORDING: tick boxes, "tt-..." entries, the Place Effect window, Use a Talent on This Roll, Spend Results. It never
+    reads a name listed in `config/ffg-automated-talents.js`: AUTOMATING ONE BY NAME MEANS ADDING IT THERE. Dice the character's
+    own copy already gives through a modifier are left out by `TextTalents.carried`; `carries` in gear-rules.js and
+    traits.js do the same. Keep it so: nothing may add dice a modifier already adds. A bought result's window opens on the
+    spender's client and is sent along as `request.placed`), `helpers/talent-upgrades.js` ("tu-...": Improved / Supreme
+    versions and talents with rules of their own; its header lists them; `involuntaryStrain` is what any strain a character did
+    not choose goes through), `helpers/gear-rules.js` ("gr-...": rule lines of items and attachments, by wording),
+    `helpers/traits.js` ("sp-...": species and adversary abilities, by wording), `helpers/substances.js` +
+    `config/ffg-substances.js` (poisons and drugs), `helpers/immunities.js` (`immune(actor, "poison" | "breath" | "vacuum" | "water")`),
+    `helpers/scene-conditions.js` (gravity and concealment, scene flag `conditions`), `helpers/crew-actions.js` (crew actions, barrages,
+    droid brains, chases, jumps, Tables 7-6 / 7-7; markers "talent-crew-..." on the vehicle), `helpers/ship-defense.js` (defense
+    zones), `helpers/opposed-check.js`, `helpers/competitive-check.js` (card flag `contestCard`; each roll carries `contest`)
+    and `helpers/attachment-fit.js` (what an attachment is made for, flag `fits`; asks, never refuses).
     They share `helpers/status-effects.js` (stacking "next check" statuses,
     statuses with a lifetime, and the stacking Upgrade Incoming Attacks statuses
     that `DiceHelpers.getDefenseUpgrades` reads off an attack's targets) and `helpers/combat-turns.js` (whose turn it is,
@@ -474,9 +488,9 @@ on purpose — they are not build output to be regenerated.
   read-only; do not edit or "clean up" — Foundry loads these paths verbatim.
 - `styles/` — compiled CSS checked in as-is (no SCSS sources in this tree).
 - `tools/datamodel-prune-scan.js` — read-only diagnostic (`scanDataModelPruning()`).
-- `lang/` — localization JSON.
-- `template.json` — schema-only type lists (field defs now live in DataModels).
-  `template.full.json.bak` is the preserved pre-migration template for rollback.
+- `lang/en.json` — localization. English only (the table's decision, 6.0.23): do not add other languages.
+- Document types are listed in `system.json` (`documentTypes`); `template.json` is gone since 6.0.23. A new subtype
+  goes there and into the DataModels.
 
 ## Editing conventions
 
@@ -516,9 +530,8 @@ npx eslint modules
   before trusting a schema change. Sheet-only UI state belongs on the sheet
   instance, not in `system.*`: tree edit mode lived at `system.isEditing`, was
   pruned on every save, and the pencil silently stopped working (fixed in 5.0.5).
-- **DataModels are generated, not hand-written.** Regenerate from `template.json`
-  rather than editing `datamodels/*.js` directly, or the schema and the historical
-  data shapes drift apart.
+- **DataModels were generated, not hand-written**, from a `template.json` that no longer exists. Do not edit
+  `datamodels/*.js` without the user's word: a field dropped there is pruned from every world. New stored values go in flags.
 - **Active Effects → dice pool.** Modifier math must account for AE modifiers
   (e.g. characteristic-based weapon damage, suppression of gear effects). Changes
   to `ActiveEffectFFG` ripple into damage, dice pools, and derived stats — test
@@ -639,9 +652,8 @@ npx eslint modules
   up by it; `data-source` is the item.
 - **V14 stores an ActiveEffect's changes at `_source.system.changes`**, and puts a
   non-enumerable getter `_source.changes` on top that returns the same array with
-  no warning. So `_source.changes` reads work, but
-  `Object.keys(effect._source)` does not list `changes` on V14 - do not take that
-  as "missing". Offline LevelDB scans see only `system.changes`.
+  no warning, which V16 drops: read `effect._source.system?.changes`.
+  Offline LevelDB scans see only `system.changes` as well.
 - **An import without Delete Existing updates entries in place, and updates
   merge.** A key the new data lacks would survive, so `addImportItemToCompendium`
   marks every such key deleted (`markRemovedKeys`, helpers/update-operators.js)

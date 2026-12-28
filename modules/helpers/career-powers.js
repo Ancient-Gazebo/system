@@ -30,7 +30,7 @@
 import ItemHelpers from "./item-helpers.js";
 import TalentTree from "./talent-tree.js";
 import { xpLogSpend } from "./actor-helpers.js";
-import { AE_MODES } from "../config/ffg-active-effect-modes.js";
+import { AE_TYPES } from "../config/ffg-active-effect-types.js";
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
 import { escapeHTML } from "./html.js";
 
@@ -512,7 +512,7 @@ export default class CareerPowers {
     await specialization.createEmbeddedDocuments("ActiveEffect", [{
       name: t("RatingEffect"),
       img: specialization.img,
-      changes: [{ key: "system.stats.forcePool.max", mode: AE_MODES.ADD, value: 1 }],
+      changes: [{ key: "system.stats.forcePool.max", type: AE_TYPES.ADD, value: 1 }],
       flags: { [SCOPE]: { [RATING_FLAG]: true } },
     }]);
     ui.notifications.info(t("RatingGained", { actor: actor.name, source: specialization.name }));

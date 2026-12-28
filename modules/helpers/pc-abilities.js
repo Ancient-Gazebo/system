@@ -32,6 +32,7 @@ import { activeCombat, currentCombatant } from "./combat-turns.js";
 import { STATUS, findStatusEffect } from "./status-effects.js";
 import { DicePoolFFG } from "../dice/pool.js";
 import { escapeHTML } from "./html.js";
+import { involuntaryStrain } from "./talent-upgrades.js";
 
 const { DialogV2 } = foundry.applications.api;
 
@@ -458,7 +459,11 @@ export default class PcAbilities {
     const guard = this.enabled ? marker(targetActor, MARK.bodyGuard)?.flags?.starwarsffg?.guard : null;
     const actor = guard ? fromUuidSync(guard, { strict: false }) : null;
     const resolved = actor?.documentName === "Token" ? actor.actor : actor;
-    return resolved && has(resolved, "boss") ? resolved : null;
+    if (resolved && has(resolved, "boss")) return resolved;
+    // Circle of Protection: an engaged ally's own Block or Deflect (helpers/talent-upgrades.js)
+    const own = tokenOf(targetActor);
+    if (!own) return null;
+    return tokensNear(own, { side: "ally", band: "engaged" }).map((token) => token.actor).find((ally) => talentRanks(ally, "Circle of Protection") > 0 && (talentRanks(ally, "Block") > 0 || talentRanks(ally, "Deflect") > 0)) ?? null;
   }
 
   /** Damage from a swung body lands on it too. @returns {Promise<?string>} a line for the damage card */
@@ -906,7 +911,7 @@ export default class PcAbilities {
     switch (String(flag.key).replace(/^ua-/, "")) {
       case "mother": {
         if (!target?.actor) return null;
-        const count = 1 + success;
+        const count = involuntaryStrain(target.actor, 1 + success).amount;
         const track = await chargeStrain(target.actor, count);
         return { lines: [t(track === "wounds" ? "Done.MotherWounds" : "Done.Mother", { name: target.name, count })] };
       }

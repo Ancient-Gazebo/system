@@ -359,8 +359,16 @@ export default class TalentChecks {
         ffg.despair = (Math.trunc(Number(ffg.despair)) || 0) + count;
         net("failure", "success", count);
       }
-      const symbol = { Advantage: "[AD]", Triumph: "[TR]", Despair: "[DE]" }[type];
+      if (type === "Success") net("success", "failure", count);
+      const symbol = { Success: "[SU]", Advantage: "[AD]", Triumph: "[TR]", Despair: "[DE]" }[type];
       added.push({ type, symbol, value: count, negative: false, source: "talent", postRoll: true });
+    };
+
+    /** A triumph or despair whose success or failure was counted already. */
+    const addBare = (type) => {
+      const field = type.toLowerCase();
+      ffg[field] = (Math.trunc(Number(ffg[field])) || 0) + 1;
+      added.push({ type, symbol: { Triumph: "[TR]", Despair: "[DE]" }[type], value: 1, negative: false, source: "talent", postRoll: true });
     };
 
     // the dice the check was rolled against, for Raise the Stakes' "final difficulty"
@@ -387,6 +395,15 @@ export default class TalentChecks {
       } else if (choice.after === "showboat") {
         add(success ? "Triumph" : "Despair", 1);
         lines.push(t(success ? "Done.ShowboatTriumph" : "Done.ShowboatDespair"));
+      } else if (choice.after === "doubleOrNothing") {
+        // helpers/talent-upgrades.js: level 1 the successes too, 2 everything, 3 triumph and despair without the successes
+        const level = Math.trunc(Number(choice.data?.level)) || 0;
+        const doubled = { Advantage: ffg.advantage, ...([1, 2].includes(level) ? { Success: ffg.success } : {}), ...(level >= 2 ? { Triumph: ffg.triumph, Despair: ffg.despair } : {}) };
+        // the triumphs' and despairs' own successes and failures are not doubled twice
+        if (doubled.Success) add("Success", Math.max(0, Math.trunc(Number(ffg.success)) || 0));
+        add("Advantage", Math.max(0, Math.trunc(Number(doubled.Advantage)) || 0));
+        for (const type of ["Triumph", "Despair"]) for (let left = Math.trunc(Number(doubled[type])) || 0; left > 0; left--) addBare(type);
+        if (added.length) lines.push(game.i18n.localize("SWFFG.TalentUpgrades.Done.doubled"));
       } else if (choice.after === "devilMayCare") {
         // helpers/talent-swashbuckler.js
         const count = Math.max(0, Math.trunc(Number(choice.data?.count)) || 0);

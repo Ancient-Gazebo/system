@@ -36,6 +36,22 @@
     </label>
   </section>
 
+  <section class="ffg-rr-section ffg-rr-fields">
+    <label data-tooltip="{{localize "SWFFG.OpposedCheck.RequestHint"}}">
+      <span>{{localize "SWFFG.OpposedCheck.Request"}}{{#if opponent}}: {{opponent}}{{/if}}</span>
+      <select name="opposed" {{#unless opponent}}disabled{{/unless}}>
+        <option value="">{{#if opponent}}{{localize "SWFFG.OpposedCheck.Set"}}{{else}}{{localize "SWFFG.OpposedCheck.PickTarget"}}{{/if}}</option>
+        {{#each opposing}}
+        <option value="{{this.key}}" {{#if this.selected}}selected{{/if}}>{{this.label}}</option>
+        {{/each}}
+      </select>
+    </label>
+    <label data-tooltip="{{localize "SWFFG.CompetitiveCheck.RequestHint"}}">
+      <span>{{localize "SWFFG.CompetitiveCheck.Request"}}</span>
+      <input type="checkbox" name="competitive" {{#if state.competitive}}checked{{/if}} />
+    </label>
+  </section>
+
   <section class="ffg-rr-section ffg-rr-dice">
     <div class="ffg-rr-difficulty">
       <span class="ffg-rr-field-label">{{localize "SWFFG.RollRequest.Fields.difficulty"}}</span>

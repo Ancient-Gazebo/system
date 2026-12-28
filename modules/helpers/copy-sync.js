@@ -1284,7 +1284,7 @@ async function syncEffects(item, removedKeys, qualityPlan, source, rewrittenKeys
   // reconcileAttributeEffects never rewrites an effect that has changes: empty the ones whose modifier
   // changed under the same key, and it rebuilds them from the new modifier (keeping their on/off state).
   const emptied = item.effects
-    .filter((effect) => rewrittenKeys.has(effect.name) && (effect._source.changes ?? []).length)
+    .filter((effect) => rewrittenKeys.has(effect.name) && (effect._source.system?.changes ?? []).length)
     .map((effect) => ({ _id: effect.id, changes: [] }));
   if (emptied.length) await item.updateEmbeddedDocuments("ActiveEffect", emptied);
 
@@ -1312,7 +1312,7 @@ async function syncEffects(item, removedKeys, qualityPlan, source, rewrittenKeys
     for (const key of qualityPlan.creates) {
       if (item.effects.some((e) => e.name === key)) continue;
       const model = source?.effects?.find((e) => e.name === key);
-      const changes = foundry.utils.deepClone(model?._source?.changes ?? []);
+      const changes = foundry.utils.deepClone(model?._source.system?.changes ?? []);
       if (changes.length) toCreate.push({ name: key, img: item.img, changes, disabled: false });
     }
     if (toCreate.length) await item.createEmbeddedDocuments("ActiveEffect", toCreate);

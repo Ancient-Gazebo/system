@@ -1,5 +1,11 @@
 import ImportHelpers from "../../import-helpers.js";
 
+/** A data set's category as the system lists it ("Challenge" is its "Challenges"); one it does not list keeps its own name. */
+const motivationType = (name) => {
+  const types = CONFIG.FFG.characterCreator.motivationTypes;
+  return (types[name] ?? types[`${name}s`])?.value ?? name ?? "";
+};
+
 export default class Motivations {
   static getMetaData() {
     return {
@@ -33,7 +39,7 @@ export default class Motivations {
           item.Description = ImportHelpers.cleanDescription(item.Description);
 
           data.data = {
-            type: CONFIG.FFG.characterCreator.motivationTypes[item.Motivation].value,
+            type: motivationType(item.Motivation),
             description: item.Description,
             metadata: {
               tags: [
@@ -70,7 +76,3 @@ export default class Motivations {
     CONFIG.logger.debug(`Completed Oggdude Motivations Import`);
   }
 }
-
-const delay = (delayInMs) => {
-  return new Promise(resolve => setTimeout(resolve, delayInMs));
-};

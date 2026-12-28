@@ -55,6 +55,11 @@ import PcAbilities from "./pc-abilities.js";
 import TalentMystic from "./talent-mystic.js";
 import TalentMisc from "./talent-misc.js";
 import TalentVeterans from "./talent-veterans.js";
+import TalentUpgrades, { involuntaryStrain } from "./talent-upgrades.js";
+import Substances from "./substances.js";
+import CrewActions from "./crew-actions.js";
+import SceneConditions from "./scene-conditions.js";
+import TextTalents from "./text-talents.js";
 import ForceEffects from "./force-effects.js";
 import ForceTalents from "./force-talents.js";
 import SignatureRules from "./signature-rules.js";
@@ -230,7 +235,7 @@ export async function askChoices({ title, hint = "", choices, max = Infinity, ex
         const form = button.form;
         const values = [...form.querySelectorAll("input[name=choice]:checked")].map((input) => input.value);
         const fields = {};
-        for (const element of form.elements) if (element.name && element.name !== "choice") fields[element.name] = element.value;
+        for (const element of form.elements) if (element.name && element.name !== "choice") fields[element.name] = element.type === "checkbox" ? (element.checked ? element.value : "") : element.value;
         return { values, form: fields };
       },
     },
@@ -291,6 +296,9 @@ export default class TalentCombat {
       const out = this._blankExtras(actor, targets);
       const weapon = item?.type === "weapon" ? item : null;
 
+      // a ship weapon fired from the vehicle's own sheet, with no crew registered (helpers/crew-actions.js)
+      if (item?.type === "shipweapon") CrewActions.lay(item.actor, "gunnery", out, item);
+
       const kind = weapon ? skillKind(weapon.system?.skill?.value ?? weapon.system?.skill) : null;
       const skill = normalize(weapon ? weapon.system?.skill?.value ?? weapon.system?.skill : skillKey);
       if (this.enabled) {
@@ -309,10 +317,17 @@ export default class TalentCombat {
         TalentMisc.situation(actor, weapon, kind, targets, skill, out);
         // Encouraging Words, Clanker Killer (Improved) (helpers/talent-veterans.js)
         TalentVeterans.situation(actor, weapon, kind, targets, skill, out);
+        TalentUpgrades.situation(actor, weapon ?? item, kind, targets, skill, out);
         ForceTalents.situation(actor, weapon, skill, out);
+        // effects placed from a talent's text (helpers/text-talents.js)
+        TextTalents.situation(actor, targets, skill, out);
       }
       // what Force powers and committed dice have put on those involved (helpers/force-effects.js)
       ForceEffects.situation(actor, weapon, kind, targets, skill, out);
+      // the scene's gravity and concealment (helpers/scene-conditions.js)
+      SceneConditions.situation(actor, weapon, skill, out);
+      // drugs that make somebody easier to talk round, or steady the hand (helpers/substances.js)
+      Substances.situation(actor, weapon, kind, targets, skill, out);
       // signature abilities' duels and Unmatched Vigilance (helpers/signature-rules.js)
       if (this.enabled) SignatureRules.situation(actor, weapon, targets, out);
 
@@ -370,6 +385,13 @@ export default class TalentCombat {
       CONFIG.logger?.warn?.("Talent Automation: could not read the abilities around a ship weapon", err);
       return null;
     }
+  }
+
+  /** What the crew's actions and the vehicle's Next Check statuses add to a check made aboard it. */
+  static crewExtras(roller, vehicle, kind, weapon = null, extras = null) {
+    const out = extras ?? this._blankExtras(roller ?? vehicle, []);
+    CrewActions.lay(vehicle, kind, out, weapon);
+    return out.lines.length || out.warnings.length ? out : null;
   }
 
   /** The targets' defensive talents, and the attacker's markers against them. */
@@ -477,6 +499,12 @@ export default class TalentCombat {
     TalentAttacks.passives(actor, weapon, targets, out);
   }
 
+  /** The targets that turn a social check around, for Spend Results (Nobody's Fool (Improved)). */
+  static foolFlags(app) {
+    const uuids = app?.talentCombat?.fools ?? [];
+    return uuids.length ? { nobodysFool: uuids } : {};
+  }
+
   /** Social checks: Nobody's Fool on the targets, the roller's Know Their Weakness. */
   static _social(actor, skill, targets, out) {
     if (NOBODYS_FOOL.includes(skill)) {
@@ -484,6 +512,7 @@ export default class TalentCombat {
       for (const target of targets) {
         const ranks = talentRanks(target.actor, "Nobody's Fool");
         if (ranks > (best?.ranks ?? 0)) best = { ranks, name: target.name };
+        if (ranks && talentRanks(target.actor, "Nobody's Fool (Improved)") > 0) (out.fools ??= []).push(target.actor.uuid);
       }
       if (best) {
         out.upgradeDifficulty += best.ranks;
@@ -586,7 +615,7 @@ export default class TalentCombat {
   /** Extra message flags: Finish the Fight (Improved)'s Critical bonus, for Apply Crit. */
   static messageFlags(app) {
     const crit = app?.talentCombat?.finishTheFight?.crit ?? 0;
-    return { ...(crit ? { finishTheFight: { crit } } : {}), ...TalentMystic.messageFlags(app), ...TalentMisc.messageFlags(app), ...TalentVeterans.messageFlags(app) };
+    return { ...(crit ? { finishTheFight: { crit } } : {}), ...this.foolFlags(app), ...TalentMystic.messageFlags(app), ...TalentMisc.messageFlags(app), ...TalentVeterans.messageFlags(app) };
   }
 
   /** Apply Crit: the bonus the attack carries (Finish the Fight (Improved)). */
@@ -625,6 +654,7 @@ export default class TalentCombat {
         lines.push(t("Done.TacticalDodge", { name: dodge.name, attacker: attacker.name, count: dodge.count }));
       }
     }
+    await CrewActions.afterRoll(extras);
     for (const entry of extras.consumeTargets ?? []) {
       const target = await fromUuid(entry.actorUuid).catch(() => null);
       if (target) await applyToTargetActor(target, { type: "remove-marker", key: entry.key });
@@ -637,8 +667,9 @@ export default class TalentCombat {
       for (const uuid of extras.targets ?? []) {
         const token = await fromUuid(uuid).catch(() => null);
         if (!token?.actor) continue;
-        const track = await chargeStrain(token.actor, extras.lowBlow);
-        if (track) lines.push(t("Done.LowBlow", { name: token.name, count: extras.lowBlow }));
+        const suffered = involuntaryStrain(token.actor, extras.lowBlow).amount;
+        const track = await chargeStrain(token.actor, suffered);
+        if (track) lines.push(t("Done.LowBlow", { name: token.name, count: suffered }));
       }
     }
 
@@ -866,20 +897,23 @@ export default class TalentCombat {
           title: "Body Guard",
           hint: t("Ask.BodyGuard"),
           choices: allies.map((token, index) => ({ value: token.document.uuid, label: token.name, checked: index === 0 })),
-          one: true,
+          // Supreme: any number of them, up to the ranks in Resilience
+          ...(TalentUpgrades.guardLimit(actor) > 1 ? { max: TalentUpgrades.guardLimit(actor) } : { one: true }),
           extra: `<div class="form-group"><label>${escapeHTML(t("Ask.Strain", { max }))}</label><input type="number" name="count" min="1" max="${max}" value="${max}" /></div>`,
         });
-        const ally = picked?.values?.length ? allies.find((token) => token.document.uuid === picked.values[0]) : null;
+        const guarded = allies.filter((token) => picked?.values?.includes(token.document.uuid));
+        const ally = guarded[0] ?? null;
         const count = Math.clamp(Math.trunc(Number(picked?.form?.count) || 0), 0, max);
         if (!ally || !count) return;
         if (!(await spendManeuver())) return;
         const track = await chargeStrain(actor, count);
-        await applyToTargetActor(ally.actor, {
+        const takes = await TalentUpgrades.takesAttacks(actor, ally);
+        for (const token of guarded) await applyToTargetActor(token.actor, {
           type: "status",
-          status: { key: MARK.bodyGuard, name: t("Marker.BodyGuard", { name: actor.name, count }), img: IMG.bodyGuard, untilNextTurnStart: true, turnOf: actor.uuid, flags: { incomingUpgrades: count, guard: actor.uuid, guardName: actor.name, ...PcAbilities.guardFlags(actor, ally.actor), ...outOfCombatLifetime() } },
+          status: { key: MARK.bodyGuard, name: t("Marker.BodyGuard", { name: actor.name, count }), img: IMG.bodyGuard, untilNextTurnStart: true, turnOf: actor.uuid, flags: { incomingUpgrades: count, guard: actor.uuid, guardName: actor.name, ...PcAbilities.guardFlags(actor, token.actor), ...(token === ally ? takes.flags : {}), ...outOfCombatLifetime() } },
         });
         await stampUse(actor, "Body Guard", "round");
-        return postLines([t(track === "wounds" ? "Done.BodyGuardWounds" : "Done.BodyGuard", { name: actor.name, ally: ally.name, count })], { speaker: ChatMessage.getSpeaker({ actor }), icon: "fa-solid fa-user-shield" });
+        return postLines([t(track === "wounds" ? "Done.BodyGuardWounds" : "Done.BodyGuard", { name: actor.name, ally: guarded.map((token) => token.name).join(", "), count }), ...takes.lines], { speaker: ChatMessage.getSpeaker({ actor }), icon: "fa-solid fa-user-shield" });
       }
       case "preciseAim": {
         if (!(await mayUse(actor, "Precise Aim", "round"))) return;

@@ -40,9 +40,6 @@ export default class EffectHelpers {
 
     // Update each change from this effect
     effect.changes.forEach((change, index) => {
-      // The template shows `mode`; a change's kind is its string `type`.
-      change.mode = change.type;
-
       // LStrip 'system.' for shorter keys
       if (change.key.startsWith("system.")) {
         change.key = change.key.substring(7);

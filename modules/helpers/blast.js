@@ -30,6 +30,7 @@ import Ramming from "./ramming.js";
 import { escapeHTML } from "./html.js";
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
 import TalentAutomation from "./talent-automation.js";
+import { blastDefence } from "./gear-rules.js";
 import ForceEffects from "./force-effects.js";
 import BlockPrompt from "./block-prompt.js";
 import TalentMisc from "./talent-misc.js";
@@ -232,12 +233,19 @@ export default class Blast {
     for (const row of rows) row.out = deckOut.includes(row.token.uuid);
     // Protect, and what committed dice take off every hit (helpers/force-effects.js)
     for (const row of rows) Object.assign(row, { protect: ForceEffects.protections(row.actor)[0] ?? null, reduction: ForceEffects.reduction(row.actor) });
+    // a flak vest, soak against ion ... (helpers/gear-rules.js)
+    for (const row of rows) {
+      const gear = blastDefence(row.actor, itemData, this._track(row.actor, itemData).path.includes("strain"));
+      row.soak += gear.soak;
+      row.reduction += gear.less;
+      row.gear = gear.names;
+    }
     const personal = scaleProfile(itemData, false);
     const applied = message.flags?.starwarsffg?.blastApplied?.[weapon];
 
     const rowHtml = rows
       .map((row, index) => {
-        const tags = [row.original ? t("Original") : "", row.engaged ? (row.band === "short" ? game.i18n.localize("SWFFG.TalentAttacks.Blast.InShort") : t("Engaged")) : "", !row.original && !row.engaged ? t("Targeted") : "", row.attacker ? t("Attacker") : "", row.out ? "Hit The Deck" : ""].filter(Boolean).join(", ");
+        const tags = [row.original ? t("Original") : "", row.engaged ? (row.band === "short" ? game.i18n.localize("SWFFG.TalentAttacks.Blast.InShort") : t("Engaged")) : "", !row.original && !row.engaged ? t("Targeted") : "", row.attacker ? t("Attacker") : "", row.out ? "Hit The Deck" : "", ...row.gear].filter(Boolean).join(", ");
         const count = row.group
           ? `<input type="number" name="count-${index}" value="${row.count}" min="0" style="width:3.5em;" title="${escapeHTML(t("CountHint"))}" />`
           : "";

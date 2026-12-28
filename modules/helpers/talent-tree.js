@@ -30,11 +30,6 @@ export default class TalentTree {
     return value === true || value === "true";
   }
 
-  /** The collection key ("talents" for specializations, "upgrades" for everything else). */
-  static collectionKey(type) {
-    return type === "specialization" ? "talents" : "upgrades";
-  }
-
   /** Width (in columns) of the node at the given key. */
   static _size(nodes, key, type) {
     // Specialization talents are always a single column. Force power and signature ability
@@ -184,10 +179,5 @@ export default class TalentTree {
       .filter((i) => !reached.has(i))
       .map((i) => TalentTree._key(prefix, i));
     return { orphaned: orphans.length > 0, orphans };
-  }
-
-  /** Convenience wrapper: true if the refund is safe (won't orphan anything). */
-  static canRefund(nodes, refundKey, type) {
-    return !TalentTree.refundImpact(nodes, refundKey, type).orphaned;
   }
 }

@@ -35,8 +35,9 @@ import { charOf, mark, rankOf, recover, skillChanges, skillKeyOf } from "./talen
 import { applyToTargetActor } from "./gm-bridge.js";
 import { STATUS, findStatusEffect, strainTrack } from "./status-effects.js";
 import { activeCombat, currentCombatant, turnKey } from "./combat-turns.js";
-import { AE_MODES } from "../config/ffg-active-effect-modes.js";
+import { AE_TYPES } from "../config/ffg-active-effect-types.js";
 import { escapeHTML } from "./html.js";
+import TalentUpgrades from "./talent-upgrades.js";
 
 const { DialogV2 } = foundry.applications.api;
 
@@ -81,7 +82,7 @@ const CHARACTERISTICS = ["Brawn", "Agility", "Intellect", "Cunning", "Willpower"
 const HANDLED = ["face", "ancients", "root", "drain", "synth", "edge", "bounty", "missed", "emitter", "emitterOff", "aura", "uplink"];
 
 const t = (key, data) => (data ? game.i18n.format(`SWFFG.UniqueAbilities.${key}`, data) : game.i18n.localize(`SWFFG.UniqueAbilities.${key}`));
-const add = (key, value) => ({ key, mode: AE_MODES.ADD, value: String(value) });
+const add = (key, value) => ({ key, type: AE_TYPES.ADD, value: String(value) });
 const sessionId = () => DestinySession.state().session ?? "first";
 const companion = (actor, which) => (actor?.items ?? []).find((item) => item.type === "ability" && COMPANION[which].test(item.name)) ?? null;
 const roundKey = () => {
@@ -335,7 +336,7 @@ export default class PcForms {
         if (!piloting) return ui.notifications.warn(game.i18n.format("SWFFG.TalentActions.Errors.NoSkill", { skill: "Piloting: Planetary" }));
         if (!(await spendManeuver())) return;
         if (on) await applyToTargetActor(actor, { type: "remove-marker", key: FMARK.uplink });
-        else await mark(actor, { key: FMARK.uplink, name: "Vehicle Uplink", img: "icons/svg/circle.svg", changes: [{ key: `system.skills.${piloting}.characteristic`, mode: AE_MODES.OVERRIDE, value: "Intellect" }] });
+        else await mark(actor, { key: FMARK.uplink, name: "Vehicle Uplink", img: "icons/svg/circle.svg", changes: [{ key: `system.skills.${piloting}.characteristic`, type: AE_TYPES.OVERRIDE, value: "Intellect" }] });
         return say(t(on ? "Done.UplinkOff" : "Done.Uplink", { name: actor.name }), "fa-solid fa-plug");
       }
     }
@@ -678,6 +679,8 @@ export default class PcForms {
       if (hasAbility(actor, ...ABILITY.bounty) && actor.flags?.starwarsffg?.naturesBounty !== current) rows.push({ reaction: "ua-bounty", actorUuid: actor.uuid, label: t("Card.Bounty", { name: actor.name, count: FRUITS }) });
       if (hasAbility(actor, ...ABILITY.blood) && hasAbility(actor, ...ABILITY.sickness) && ![previous, current].includes(actor.flags?.starwarsffg?.bloodDrug?.session)) rows.push({ reaction: "ua-missed", actorUuid: actor.uuid, label: t("Card.Missed", { name: actor.name }) });
     }
+    // Sound Investments (helpers/talent-upgrades.js)
+    rows.push(...TalentUpgrades.sessionRows(current));
     if (!rows.length) return;
     const { postReactions } = await import("./talent-reactions.js");
     await postReactions(rows, { speaker: { alias: t("NewSession") }, intro: t("Card.Session") });

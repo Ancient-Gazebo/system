@@ -19,6 +19,7 @@ import EffectHelpers from "../helpers/effects.js";
 import TalentOrganization from "../helpers/talent-organization.js";
 import LongRecovery from "../helpers/long-recovery.js";
 import MedicalItems from "../helpers/medical-items.js";
+import Substances from "../helpers/substances.js";
 import GearOrganization from "../helpers/gear-organization.js";
 import WeaponOrganization from "../helpers/weapon-organization.js";
 import AbilityOrganization from "../helpers/ability-organization.js";
@@ -29,7 +30,6 @@ import Medicine from "../helpers/medicine.js";
 import AttackModifiers from "../helpers/attack-modifiers.js";
 import TalentCombat from "../helpers/talent-combat.js";
 import {
-  change_role,
   deregister_crew,
   build_crew_roll,
   updateRoles,
@@ -48,7 +48,7 @@ import {
 import { FFGActorSheet } from "../apps/ffg-actor-sheet.js";
 import ImprovisedDetonation, { talentTier } from "../apps/improvised-detonation.js";
 import {itemPillHover} from "../swffg-main.js";
-import { AE_MODES } from "../config/ffg-active-effect-modes.js";
+import { AE_TYPES } from "../config/ffg-active-effect-types.js";
 
 import { GuardedDialogV2 as DialogV2 } from "../helpers/dialog-helpers.js";
 import { toggleSuppressed } from "../helpers/crit-automation.js";
@@ -61,6 +61,7 @@ import { skillKeyIn } from "../helpers/skill-keys.js";
 import CareerPowers from "../helpers/career-powers.js";
 import ForcePowers from "../helpers/force-powers.js";
 import TalentCards from "../helpers/talent-cards.js";
+import Traits from "../helpers/traits.js";
 import SignatureAbilities from "../helpers/signature-abilities.js";
 
 export class ActorSheetFFG extends FFGActorSheet {
@@ -394,17 +395,9 @@ export class ActorSheetFFG extends FFGActorSheet {
   async calcPurchasePrice(itemData) {
     let cost = 0;
     if (itemData.type === "specialization") {
-      // check if the specialization is in career
       const career = this.actor.items.find(i => i.type === "career");
       if (career) {
-        const inCareerSpecializations = Object.values(career?.system?.specializations) || [];
-        let inCareer = false;
-        for (const careerSpecialization of inCareerSpecializations) {
-          if (careerSpecialization.name === itemData.name) {
-            inCareer = true;
-            break;
-          }
-        }
+        // house rule: a specialization outside the career costs no more than one inside it
         const specializationCount = (this.actor.items.filter(i => i.type === "specialization") || []).length;
         cost = (specializationCount + 1) * 10;
         return cost;
@@ -621,6 +614,7 @@ export class ActorSheetFFG extends FFGActorSheet {
             }
           }
         }
+        break;
       default:
     }
 
@@ -1331,6 +1325,12 @@ export class ActorSheetFFG extends FFGActorSheet {
           healed = Math.max(0, Number(roll.total) || 0);
           detail = game.i18n.format("SWFFG.RestWounds.DetailRoll", { ranks });
           await roll.toMessage({ speaker: rollSpeaker(actor, this.token), flavor: game.i18n.format("SWFFG.RestWounds.Flavor", { ranks }) });
+        }
+        // Wound Regeneration, Symbiotic Resilience (helpers/traits.js)
+        const more = Traits.restBonus(actor);
+        if (more && healed) {
+          healed += more;
+          detail = `${detail} ${game.i18n.format("SWFFG.Traits.Done.rest", { count: more })}`;
         }
         const before = Math.max(0, Number(actor.system.stats.wounds?.value) || 0);
         const after = Math.max(0, before - healed);
@@ -2189,9 +2189,8 @@ export class ActorSheetFFG extends FFGActorSheet {
     html.find(".cybernetics-cap.increase").on("click", async (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
-      const current = parseInt(this.actor.getFlag("starwarsffg", "config.cyberneticsCapAdjustment"), 10);
-      const adjustment = Number.isFinite(current) ? current : 0;
-      await this.actor.setFlag("starwarsffg", "config.cyberneticsCapAdjustment", adjustment + 1);
+      // from what is shown: until the first click that is what the species and talents give
+      await this.actor.setFlag("starwarsffg", "config.cyberneticsCapAdjustment", (this.actor.system?.stats?.cybernetics?.adjustment ?? 0) + 1);
     });
 
     html.find(".cybernetics-cap.decrease").on("click", async (ev) => {
@@ -2199,9 +2198,7 @@ export class ActorSheetFFG extends FFGActorSheet {
       ev.stopPropagation();
       // don't let the effective cap drop below zero
       if ((this.actor.system?.stats?.cybernetics?.max ?? 0) <= 0) return;
-      const current = parseInt(this.actor.getFlag("starwarsffg", "config.cyberneticsCapAdjustment"), 10);
-      const adjustment = Number.isFinite(current) ? current : 0;
-      await this.actor.setFlag("starwarsffg", "config.cyberneticsCapAdjustment", adjustment - 1);
+      await this.actor.setFlag("starwarsffg", "config.cyberneticsCapAdjustment", (this.actor.system?.stats?.cybernetics?.adjustment ?? 0) - 1);
     });
 
     // Languages (Basic Information tab): click the title to post all known languages to chat.
@@ -2348,6 +2345,24 @@ export class ActorSheetFFG extends FFGActorSheet {
 
         await MedicalItems.useItem(this.actor, this.actor.items.get($(event.currentTarget).parents(".item").data("itemId")));
       });
+
+    // a flask on the rows of poisons and drugs (helpers/substances.js)
+    if (Substances.enabled && this.actor.isOwner) {
+      html.find("li.item[data-item-id]").each((_index, row) => {
+        const item = this.actor.items.get(row.dataset.itemId);
+        const controls = row.querySelector(".gear-col-actions");
+        if (item?.type !== "gear" || !controls || !Substances.profile(item)) return;
+        const button = document.createElement("a");
+        button.className = "item-control item-substance";
+        button.dataset.tooltip = game.i18n.localize("SWFFG.Substances.Use");
+        button.innerHTML = `<i class="fas fa-flask"></i>`;
+        button.addEventListener("click", (event) => {
+          event.stopPropagation();
+          Substances.use(this.actor, item);
+        });
+        controls.prepend(button);
+      });
+    }
 
     // Roll crew
     html.find(".roll-button-crew").children().on("click", async (event) => {
@@ -2679,7 +2694,6 @@ export class ActorSheetFFG extends FFGActorSheet {
 
     html.find(".add-duty").on("click", async (event) => {
       event.preventDefault();
-      const a = event.currentTarget;
       const form = this.form;
 
       const nk = foundry.utils.randomID();
@@ -2727,9 +2741,10 @@ export class ActorSheetFFG extends FFGActorSheet {
    * @param weapon - weapon item
    * @param weaponSkill - skill used by the weapon
    * @param selectedGunner - the crew member rolling the weapon (from the crew, not the actual actor)
+   * @param options - `messageFlags` for the card (a barrage), or `brain`: a droid brain's ranks, firing with no gunner (helpers/crew-actions.js)
    * @returns {Promise<void>}
    */
-  async vehicleCrewGunneryRoll(weapon, weaponSkill, selectedGunner) {
+  async vehicleCrewGunneryRoll(weapon, weaponSkill, selectedGunner, { messageFlags = undefined, brain = 0 } = {}) {
     // Weapon damage condition (status): a too-damaged weapon (Major) blocks the roll, while
     // Minor/Moderate add Setback/Difficulty. Mirrors the personal-weapon path in
     // DiceHelpers.rollSkill/rollItem; the gunner's pool is assembled separately below, so the
@@ -2741,7 +2756,7 @@ export class ActorSheetFFG extends FFGActorSheet {
     // the silhouettes set the difficulty when a target is set (helpers/attack-modifiers.js); else Average
     const silhouettes = AttackModifiers.ship(ship);
     const starting_pool = {'difficulty': silhouettes?.difficulty ?? 2};
-    const crewSheet = game.actors.get(selectedGunner.actor_id)?.sheet;
+    const crewSheet = game.actors.get(selectedGunner.actor_id)?.sheet ?? this;
     // create chat card data
     const card_data = {
       "crew": {
@@ -2752,14 +2767,17 @@ export class ActorSheetFFG extends FFGActorSheet {
       }
     }
     // signature abilities on the gunner, the ships and the targets (helpers/signature-rules.js)
-    const extras = TalentCombat.gunnery(game.actors.get(selectedGunner.actor_id), weapon, weaponSkill);
+    const gunner = game.actors.get(selectedGunner.actor_id);
+    // ...and the crew's actions, a foe's barrage, the ship's Next Check statuses (helpers/crew-actions.js)
+    const extras = TalentCombat.crewExtras(gunner, ship, "gunnery", weapon, TalentCombat.gunnery(gunner, weapon, weaponSkill));
     // built again when other ammo is picked in the roll dialog (integrations/special-ammo.js)
     const buildPool = async () => {
       // create the starting pool
       let pool = new DicePoolFFG({ ...starting_pool, minDifficulty: AttackMinimum.forAttack(DiceHelpers.attackKind({ value: weaponSkill }, weapon), ship) });
       // update the pool with actor data
       // the weapon is passed so a stored skill/characteristic override on it is honoured
-      pool = get_dice_pool(selectedGunner.actor_id, weaponSkill, pool, weapon, ship);
+      if (brain) pool.ability += brain;
+      else pool = get_dice_pool(selectedGunner.actor_id, weaponSkill, pool, weapon, ship);
       // generic dice/roll/result modifiers carried by the weapon and its attachments
       pool = await DiceHelpers.getModifiers(pool, weapon);
       // skill-targeted modifiers on the weapon and its attachments (e.g. a targeting array installed on
@@ -2810,7 +2828,7 @@ export class ActorSheetFFG extends FFGActorSheet {
       foundry.utils.mergeObject(weapon, card_data),
       undefined,
       undefined,
-      { rangeNotice: AttackModifiers.mergeNotices(silhouettes, TalentCombat.notice(extras)), talentCombat: extras, ammoRebuild: buildPool }
+      { rangeNotice: AttackModifiers.mergeNotices(silhouettes, TalentCombat.notice(extras)), talentCombat: extras, ammoRebuild: buildPool, crewVehicle: ship, messageFlags }
     );
   }
 
@@ -3221,7 +3239,6 @@ export class ActorSheetFFG extends FFGActorSheet {
             default: true,
             callback: async (event, button, dialog) => {
             // V1 passed the dialog's jQuery content as this parameter; rebind it.
-            const that = $(dialog.element);
               if(!this.actor.verifyEditModeIsNotEnabled()) return;
 
               const id = await this._spendXp(`system.skills.${skill}.rank`, 1, cost);
@@ -3253,12 +3270,12 @@ export class ActorSheetFFG extends FFGActorSheet {
       changes: [
         {
           key: boughtPath,
-          mode: AE_MODES.ADD,
+          type: AE_TYPES.ADD,
           value: boughtValue,
         },
         {
           key: "system.experience.available",
-          mode: AE_MODES.ADD,
+          type: AE_TYPES.ADD,
           value: spentXP * -1,
         }
       ],
@@ -3269,17 +3286,17 @@ export class ActorSheetFFG extends FFGActorSheet {
     if (boughtPath === "system.characteristics.Brawn.value") {
       effects.changes.push({
         key: "system.stats.soak.value",
-        mode: AE_MODES.ADD,
+        type: AE_TYPES.ADD,
         value: boughtValue,
       });
       effects.changes.push({
         key: "system.stats.wounds.max",
-        mode: AE_MODES.ADD,
+        type: AE_TYPES.ADD,
         value: boughtValue,
       });
       effects.changes.push({
         key: "system.stats.encumbrance.max",
-        mode: AE_MODES.ADD,
+        type: AE_TYPES.ADD,
         value: boughtValue,
       });
     }
@@ -3288,7 +3305,7 @@ export class ActorSheetFFG extends FFGActorSheet {
     if (boughtPath === "system.characteristics.Willpower.value") {
       effects.changes.push({
         key: "system.stats.strain.max",
-        mode: AE_MODES.ADD,
+        type: AE_TYPES.ADD,
         value: boughtValue,
       });
     }
@@ -3324,7 +3341,6 @@ export class ActorSheetFFG extends FFGActorSheet {
             default: true,
             callback: async (event, button, dialog) => {
             // V1 passed the dialog's jQuery content as this parameter; rebind it.
-            const that = $(dialog.element);
                 if(!this.actor.verifyEditModeIsNotEnabled()) return;
 
                 // Read the effective (sheet-visible) XP BEFORE the purchase's Active
@@ -3866,21 +3882,6 @@ export class ActorSheetFFG extends FFGActorSheet {
     foundry.utils.setProperty(updateData, `system.skills.${skill}.useForInitiative`, useSkillForInitiative);
     this.object.update(updateData);
   }
-
-  /**
-   * Listen for click events on a filter control to modify the selected filter option.
-   * @param {MouseEvent} event    The originating left click event
-   * @private
-   */
-  async _onClickFilterControl(event) {
-    event.preventDefault();
-    const a = event.currentTarget;
-    const filters = this._filters.skills;
-    var filter = a.id;
-    $(a).prop("checked", true);
-    filters.filter = filter;
-    await this._onSubmit(event, { render: true });
-  }
   /* -------------------------------------------- */
 
   /** @override */
@@ -4218,14 +4219,14 @@ export class ActorSheetFFG extends FFGActorSheet {
     // that would end up with no changes is skipped entirely).
     const hasStrain = !!this.actor.system?.stats?.strain;
     const hasWounds = !!this.actor.system?.stats?.wounds;
-    const ADD = AE_MODES.ADD;
+    const ADD = AE_TYPES.ADD;
 
     const darkChanges = [];
-    if (hasStrain) darkChanges.push({ key: "system.stats.strain.max", mode: ADD, value: -2 });
-    if (hasWounds) darkChanges.push({ key: "system.stats.wounds.max", mode: ADD, value: 2 });
+    if (hasStrain) darkChanges.push({ key: "system.stats.strain.max", type: ADD, value: -2 });
+    if (hasWounds) darkChanges.push({ key: "system.stats.wounds.max", type: ADD, value: 2 });
 
     const lightChanges = [];
-    if (hasStrain) lightChanges.push({ key: "system.stats.strain.max", mode: ADD, value: 2 });
+    if (hasStrain) lightChanges.push({ key: "system.stats.strain.max", type: ADD, value: 2 });
 
     const definitions = {
       dark: {
@@ -4665,7 +4666,6 @@ export class ActorSheetFFG extends FFGActorSheet {
     // this is the current value of the characteristic (including Active Effects)
     const characteristicValue = this.actor.system.characteristics[characteristic].value;
     // this is the value without items that modify it
-    const characteristicWithoutAEs =  this.object.toObject().system.characteristics[characteristic].value;
 
     if (characteristicValue >= game.settings.get("starwarsffg", "maxAttribute")) {
       ui.notifications.warn(game.i18n.localize("SWFFG.Actors.Sheets.Purchase.Characteristic.Max"));
@@ -4690,7 +4690,6 @@ export class ActorSheetFFG extends FFGActorSheet {
             default: true,
             callback: async (event, button, dialog) => {
             // V1 passed the dialog's jQuery content as this parameter; rebind it.
-            const that = $(dialog.element);
               if(!this.actor.verifyEditModeIsNotEnabled()) return;
 
               const statusId = await this._spendXp(`system.characteristics.${characteristic}.value`, 1, cost);

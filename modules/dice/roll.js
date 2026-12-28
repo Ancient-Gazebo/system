@@ -1,7 +1,6 @@
-import PopoutEditor from "../popout-editor.js";
+import { messageModeOf } from "../helpers/message-mode.js";
 import { ForceDie } from "./dietype/ForceDie.js";
 import {migrateDataToSystem} from "../helpers/migration.js";
-import {ItemFFG} from "../items/item-ffg.js";
 import AttackBoosts from "../helpers/attack-boosts.js";
 import TwoWeapon from "../helpers/two-weapon.js";
 import WeaponQualities from "../helpers/weapon-qualities.js";
@@ -421,7 +420,7 @@ export class RollFFG extends Roll {
     // (publicroll/gmroll/blindroll/selfroll, mapped) or the configured default.
     let mMode = messageMode ?? messageData.messageMode;
     const legacy = rollMode ?? messageData.rollMode;
-    if (!mMode) mMode = legacy ? this.constructor._mapLegacyRollMode(legacy) : game.settings.get("core", "messageMode");
+    if (!mMode) mMode = messageModeOf(legacy);
     if (mMode) msg.applyMode(mMode);
 
     // Either create or return the data

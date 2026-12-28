@@ -7,12 +7,9 @@ This folder adds faithful Foundry DataModels for every Actor and Item subtype.
 - `item-models.js` — the 20 item models.
 - `index.js` — `FFG_ACTOR_DATAMODELS` / `FFG_ITEM_DATAMODELS` registration maps.
 
-All three were **generated** from `template.json`. Prefer regenerating over hand-editing so
-the schemas stay a field-for-field mirror of the historical shapes.
-
-Caveat: `template.json` is now schema-only (the per-type field definitions were removed), so a
-regeneration run can no longer reproduce this folder on its own. Fields added since then exist
-only here and would be lost by a naive regenerate — currently `system.equippable.carried` on
+All three were **generated** from a `template.json` that is gone since 6.0.23 (the document types are listed in
+`system.json`), so they cannot be regenerated: this folder is the only record of the schemas.
+Fields added after the generation — `system.equippable.carried` on
 armour, gear, shipattachment, shipweapon and weapon (2.1.34), `system.group` on vehicle
 (vehicle minion groups), and the extra career skill slots (4.0.22): career `careerSkills`
 runs `careerSkill0`-`careerSkill11` (was 0-7) and specialization `careerSkill0`-`careerSkill7`
@@ -22,7 +19,7 @@ declare is pruned from every document on its next save, so check this list befor
 
 The same applies to the **talent/upgrade tree defaults** (`treeNodes` in `item-models.js`):
 specialization `talents` (20 slots), forcepower `upgrades` (16) and signatureability `upgrades`
-(8) each seed their grid with empty slots via `initial`. The original `template.json` shipped
+(8) each seed their grid with empty slots via `initial`. The original template shipped
 those slots; the first generated models dropped them, which left newly created items with an
 empty `{}` tree and threw in `ItemSheetFFG.getData` before the sheet could render. Keep the
 `initial` factories on any regenerate. Note `SpeciesItemModel.talents` is a free-form map, not
@@ -54,7 +51,7 @@ for future saves; keys already pruned by a save are not recovered — hence: tes
 4. Run the OggDude/SWA importer for one item and one actor.
 5. Confirm the crafting module still creates items, and Active Effects targeting
    `system.attributes.*` / Mystic Alignment thresholds still apply.
-6. Watch the console at world load for any deprecation notice about template.json + dataModels.
+6. Watch the console at world load for deprecation notices about the DataModels.
 
 ## Pre-flight prune scan (read-only)
 `tools/datamodel-prune-scan.js` reports any stored keys the models would prune on next save.
@@ -64,9 +61,7 @@ scanDataModelPruning();
 ```
 A clean world reports zero prunable keys.
 
-## template.json is now schema-only (single source of truth)
-`template.json` carries only the type lists; all field definitions live in the
-DataModels. The importer's `ImportHelpers.getTemplate(type)` builds blank items
-from the registered model rather than reading template.json fields. The original
-full template is preserved as `template.full.json.bak` for reference / rollback
-(to revert: restore it over `template.json` and revert the `getTemplate` change).
+## template.json is gone (6.0.23)
+Foundry V16 drops it. The type lists live in `system.json` (`documentTypes`), all field definitions live here, and code
+that needs a type's defaults reads them from the registered model. The original full template is kept as
+`template.full.json.bak`, for reference only.

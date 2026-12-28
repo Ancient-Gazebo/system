@@ -182,13 +182,14 @@ export class ApplyCrit {
       return;
     }
 
-    // Vicious: substring match on chat-embedded qualities; sum totalRanks.
+    // Vicious: Critical Injuries only; substring match on chat-embedded qualities; sum totalRanks.
     // Pre-seeds the roller's flat Additional Modifier at +10 per rank.
     const qualities = itemSystem.doNotSubmit?.qualities || [];
     let viciousRanks = 0;
     for (const q of qualities) {
       const name = (q?.name || "").toLowerCase();
-      if (name.includes("vicious")) {
+      // nothing for a vehicle's Critical Hit, and "Vicious (Droids)" only against one
+      if (name.includes("vicious") && type !== "vehicle" && (!/droid|antique/.test(name) || Medicine.isDroid(realActor))) {
         viciousRanks += Number(q?.totalRanks) || 0;
       }
     }

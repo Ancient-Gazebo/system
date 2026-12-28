@@ -1,12 +1,9 @@
 import PopoutEditor from "../popout-editor.js";
 import { FFGDocumentSheet } from "../apps/ffg-document-sheet.js";
-import Helpers from "../helpers/common.js";
 import { preparedSystemCopy } from "../datamodels/sheet-data.js";
 import ModifierHelpers from "../helpers/modifiers.js";
 import ItemHelpers from "../helpers/item-helpers.js";
-import ImportHelpers from "../importer/import-helpers.js";
 import DiceHelpers from "../helpers/dice-helpers.js";
-import item from "../helpers/embeddeditem-helpers.js";
 import EmbeddedItemHelpers from "../helpers/embeddeditem-helpers.js";
 import ActorHelpers, {logDate, purchaseCost, xpLogSpend} from "../helpers/actor-helpers.js";
 import ItemOptions from "./item-ffg-options.js";
@@ -26,6 +23,8 @@ import { antiVehicleByName } from "../helpers/apply-damage.js";
 import SpecialAmmo from "../integrations/special-ammo.js";
 import BuiltInWeapons from "../helpers/built-in-weapons.js";
 import TreeShowMore from "../helpers/tree-show-more.js";
+import AttachmentFit from "../helpers/attachment-fit.js";
+import TalentUpgrades from "../helpers/talent-upgrades.js";
 
 /**
  * The system's Item sheet - native ApplicationV2 DocumentSheetV2 (via the
@@ -82,6 +81,11 @@ export class ItemSheetFFG extends FFGDocumentSheet {
       controls.push(...Ingenuity.headerControls(this));
     } catch (err) {
       CONFIG.logger?.warn?.("Could not add the Add Hard Point control", err);
+    }
+    try {
+      controls.push(...TalentUpgrades.headerControls(this));
+    } catch (err) {
+      CONFIG.logger?.warn?.("Could not add the Tinkerer control", err);
     }
     return controls;
   }
@@ -564,7 +568,6 @@ export class ItemSheetFFG extends FFGDocumentSheet {
         data.data.motivationTypes = CONFIG.FFG.characterCreator.motivationTypes;
         break;
       }
-      break;
       default:
     }
 
@@ -1193,7 +1196,6 @@ export class ItemSheetFFG extends FFGDocumentSheet {
         html.find(".item-pill2").on("click", async (event) => {
           event.stopPropagation();
           const itemId = $(event.target).data("talent-id");
-          const itemType = $(event.target).data("item-type");
           // As on the career sheet above: open the real document, not a throwaway copy of it.
           const item = await fromUuid(this.object.system.talents[itemId].source);
           if (!item) {
@@ -1871,7 +1873,6 @@ export class ItemSheetFFG extends FFGDocumentSheet {
             default: true,
             callback: async (event, button, dialog) => {
             // V1 passed the dialog's jQuery content as this parameter; rebind it.
-            const that = $(dialog.element);
               try {
                 // this fixes the actual math bugs but the log shows incorrect values. need to fix that.
                 const basic_data = await this._buyHandleClick(cost, "forcepower");
@@ -1922,7 +1923,6 @@ export class ItemSheetFFG extends FFGDocumentSheet {
             default: true,
             callback: async (event, button, dialog) => {
             // V1 passed the dialog's jQuery content as this parameter; rebind it.
-            const that = $(dialog.element);
 
               try {
                 // this fixes the actual math bugs but the log shows incorrect values. need to fix that.
@@ -1975,7 +1975,6 @@ export class ItemSheetFFG extends FFGDocumentSheet {
             default: true,
             callback: async (event, button, dialog) => {
             // V1 passed the dialog's jQuery content as this parameter; rebind it.
-            const that = $(dialog.element);
 
               try {
                 const basic_data = await this._buyHandleClick(cost, "specialization");
@@ -2165,7 +2164,6 @@ export class ItemSheetFFG extends FFGDocumentSheet {
     if (action === "split") {
       const nextKey = `upgrade${parseInt(key.replace("upgrade", ""), 10) + 1}`;
       const nextNextKey = `upgrade${parseInt(key.replace("upgrade", ""), 10) + 2}`;
-      const nextNextNextKey = `upgrade${parseInt(key.replace("upgrade", ""), 10) + 3}`;
 
       if (attrs[key].size === "double") {
         input(`data.upgrades.${key}.size`).val("single");
@@ -2196,7 +2194,6 @@ export class ItemSheetFFG extends FFGDocumentSheet {
 
     if (action === "link-right") {
       if (editing) {
-        const linkid = a.dataset.linknumber;
         const currentValue = input(`data.${itemType}.${key}.links-right`).val() == "true";
         input(`data.${itemType}.${key}.links-right`).val(!currentValue);
 
@@ -2271,15 +2268,6 @@ export class ItemSheetFFG extends FFGDocumentSheet {
     return true;
   }
 
-  importItemFromCollection(collection, entryId) {
-    const pack = game.packs.get(collection);
-    if (pack.documentName !== "Item") return;
-    return pack.getDocument(entryId).then((ent) => {
-      CONFIG.logger.debug(`Importing Item ${ent.name} from ${collection}`);
-      return ent;
-    });
-  }
-
   async _onDropTalentToSpecialization(event) {
     let data;
     const specialization = this.object;
@@ -2300,7 +2288,6 @@ export class ItemSheetFFG extends FFGDocumentSheet {
     if (itemObject.type === "talent") {
       itemObject = await ItemHelpers.uniqueAttrs(itemObject, specialization);
       // we need to remove if this is the last instance of the talent in the specialization
-      const previousItemId = $(li).find(`input[name='data.talents.${talentId}.itemId']`).val();
       const isPreviousItemFromPack = $(li).find(`input[name='data.talents.${talentId}.pack']`).val() === "" ? false : true;
       if (!isPreviousItemFromPack) {
         CONFIG.logger.debug("Non-compendium pack talent update");
@@ -2416,7 +2403,6 @@ export class ItemSheetFFG extends FFGDocumentSheet {
   async _onDropItem(event) {
     let data;
     const obj = this.object;
-    const li = event.currentTarget;
 
     try {
       data = JSON.parse(event.dataTransfer.getData("text/plain"));
@@ -2475,6 +2461,8 @@ export class ItemSheetFFG extends FFGDocumentSheet {
           const hardpointsLeft = Number(this.object.system.hardpoints?.current ?? this.object.system.hardpoints?.adjusted) || 0;
           const hardpointsCost = Number(itemObject.system.hardpoints?.value) || 0;
           if (hardpointsLeft - hardpointsCost >= 0) {
+            // made for something else (helpers/attachment-fit.js)
+            if (!(await AttachmentFit.allow(this.object, itemObject))) return;
             // Preserve each modification's installed (active) state rather than force-enabling
             // them, so optional modifications are not auto-installed when an attachment is added.
             // Base modifiers (system.attributes) still apply; only the optional modifications
@@ -2630,8 +2618,6 @@ export class ItemSheetFFG extends FFGDocumentSheet {
     }
     await this._transferActiveEffects(itemObject);
   }
-
-  async _onDragItemStart(event) {}
 
   /**
    * Remove an talent from a species item

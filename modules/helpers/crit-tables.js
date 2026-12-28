@@ -83,11 +83,6 @@ const CRITICAL_HITS = [
   { min: 154, max: 999, severity: 0, name: "Vaporized", description: "<p>The vehicle is completely destroyed; nothing survives.</p>" },
 ];
 
-/** True when at least one RollTable matching apply-crit's lookup exists. */
-export function hasCriticalTables() {
-  return game.tables.some((t) => (t.name || "").includes("Critical"));
-}
-
 async function getOrCreateItemFolder(name) {
   const existing = game.folders.find((f) => f.type === "Item" && f.name === name);
   return existing ?? Folder.create({ name, type: "Item" });

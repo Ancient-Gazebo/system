@@ -1,4 +1,4 @@
-import { AE_MODES } from "../config/ffg-active-effect-modes.js";
+import { AE_TYPES } from "../config/ffg-active-effect-types.js";
 
 /**
  * A tour shown on a temporary character: made as the tour starts, deleted as it ends (finished or left early).
@@ -118,7 +118,7 @@ class EditModeTour extends TutorialActorTour {
     const AEData = {
       changes: [{
         key: "system.characteristics.Brawn.value",
-        mode: AE_MODES.ADD,
+        type: AE_TYPES.ADD,
         value: 3,
       }],
       name: "example",

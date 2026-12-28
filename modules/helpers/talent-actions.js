@@ -52,12 +52,17 @@ import TalentSpy from "./talent-spy.js";
 import TalentSwashbuckler from "./talent-swashbuckler.js";
 import TalentMisc from "./talent-misc.js";
 import TalentVeterans from "./talent-veterans.js";
+import TalentUpgrades from "./talent-upgrades.js";
+import Traits from "./traits.js";
+import GearRules from "./gear-rules.js";
+import Substances from "./substances.js";
 import ForceTalents from "./force-talents.js";
 import SignatureAbilities from "./signature-abilities.js";
 import { hasAbility } from "./unique-abilities.js";
+import TextTalents from "./text-talents.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { markDeleted } from "./update-operators.js";
-import { AE_MODES } from "../config/ffg-active-effect-modes.js";
+import { AE_TYPES } from "../config/ffg-active-effect-types.js";
 import { escapeHTML } from "./html.js";
 
 const { DialogV2 } = foundry.applications.api;
@@ -67,6 +72,7 @@ const COUNTER = "recoveryEncounter";
 const ITEM_QUERY = "starwarsffg.talentItem";
 const SOCIAL = ["charm", "coercion", "deception", "leadership", "negotiation"];
 const CHARACTERISTICS = ["Brawn", "Agility", "Intellect", "Cunning", "Willpower", "Presence"];
+const MASTER_SUPREME = "Master of Arms (Supreme)";
 const NO_MASTER_OF_ARMS = ["breach", "concussive", "linked"];
 /** Qualities without a rating, which imports still store as rank 1: nothing for Master of Arms to raise. */
 const UNRATED = ["autofire", "cortosis", "inferior", "ion", "knockdown", "stundamage", "stunsetting", "sunder", "superior"];
@@ -124,7 +130,7 @@ function skillLabel(actor, key) {
 function skillChanges(actor, field, value = 1, only = null) {
   return Object.keys(actor?.system?.skills ?? {})
     .filter((key) => !only || only.includes(normalize(key)))
-    .map((key) => ({ key: `system.skills.${key}.${field}`, mode: AE_MODES.ADD, value: String(value) }));
+    .map((key) => ({ key: `system.skills.${key}.${field}`, type: AE_TYPES.ADD, value: String(value) }));
 }
 
 /** The FFG roll of a message. */
@@ -151,12 +157,7 @@ export default class TalentActions {
     // a grabbed minion may still try to break free (Swing 'Em Right Round)
     if (this.enabled && actor?.type === "minion") return PcAbilities.pilotEntries(actor);
     if (!this.enabled || !actor || !["character", "nemesis", "rival"].includes(actor.type)) return [];
-    return [...TalentCombat.pilotEntries(actor), ...TalentAttacks.pilotEntries(actor), ...this.pilotEntries(actor), ...TalentTactics.pilotEntries(actor), ...TalentReactions.pilotEntries(actor), ...PcAbilities.pilotEntries(actor), ...CharacteristicAbilities.pilotEntries(actor), ...TalentMystic.pilotEntries(actor), ...TalentSpy.pilotEntries(actor), ...TalentSwashbuckler.pilotEntries(actor), ...TalentMisc.pilotEntries(actor), ...TalentVeterans.pilotEntries(actor), ...ForceTalents.pilotEntries(actor), ...SignatureAbilities.pilotEntries(actor)];
-  }
-
-  /** The automated entry for a talent name, if any (Talent Use Tracking's Use button runs it). */
-  static entryFor(actor, name) {
-    return this.entries(actor).find((entry) => slug(entry.talent) === slug(name)) ?? null;
+    return [...TalentCombat.pilotEntries(actor), ...TalentUpgrades.pilotEntries(actor), ...Substances.pilotEntries(actor), ...TalentAttacks.pilotEntries(actor), ...this.pilotEntries(actor), ...TalentTactics.pilotEntries(actor), ...TalentReactions.pilotEntries(actor), ...PcAbilities.pilotEntries(actor), ...CharacteristicAbilities.pilotEntries(actor), ...TalentMystic.pilotEntries(actor), ...TalentSpy.pilotEntries(actor), ...TalentSwashbuckler.pilotEntries(actor), ...TalentMisc.pilotEntries(actor), ...TalentVeterans.pilotEntries(actor), ...ForceTalents.pilotEntries(actor), ...SignatureAbilities.pilotEntries(actor), ...GearRules.pilotEntries(actor), ...Traits.pilotEntries(actor), ...TextTalents.pilotEntries(actor)];
   }
 
   static pilotEntries(actor) {
@@ -197,16 +198,27 @@ export default class TalentActions {
     if (TalentSwashbuckler.handles(key)) return TalentSwashbuckler.run(actor, key, pilot);
     if (TalentMisc.handles(key)) return TalentMisc.run(actor, key, pilot);
     if (TalentVeterans.handles(key)) return TalentVeterans.run(actor, key, pilot);
+    if (TalentUpgrades.handles(key)) return TalentUpgrades.run(actor, key, pilot);
+    if (Traits.handles(key)) return Traits.run(actor, key);
+    if (GearRules.handles(key)) return GearRules.run(actor, key, pilot);
+    if (Substances.handles(key)) return Substances.run(actor, key, pilot);
     if (ForceTalents.handles(key)) return ForceTalents.run(actor, key, pilot);
     if (SignatureAbilities.handles(key)) return SignatureAbilities.run(actor, key, pilot);
+    if (TextTalents.handles(key)) return TextTalents.run(actor, key, pilot);
     switch (key) {
       case "masterOfArms":
         if (!(await mayUse(actor, "Master of Arms", "encounter"))) return;
+        // Supreme: any number of weapons, the difficulty upgraded once for each beyond the first
+        if (talentRanks(actor, MASTER_SUPREME) > 0) {
+          const weapons = await askCount(MASTER_SUPREME, game.i18n.localize("SWFFG.TalentUpgrades.MasterOfArms.Count"), 10, { initial: 1 });
+          if (!weapons) return;
+          return this._roll(actor, { key, talent: "Master of Arms", skills: ["Mechanics"], difficulty: 3, upgrades: weapons - 1, data: { weapons }, period: "encounter", pilot });
+        }
         return this._roll(actor, { key, talent: "Master of Arms", skills: ["Mechanics"], difficulty: 3, period: "encounter", pilot });
       case "stimApplication":
         return this._stimRoll(actor, pilot);
       case "negativeReinforcement":
-        return this._roll(actor, { key, talent: "Negative Reinforcement", skills: ["Coercion", "Leadership"], difficulty: 3, pilot });
+        return this._roll(actor, { key, talent: "Negative Reinforcement", skills: ["Coercion", "Leadership"], difficulty: talentRanks(actor, "Negative Reinforcement (Improved)") > 0 ? 2 : 3, pilot });
       case "veiledThreats":
         return this._roll(actor, { key, talent: "Veiled Threats", skills: ["Coercion", "Deception"], difficulty: 3, pilot });
       case "knowTheirWeakness": {
@@ -229,7 +241,7 @@ export default class TalentActions {
       case "aStepAhead": {
         if (!(await mayUse(actor, "A Step Ahead", "session"))) return;
         const track = await chargeStrain(actor, 2);
-        await this._mark(actor, { key: KEYS.aStepAhead, name: t("Marker.AStepAhead"), img: IMG.aStepAhead, changes: [{ key: "system.characteristics.Cunning.value", mode: AE_MODES.ADD, value: "1" }], encounterLong: true });
+        await this._mark(actor, { key: KEYS.aStepAhead, name: t("Marker.AStepAhead"), img: IMG.aStepAhead, changes: [{ key: "system.characteristics.Cunning.value", type: AE_TYPES.ADD, value: "1" }], encounterLong: true });
         await stampUse(actor, "A Step Ahead", "session");
         return postLines([t(track === "wounds" ? "Done.AStepAheadWounds" : "Done.AStepAhead", { name: actor.name })], { speaker: ChatMessage.getSpeaker({ actor }), icon: "fa-solid fa-chess-knight" });
       }
@@ -244,7 +256,7 @@ export default class TalentActions {
    * Roll a talent's check through the ordinary roll dialog. The card carries the talent; its Apply button
    * does the rest. The action (in a fight) and the use are spent when the check is rolled.
    */
-  static async _roll(actor, { key, talent, skills, difficulty, period = null, pilot = {}, data = {}, firstFound = false }) {
+  static async _roll(actor, { key, talent, skills, difficulty, upgrades = 0, period = null, pilot = {}, data = {}, firstFound = false }) {
     // alternatives may name the same skill ("Knowledge (Science)" and "Science"): offer it once
     const keys = [...new Set(skills.map((name) => skillKey(actor, name)).filter(Boolean))];
     let chosen = keys[0] ?? null;
@@ -260,6 +272,7 @@ export default class TalentActions {
     }
     if (!chosen) return ui.notifications.warn(t("Errors.NoSkill", { skill: skills[0] }));
     const rolled = await DiceHelpers.assemblePool({ actorData: actor.system, baseSkillKey: chosen, baseDifficulty: difficulty });
+    if (upgrades > 0) rolled.dicePool.upgradeDifficulty(upgrades);
     const label = game.i18n.localize(rolled.label);
     const sheetData = await actor.sheet.getData();
     await DiceHelpers.displayRollDialog(sheetData, rolled.dicePool, `${game.i18n.localize("SWFFG.Rolling")} ${label}`, rolled.label, { name: label, type: "skill" }, talent, undefined, {
@@ -325,7 +338,7 @@ export default class TalentActions {
       key: KEYS.ofManyFaces,
       name: t("Marker.OfManyFaces", { skills: names.join(", "), count: ranks }),
       img: IMG.ofManyFaces,
-      changes: picks.map((key) => ({ key: `system.skills.${key}.rank`, mode: AE_MODES.ADD, value: String(ranks) })),
+      changes: picks.map((key) => ({ key: `system.skills.${key}.rank`, type: AE_TYPES.ADD, value: String(ranks) })),
       sessionLong: true,
     });
     await stampUse(actor, "Of Many Faces", "session");
@@ -381,6 +394,8 @@ export default class TalentActions {
   static _cardAction(message) {
     const flag = message?.flags?.starwarsffg?.[FLAG];
     if (!this.enabled || !flag || flag.done || message.flags?.starwarsffg?.destinyRerolledAs) return null;
+    // a talent whose check gives nothing the system could put on anybody: its card shows the text
+    if (flag.place === false) return null;
     if (message.isContentVisible === false) return null;
     // a roll of Force dice alone (Nature's Balance) is read from its pips, not from successes
     const ffg = ffgOf(message);
@@ -439,7 +454,7 @@ export default class TalentActions {
     let done = null;
     switch (flag.key) {
       case "masterOfArms":
-        done = await this._applyMasterOfArms(message, actor);
+        done = await this._applyMasterOfArms(message, actor, Math.max(1, Number(flag.weapons) || 1));
         break;
       case "stimApplication":
         done = await this._applyStim(message, actor, flag, ffg);
@@ -468,7 +483,9 @@ export default class TalentActions {
         else if (TalentSpy.handles(flag.key)) done = await TalentSpy.apply(message, actor, flag);
         else if (TalentSwashbuckler.handles(flag.key)) done = await TalentSwashbuckler.apply(message, actor, flag);
         else if (TalentMisc.handles(flag.key)) done = await TalentMisc.apply(message, actor, flag);
+        else if (TextTalents.handles(flag.key)) done = await TextTalents.apply(message, actor, flag);
         else if (TalentVeterans.handles(flag.key)) done = await TalentVeterans.apply(message, actor, flag);
+        else if (Substances.handles(flag.key)) done = { lines: await Substances.applyCheck(actor, Number(ffg.success) > 0) };
         else if (ForceTalents.handles(flag.key)) done = await ForceTalents.apply(message, actor, flag, ffg);
     }
     if (!done) return;
@@ -477,7 +494,7 @@ export default class TalentActions {
   }
 
   /** Pick a weapon within engaged range and one of its rated qualities; +2 until the encounter ends. */
-  static async _applyMasterOfArms(message, actor) {
+  static async _applyMasterOfArms(message, actor, count = 1) {
     const own = tokenOf(actor);
     const holders = [actor, ...(own ? tokensNear(own, { side: "ally", band: "engaged" }).map((token) => token.actor) : [])];
     const choices = [];
@@ -497,6 +514,20 @@ export default class TalentActions {
       ui.notifications.warn(t("Errors.NoQuality"));
       return null;
     }
+    if (count > 1) {
+      // Supreme: one quality on each weapon, each costing 1 less to activate
+      const picked = await askChoices({ title: MASTER_SUPREME, hint: game.i18n.format("SWFFG.TalentUpgrades.MasterOfArms.Pick", { count }), choices, max: count });
+      const lines = [];
+      const seen = new Set();
+      for (const value of picked?.values ?? []) {
+        const [itemUuid, index] = value.split("|");
+        if (seen.has(itemUuid)) continue;
+        seen.add(itemUuid);
+        const result = await this._itemChange({ op: "masterOfArms", itemUuid, index: Number(index), encounter: encounter(), actorUuid: actor.uuid, cheaper: true });
+        lines.push(t("Done.MasterOfArms", { name: actor.name, item: result.item, quality: result.quality, from: result.from, to: result.to }));
+      }
+      return lines.length ? { lines, flags: { [`flags.starwarsffg.${FLAG}.itemUuid`]: [...seen][0] } } : null;
+    }
     const chosen = await DialogV2.prompt({
       window: { title: "Master of Arms" },
       classes: ["dialog", "starwarsffg"],
@@ -506,7 +537,7 @@ export default class TalentActions {
     });
     if (!chosen) return null;
     const [itemUuid, index] = chosen.split("|");
-    const result = await this._itemChange({ op: "masterOfArms", itemUuid, index: Number(index), encounter: encounter(), actorUuid: actor.uuid });
+    const result = await this._itemChange({ op: "masterOfArms", itemUuid, index: Number(index), encounter: encounter(), actorUuid: actor.uuid, cheaper: talentRanks(actor, MASTER_SUPREME) > 0 });
     return { lines: [t("Done.MasterOfArms", { name: actor.name, item: result.item, quality: result.quality, from: result.from, to: result.to })], flags: { [`flags.starwarsffg.${FLAG}.itemUuid`]: itemUuid } };
   }
 
@@ -520,7 +551,7 @@ export default class TalentActions {
     return gm.query(ITEM_QUERY, request, { timeout: 10000 });
   }
 
-  static async _itemChangeLocal({ op, itemUuid, index, encounter: stamp, actorUuid }) {
+  static async _itemChangeLocal({ op, itemUuid, index, encounter: stamp, actorUuid, cheaper = false }) {
     const item = await fromUuid(itemUuid);
     if (item?.type !== "weapon") throw new Error(t("Errors.ItemGone"));
     if (op === "masterOfArms") {
@@ -531,7 +562,7 @@ export default class TalentActions {
       if (!mod || !(from > 0)) throw new Error(t("Errors.NoQuality"));
       mod.system.rank = from + 2;
       const quality = String(mod.name ?? "").replace(/<[^>]*>/g, "").trim();
-      await item.update({ "system.itemmodifier": mods, "flags.starwarsffg.masterOfArms": { index, name: mod.name, added: 2, encounter: stamp, actorUuid, malfunction: false } });
+      await item.update({ "system.itemmodifier": mods, "flags.starwarsffg.masterOfArms": { index, name: mod.name, added: 2, encounter: stamp, actorUuid, malfunction: false, ...(cheaper ? { cheaper: normalize(quality.replace(/\s*\d+\s*$/, "").replace(/\s*quality\s*$/i, "")) } : {}) } });
       return { item: item.name, quality, from, to: from + 2 };
     }
     if (op === "malfunction") {
@@ -564,14 +595,14 @@ export default class TalentActions {
     }
     const strain = flag.improved ? 1 : 4;
     for (const name of picks) {
-      await this._mark(ally, { key: `${KEYS.stim}-${normalize(name)}`, name: t("Marker.Stim", { characteristic: name }), img: IMG.stim, changes: [{ key: `system.characteristics.${name}.value`, mode: AE_MODES.ADD, value: "1" }], encounterLong: true });
+      await this._mark(ally, { key: `${KEYS.stim}-${normalize(name)}`, name: t("Marker.Stim", { characteristic: name }), img: IMG.stim, changes: [{ key: `system.characteristics.${name}.value`, type: AE_TYPES.ADD, value: "1" }], encounterLong: true });
     }
     const track = await chargeStrain(ally, strain);
     return { lines: [t(track === "wounds" ? "Done.StimWounds" : "Done.Stim", { name: token.name, characteristics: picks.join(", "), count: strain })] };
   }
 
   /** Negative Reinforcement: up to Willpower characters, 1 strain each, advantage for allies and threat for foes. */
-  static async _applyNegativeReinforcement(actor) {
+  static async _applyNegativeReinforcement(actor, ffg = {}) {
     const own = tokenOf(actor);
     const max = characteristic(actor, "Willpower");
     const tokens = (canvas?.tokens?.placeables ?? []).filter((token) => token.actor && token !== own && (!token.document.hidden || game.user.isGM) && ["character", "nemesis", "rival", "minion"].includes(token.actor.type));
@@ -585,6 +616,8 @@ export default class TalentActions {
     const chosen = tokens.filter((token) => picked?.values?.includes(token.document.uuid));
     if (!chosen.length) return null;
     const lines = [];
+    // Improved: a triumph doubles the advantage or threat
+    const each = Number(ffg.triumph) > 0 && talentRanks(actor, "Negative Reinforcement (Improved)") > 0 ? 2 : 1;
     for (const token of chosen) {
       const ally = token.document.disposition === side;
       await chargeStrain(token.actor, 1);
@@ -592,7 +625,7 @@ export default class TalentActions {
         key: KEYS.negativeReinforcement,
         name: t(ally ? "Marker.NegativeReinforcementAlly" : "Marker.NegativeReinforcementFoe"),
         img: IMG.negativeReinforcement,
-        changes: skillChanges(token.actor, ally ? "advantage" : "threat"),
+        changes: skillChanges(token.actor, ally ? "advantage" : "threat", each),
         duration: "once",
       });
       lines.push(t(ally ? "Done.NegativeReinforcementAlly" : "Done.NegativeReinforcementFoe", { name: token.name }));
@@ -640,8 +673,19 @@ export default class TalentActions {
       return null;
     }
     const downgrades = talentRanks(actor, "Know Their Weakness");
-    await this._mark(token.actor, { key: MARK.knowTheirWeakness, name: t("Marker.KnowTheirWeakness", { name: actor.name, count: downgrades }), img: IMG.knowTheirWeakness, flags: { from: actor.uuid, downgrades }, sessionLong: true });
-    return { lines: [t("Done.KnowTheirWeakness", { name: actor.name, target: token.name, count: downgrades })] };
+    const known = [token];
+    // Improved: other enemies within short range as well, up to Presence
+    if (talentRanks(actor, "Know Their Weakness (Improved)") > 0) {
+      const own = tokenOf(actor);
+      const max = characteristic(actor, "Presence");
+      const others = own ? tokensNear(own, { side: "enemy", band: "short" }).filter((near) => near.document.uuid !== flag.targetUuid) : [];
+      if (max && others.length) {
+        const picked = await askChoices({ title: "Know Their Weakness (Improved)", hint: t("Ask.VeiledThreats", { max }), choices: others.map((near, index) => ({ value: near.document.uuid, label: near.name, checked: index < max })), max });
+        known.push(...others.filter((near) => picked?.values?.includes(near.document.uuid)));
+      }
+    }
+    for (const foe of known) await this._mark(foe.actor, { key: MARK.knowTheirWeakness, name: t("Marker.KnowTheirWeakness", { name: actor.name, count: downgrades }), img: IMG.knowTheirWeakness, flags: { from: actor.uuid, downgrades }, sessionLong: true });
+    return { lines: [t("Done.KnowTheirWeakness", { name: actor.name, target: known.map((foe) => foe.name).join(", "), count: downgrades })] };
   }
 
   static async _applyDirtySecrets(actor, flag, ffg) {
@@ -750,12 +794,12 @@ export default class TalentActions {
       const actor = target?.actor;
       if (!actor) throw new Error(game.i18n.localize("SWFFG.Spend.Errors.TargetRequired"));
       const existing = marker(actor, KEYS.willbreaker);
-      const before = Math.max(0, -Number(existing?._source?.changes?.[0]?.value ?? 0) || 0);
+      const before = Math.max(0, -Number(existing?._source.system?.changes?.[0]?.value ?? 0) || 0);
       const current = characteristic(actor, "Willpower");
       const amount = Math.max(0, Math.min(Number(automation.amount) || 1, current - 1));
       if (!amount) throw new Error(t("Spend.WillbreakerFloor", { name: target.name }));
       const total = before + amount;
-      await this._mark(actor, { key: KEYS.willbreaker, name: t("Marker.Willbreaker", { count: total }), img: IMG.willbreaker, changes: [{ key: "system.characteristics.Willpower.value", mode: AE_MODES.ADD, value: String(-total) }], encounterLong: true });
+      await this._mark(actor, { key: KEYS.willbreaker, name: t("Marker.Willbreaker", { count: total }), img: IMG.willbreaker, changes: [{ key: "system.characteristics.Willpower.value", type: AE_TYPES.ADD, value: String(-total) }], encounterLong: true });
       return { summary: t("Spend.WillbreakerDone", { name: target.name, from: current, to: current - amount }) };
     }
     if (automation.type === "willbreakerImproved") {

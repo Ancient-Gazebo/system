@@ -20,6 +20,7 @@ import RollBuilderFFG from "../dice/roll-builder.js";
 import { skillKeyIn } from "./skill-keys.js";
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
 import { escapeHTML } from "./html.js";
+import Traits from "./traits.js";
 
 const n = (value) => Math.max(0, Math.trunc(Number(value) || 0));
 const t = (key, data) => (data ? game.i18n.format(`SWFFG.LongRecovery.${key}`, data) : game.i18n.localize(`SWFFG.LongRecovery.${key}`));
@@ -38,7 +39,7 @@ export default class LongRecovery {
   static heals(actor, { kind, hours, specialist = 0 }) {
     const stats = actor.system?.stats?.wounds ?? {};
     const threshold = n(stats.max);
-    const each = 1 + n(specialist);
+    const each = 1 + n(specialist) + Traits.restBonus(actor, { bacta: kind !== "week" });
     const droid = Medicine.isDroid(actor);
     let left = n(stats.value);
     const before = left;

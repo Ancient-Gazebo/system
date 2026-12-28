@@ -16,6 +16,8 @@
 import DiceHelpers from "../helpers/dice-helpers.js";
 import { DicePoolFFG } from "../dice/pool.js";
 import { escapeHTML } from "../helpers/html.js";
+import { opposedDice } from "../helpers/opposed-check.js";
+import CompetitiveCheck from "../helpers/competitive-check.js";
 import TalentMystic from "../helpers/talent-mystic.js";
 import TalentSpy from "../helpers/talent-spy.js";
 import { GuardedDialogV2 as DialogV2 } from "../helpers/dialog-helpers.js";
@@ -56,6 +58,8 @@ export default class RollRequestApp extends HandlebarsApplicationMixin(Applicati
       boost: 0,
       setback: 0,
       rollMode: "publicroll",
+      opposed: "",
+      competitive: false,
     };
   }
 
@@ -152,7 +156,15 @@ export default class RollRequestApp extends HandlebarsApplicationMixin(Applicati
         skills: list.sort((a, b) => a.label.localeCompare(b.label, game.i18n.lang)),
       }));
 
+    // what the check is opposed by: a skill of the creature the GM targets (or has selected)
+    const opponent = RollRequestApp.opponent();
+    const opposing = opponent
+      ? [...skills.values()].map(({ key, label }) => ({ key, label, selected: key === state.opposed })).sort((a, b) => a.label.localeCompare(b.label, game.i18n.lang))
+      : [];
+
     return {
+      opponent: opponent?.name ?? null,
+      opposing,
       players: players.map(({ user, actor }) => ({
         id: user.id,
         name: user.name,
@@ -194,6 +206,23 @@ export default class RollRequestApp extends HandlebarsApplicationMixin(Applicati
       this._state.skill = event.currentTarget.value;
       this._paintPreview();
     });
+    root.querySelector("select[name='opposed']")?.addEventListener("change", (event) => {
+      this._state.opposed = event.currentTarget.value;
+      const token = RollRequestApp.opponent();
+      // the note written for the last one goes with it
+      if (this._state.label === this._opposedLabel) this._state.label = "";
+      this._opposedLabel = null;
+      if (this._state.opposed && token) {
+        const dice = opposedDice(token.actor, this._state.opposed);
+        this._state.difficulty = Math.min(LIMITS.difficulty, dice.difficulty);
+        this._state.upgrades = Math.min(LIMITS.upgrades, dice.upgrades);
+        if (!this._state.label) this._state.label = this._opposedLabel = game.i18n.format("SWFFG.OpposedCheck.Against", { name: token.name });
+      }
+      this.render();
+    });
+    root.querySelector("input[name='competitive']")?.addEventListener("change", (event) => {
+      this._state.competitive = event.currentTarget.checked;
+    });
     root.querySelector("input[name='label']")?.addEventListener("input", (event) => {
       this._state.label = event.currentTarget.value;
     });
@@ -201,6 +230,15 @@ export default class RollRequestApp extends HandlebarsApplicationMixin(Applicati
       this._state.rollMode = event.currentTarget.value;
     });
     this._paintPreview();
+  }
+
+  /** Whose skill can oppose a request: the one creature the GM targets, else has selected. */
+  static opponent() {
+    const pick = (tokens) => {
+      const found = [...(tokens ?? [])].filter((token) => token.actor && token.actor.type !== "vehicle");
+      return found.length === 1 ? found[0] : null;
+    };
+    return pick(game.user.targets) ?? pick(canvas?.tokens?.controlled);
   }
 
   /** The request as it would be sent, minus the per-player parts. */
@@ -310,8 +348,11 @@ export default class RollRequestApp extends HandlebarsApplicationMixin(Applicati
     if (!recipients.length) return ui.notifications.warn(game.i18n.localize("SWFFG.RollRequest.Errors.NoPlayer"));
     if (!request.skill) return ui.notifications.warn(game.i18n.localize("SWFFG.RollRequest.Errors.NoSkill"));
 
+    const contest = this._state.competitive
+      ? await CompetitiveCheck.open({ ...request, skillLabel: skillLabel(request.skill, recipients[0].actor.system?.skills?.[request.skill]) }, recipients.map(({ actor }) => ({ uuid: actor.uuid, name: actor.name })))
+      : null;
     for (const { user, actor } of recipients) {
-      await RollRequestApp.send({ ...request, userId: user.id, actorUuid: actor.uuid });
+      await RollRequestApp.send({ ...request, userId: user.id, actorUuid: actor.uuid, contest: contest ? { id: contest.id, uuid: actor.uuid, name: actor.name } : null });
     }
     ui.notifications.info(game.i18n.format("SWFFG.RollRequest.Sent", { count: recipients.length }));
   }
@@ -355,6 +396,8 @@ export default class RollRequestApp extends HandlebarsApplicationMixin(Applicati
       hazard: request.hazard ?? null,
       // and an Ion check (helpers/ion.js): the item at stake, shut down on a failure
       ion: request.ion ?? null,
+      // and a competitive check (helpers/competitive-check.js): the card its result goes on
+      contest: request.contest ?? null,
     };
 
     const dice = document.createElement("div");
@@ -439,6 +482,7 @@ export default class RollRequestApp extends HandlebarsApplicationMixin(Applicati
         rollMode: request.rollMode,
         skillKey: rolled.profile?.skill,
         talentCombat: talentExtras,
+        ...(request.contest ? { messageFlags: { contest: request.contest } } : {}),
         rangeNotice: TalentMystic.notice(talentExtras),
         // Force of Personality rolls Discipline with Presence; Under The Gun a social check with a weapon's skill
         ...(TalentMystic.swapsDiscipline(actor, request.skill) || TalentSpy.swapsSocial(actor, request.skill) ? { profile: DiceHelpers.buildProfileOptions(actor.system, null, rolled, assemble) } : {}),

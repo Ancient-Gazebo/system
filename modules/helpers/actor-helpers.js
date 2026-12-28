@@ -1,4 +1,3 @@
-import ModifierHelpers from "./modifiers.js";
 import ItemHelpers from "./item-helpers.js";
 import TalentTree from "./talent-tree.js";
 import {migrateDataToSystem} from "./migration.js";
@@ -14,7 +13,6 @@ const autoPurchaseInFlight = new Set();
 export default class ActorHelpers {
   static async updateActor(event, formData, { render = false } = {}) {
     formData = foundry.utils.expandObject(formData);
-    const ownedItems = this.actor.items;
 
     // as of Foundry v10, saving an editor only submits the single entry for that editor
     // Sheets that are not built from the standard actor template submit no `data.*` fields at

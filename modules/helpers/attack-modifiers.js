@@ -39,6 +39,7 @@
  * With several targets the hardest one sets the difficulty, as with range. Prone and concealment count
  * only when every target has them, so a boost is never given for one prone target among several.
  */
+import SceneConditions from "./scene-conditions.js";
 import RangeBands from "./range-bands.js";
 import { STATUS, findStatusEffect, stackCount, strainTrack } from "./status-effects.js";
 import { applyToTargetActor } from "./gm-bridge.js";
@@ -46,6 +47,8 @@ import { escapeHTML } from "./html.js";
 import { QUICK_STRIKE, SHOOT_FIRST, SHOOT_FIRST_OPTION, SORRY_ABOUT_THE_MESS, allFresh } from "./first-strike.js";
 import TalentAutomation from "./talent-automation.js";
 import TalentReactions from "./talent-reactions.js";
+import TalentUpgrades from "./talent-upgrades.js";
+import GearRules from "./gear-rules.js";
 import CreatureSize from "./creature-size.js";
 import { workingAttachments } from "./working-attachments.js";
 
@@ -193,7 +196,7 @@ export default class AttackModifiers {
 
         // concealment, the least any target has
         if (kind === "ranged") {
-          const dice = Math.min(MAX_CONCEALMENT, ...targets.map((target) => stackCount(findStatusEffect(target.actor, CONCEALED))));
+          const dice = Math.min(MAX_CONCEALMENT, ...targets.map((target) => Math.max(SceneConditions.concealment, stackCount(findStatusEffect(target.actor, CONCEALED)))));
           if (dice > 0) {
             out.setback += dice;
             out.lines.push(t("Concealed", { count: dice }));
@@ -225,7 +228,7 @@ export default class AttackModifiers {
         const own = silhouetteOf(actor, token);
         let worst = null;
         for (const target of targets) {
-          const theirs = silhouetteOf(target.actor, target);
+          const theirs = Math.max(0, silhouetteOf(target.actor, target) - TalentUpgrades.wily(target));
           const delta = theirs >= own + 2 ? -1 : theirs <= own - 2 ? 1 : 0;
           if (!worst || delta > worst.delta) worst = { delta, theirs, name: target.name };
         }
@@ -372,7 +375,7 @@ export default class AttackModifiers {
       let worst = null;
       for (const target of targets) {
         // Fire Control on the firing vessel, Tricky Target on the target's pilot (helpers/talent-reactions.js)
-        const theirs = Math.max(0, silhouetteOf(target.actor, target) + TalentReactions.silhouetteShift(vehicle, target.actor));
+        const theirs = Math.max(0, silhouetteOf(target.actor, target) + TalentReactions.silhouetteShift(vehicle, target.actor) - GearRules.smaller(target.actor));
         const difficulty = this.shipDifficulty(firing, theirs);
         if (!worst || difficulty > worst.difficulty) worst = { difficulty, theirs, name: target.name };
       }
@@ -403,9 +406,9 @@ export default class AttackModifiers {
   }
 
   /** The Concealed status's Stealth bonus: one boost per stack on the skills named Stealth. */
-  static concealedChanges(skills, addMode) {
+  static concealedChanges(skills, type) {
     return Object.keys(skills ?? {})
       .filter((key) => normalize(key) === "stealth")
-      .map((key) => ({ key: `system.skills.${key}.boost`, mode: addMode, value: "1" }));
+      .map((key) => ({ key: `system.skills.${key}.boost`, type, value: "1" }));
   }
 }

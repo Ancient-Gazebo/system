@@ -42,7 +42,9 @@ import { escapeHTML } from "./html.js";
 import TalentTactics from "./talent-tactics.js";
 import TalentReactions from "./talent-reactions.js";
 import TalentMystic from "./talent-mystic.js";
+import CrewActions from "./crew-actions.js";
 import TalentVeterans from "./talent-veterans.js";
+import TalentUpgrades, { involuntaryStrain } from "./talent-upgrades.js";
 import ForceTalents from "./force-talents.js";
 import SignatureRules from "./signature-rules.js";
 
@@ -73,6 +75,7 @@ const DESTINY_DAMAGE = [
   { key: "walkTheWalk", talent: "Walk the Walk", skill: "Streetwise", brawl: true },
   { key: "moreOfUs", talent: "There Are More Of Us", perAlly: 2 },
 ];
+const ARMOR_SUPREME = "Armor Master (Supreme)";
 const CRIT_QUERY = "starwarsffg.talentCritCard";
 
 const normalize = (value) => String(value ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -283,7 +286,8 @@ export default class TalentAttacks {
       add("merciful-stagger", "MercifulStagger", { advantage: 3, triumph: 1 }, { max: 1, target: "target", automation: { type: "tb-stagger", rounds: 1 } });
       add("merciful-immobilize", "MercifulImmobilize", { advantage: 3, triumph: 1 }, { max: 1, target: "target", automation: { type: "tb-status", statusId: STATUS.immobilized, rounds: 1 } });
     }
-    const strainDamage = Boolean(attack?.qualities?.stundamage) || chosen.includes("stunningBlow");
+    const stunDamage = attack?.qualities?.stundamage;
+    const strainDamage = Boolean(stunDamage && (!/droid|antique/i.test(stunDamage.name ?? "") || TalentAutomation.isDroid(targetActor))) || chosen.includes("stunningBlow");
     if (hit && ["melee", "brawl"].includes(kind) && strainDamage && ranks("Stunning Blow (Improved)") > 0) {
       add("stunning-blow", "StunningBlowImproved", { triumph: 1 }, { max: Math.max(1, Number(ffg.triumph) || 0), target: "target", automation: { type: "tb-stagger", stacking: true } });
     }
@@ -369,9 +373,10 @@ export default class TalentAttacks {
         return { summary: t(`Done.${automation.key}`, { name: target?.name ?? "", actor: roller?.name ?? "" }) };
       case "tb-suppressing": {
         if (!target?.actor) throw new Error(game.i18n.localize("SWFFG.Spend.Errors.NoTarget"));
-        const track = await chargeStrain(target.actor, automation.strain);
+        const suffered = involuntaryStrain(target.actor, automation.strain).amount;
+        const track = await chargeStrain(target.actor, suffered);
         if (roller) await stampUse(roller, "Suppressing Fire", "round");
-        const lines = [t(track === "wounds" ? "Done.SuppressingWounds" : "Done.Suppressing", { name: target.name, count: automation.strain })];
+        const lines = [t(track === "wounds" ? "Done.SuppressingWounds" : "Done.Suppressing", { name: target.name, count: suffered })];
         if (automation.improved) {
           const placeable = target.actor.getActiveTokens?.()[0] ?? null;
           const others = placeable ? tokensNear(placeable, { side: "ally", band: "short" }) : [];
@@ -408,8 +413,9 @@ export default class TalentAttacks {
       }
       case "tb-strain": {
         if (!target?.actor) throw new Error(game.i18n.localize("SWFFG.Spend.Errors.NoTarget"));
-        const track = await chargeStrain(target.actor, automation.amount);
-        return { summary: t(track === "wounds" ? "Done.StrainWounds" : "Done.Strain", { name: target.name, count: automation.amount }) };
+        const suffered = involuntaryStrain(target.actor, automation.amount).amount;
+        const track = await chargeStrain(target.actor, suffered);
+        return { summary: t(track === "wounds" ? "Done.StrainWounds" : "Done.Strain", { name: target.name, count: suffered }) };
       }
       case "tb-mostImpressive": {
         const placeable = rollerToken?.object ?? null;
@@ -541,6 +547,10 @@ export default class TalentAttacks {
     const used = data.defenderUsed ?? [];
     const offers = [...reactions];
     if (!used.includes("juggernaut") && talentRanks(target, "Juggernaut") > 0 && skillRank(target, "Resilience") > 0 && Number(data.total) > 1) offers.push({ key: "juggernaut", label: t("CritCard.Juggernaut", { count: 10 * skillRank(target, "Resilience") }) });
+    // Armor Master (Supreme): 3 strain, once per round, while wearing armour
+    const soak = 10 * Math.max(0, Math.trunc(Number(target.system?.stats?.soak?.value)) || 0);
+    const armorUsed = !game.user.isGM && TalentUses.enabled && TalentUses.used(target, slug(ARMOR_SUPREME), "round");
+    if (!used.includes("armorMaster") && !armorUsed && soak && Number(data.total) > 1 && talentRanks(target, ARMOR_SUPREME) > 0 && target.items.some((item) => item.type === "armour" && item.system?.equippable?.equipped)) offers.push({ key: "armorMaster", label: t("CritCard.ArmorMaster", { count: soak }) });
     // once per session: hidden from players once used (the GM may still allow it)
     const survivorUsed = !game.user.isGM && TalentUses.enabled && TalentUses.used(target, slug("Survivor's Instincts"), "session");
     if (!used.includes("survivor") && !survivorUsed && talentRanks(target, "Survivor's Instincts") > 0) offers.push({ key: "survivor", label: t("CritCard.Survivor") });
@@ -580,6 +590,15 @@ export default class TalentAttacks {
       const paid = await payDestiny(target);
       const lines = [t("CritCard.JuggernautDone", { name: target.name, from: total, to: next }), DestinySession.spentText(paid.side, paid.pool)];
       lines.push(...(await this._replaceCrit(message, data, target, next, null)));
+      return postLines(lines, { speaker: ChatMessage.getSpeaker({ actor: target }), icon: "fa-solid fa-shield-heart" });
+    }
+
+    if (key === "armorMaster") {
+      if (!(await mayUse(target, ARMOR_SUPREME, "round"))) return;
+      const next = Math.max(1, total - 10 * Math.max(0, Math.trunc(Number(target.system?.stats?.soak?.value)) || 0));
+      await chargeStrain(target, 3);
+      await stampUse(target, ARMOR_SUPREME, "round");
+      const lines = [t("CritCard.ArmorMasterDone", { name: target.name, from: total, to: next }), ...(await this._replaceCrit(message, data, target, next, null, "armorMaster"))];
       return postLines(lines, { speaker: ChatMessage.getSpeaker({ actor: target }), icon: "fa-solid fa-shield-heart" });
     }
 
@@ -702,6 +721,10 @@ export default class TalentAttacks {
     }
     // Anatomy Lessons, Deathblow, Dead to Rights, Barrage, Deadly Accuracy (helpers/talent-veterans.js)
     rows.push(...TalentVeterans.damageRows(message, attacker, itemData));
+    // Ride Down, Drive By, Ambush, Pressure Point... (helpers/talent-upgrades.js)
+    rows.push(...TalentUpgrades.damageRows(message, attacker, itemData));
+    // Concentrated Barrage (helpers/crew-actions.js)
+    rows.push(...CrewActions.damageRows(message));
     // Power From Beyond: no Destiny Point, a committed Force die (helpers/talent-mystic.js)
     const beyond = TalentMystic.damageRow(message, attacker);
     if (beyond) rows.push(beyond);
@@ -732,7 +755,7 @@ export default class TalentAttacks {
       if (!root.querySelector(`[name="talentdmg-${row.key}"]`)?.checked) continue;
       const allies = row.perAlly ? Math.max(0, parseInt(root.querySelector(`[name="talentdmg-allies-${row.key}"]`)?.value, 10) || 0) : 0;
       const damage = row.perAlly ? row.perAlly * allies : row.damage;
-      if (damage > 0) chosen.push({ key: row.key, talent: row.talent, damage, perRound: Boolean(row.perAlly), free: Boolean(row.free), signature: Boolean(row.signature), veteran: Boolean(row.veteran) });
+      if (damage > 0 || row.pressure) chosen.push({ key: row.key, talent: row.talent, damage, perRound: Boolean(row.perAlly), free: Boolean(row.free), signature: Boolean(row.signature), veteran: Boolean(row.veteran), crew: Boolean(row.crew), upgrade: Boolean(row.upgrade), pressure: Boolean(row.pressure), payer: row.payer ?? null });
     }
     return { total: chosen.reduce((sum, entry) => sum + entry.damage, 0), chosen };
   }
@@ -742,7 +765,8 @@ export default class TalentAttacks {
     const lines = [];
     for (const entry of chosen) {
       if (entry.free) {
-        lines.push(entry.veteran ? await TalentVeterans.damageRowUsed(attacker, entry, itemData) : entry.signature ? SignatureRules.damageRowUsed(attacker, entry.damage) : await TalentMystic.damageRowUsed(message, attacker, entry.damage));
+        if (entry.crew) continue;
+        lines.push(entry.upgrade ? await TalentUpgrades.damageRowUsed(attacker, entry) : entry.veteran ? await TalentVeterans.damageRowUsed(attacker, entry, itemData) : entry.signature ? SignatureRules.damageRowUsed(attacker, entry.damage) : await TalentMystic.damageRowUsed(message, attacker, entry.damage));
         continue;
       }
       const paid = await payDestiny(attacker);

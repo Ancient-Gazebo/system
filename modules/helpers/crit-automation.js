@@ -30,7 +30,7 @@
  * Results the system cannot act on (which limb is crippled, a navicomputer failure) are only reported.
  */
 import { deathIsTracked } from "./death-tracker.js";
-import { AE_MODES } from "../config/ffg-active-effect-modes.js";
+import { AE_TYPES } from "../config/ffg-active-effect-types.js";
 import {
   MARKER,
   NEXT_CHECK,
@@ -316,7 +316,7 @@ class CritRun {
       ([, skill]) => !characteristics || characteristics.includes(skill?.characteristic)
     );
     if (!skills.length) return this.note("NoSkills");
-    const changes = skills.map(([key]) => ({ key: `system.skills.${key}.difficulty`, mode: AE_MODES.ADD, value: "1" }));
+    const changes = skills.map(([key]) => ({ key: `system.skills.${key}.difficulty`, type: AE_TYPES.ADD, value: "1" }));
     await this.marker("difficulty", "encounter", { changes });
     if (characteristics) {
       this.done("Difficulty.Characteristics", { characteristics: characteristics.map(characteristicLabel).join(" / ") });
@@ -340,7 +340,7 @@ class CritRun {
     }
     const label = characteristicLabel(key);
     const name = `${this.item.name}: ${label} −1`;
-    const change = { key: `system.characteristics.${key}.value`, mode: AE_MODES.ADD, value: "-1" };
+    const change = { key: `system.characteristics.${key}.value`, type: AE_TYPES.ADD, value: "-1" };
     if (minimumOne && (Number(this.actor.system?.characteristics?.[key]?.value) || 0) <= 1) {
       return this.done("Characteristic.AtMinimum", { roll: rolled, characteristic: label });
     }
@@ -447,7 +447,7 @@ class CritRun {
     if (!zones.length) {
       if (mode === "overload") {
         await this.itemEffect(`${this.item.name}: ${game.i18n.localize("SWFFG.CritAutomation.Armour")} −1`, [
-          { key: "system.stats.armour.value", mode: AE_MODES.ADD, value: "-1" },
+          { key: "system.stats.armour.value", type: AE_TYPES.ADD, value: "-1" },
         ]);
         return this.done("Defence.Armour");
       }
@@ -456,7 +456,7 @@ class CritRun {
       return track ? this.done("Defence.NoDefence", { amount }) : this.note("Suffer.NoTrack", { amount });
     }
 
-    const change = (zone, delta) => ({ key: `system.stats.shields.${zone}`, mode: AE_MODES.ADD, value: String(delta) });
+    const change = (zone, delta) => ({ key: `system.stats.shields.${zone}`, type: AE_TYPES.ADD, value: String(delta) });
     if (mode === "failing" || mode === "overload") {
       const toZero = mode === "overload";
       await this.itemEffect(this.item.name, zones.map((entry) => change(entry.zone, toZero ? -entry.value : -1)));
@@ -481,7 +481,7 @@ class CritRun {
     const max = Number(speed.max) || 0;
     const to = mode === "down" ? 0 : Math.max(1, max - 1);
     if (to >= max) return this.done("Speed.AtMinimum", { max });
-    await this.itemEffect(this.item.name, [{ key: "system.stats.speed.max", mode: AE_MODES.ADD, value: String(to - max) }]);
+    await this.itemEffect(this.item.name, [{ key: "system.stats.speed.max", type: AE_TYPES.ADD, value: String(to - max) }]);
     // A vehicle going faster than it now can slows down; one whose engines died coasts on.
     if (mode === "damaged" && (Number(speed.value) || 0) > to) await this.actor.update({ "system.stats.speed.value": to });
     this.done(mode === "down" ? "Speed.Down" : "Speed.Damaged", { from: max, to });
@@ -493,8 +493,8 @@ class CritRun {
     const strain = Number(stats.systemStrain?.max) || 0;
     // "to half their original values", rounding the remainder up
     await this.itemEffect(this.item.name, [
-      { key: "system.stats.hullTrauma.max", mode: AE_MODES.ADD, value: String(-Math.floor(hull / 2)) },
-      { key: "system.stats.systemStrain.max", mode: AE_MODES.ADD, value: String(-Math.floor(strain / 2)) },
+      { key: "system.stats.hullTrauma.max", type: AE_TYPES.ADD, value: String(-Math.floor(hull / 2)) },
+      { key: "system.stats.systemStrain.max", type: AE_TYPES.ADD, value: String(-Math.floor(strain / 2)) },
     ]);
     this.done("Destabilized", { hullFrom: hull, hullTo: hull - Math.floor(hull / 2), strainFrom: strain, strainTo: strain - Math.floor(strain / 2) });
   }
@@ -595,7 +595,7 @@ const INJURIES = {
   crippled: (run) => run.note("Crippled"),
   maimed: async (run) => {
     const skills = Object.keys(run.actor.system?.skills ?? {});
-    await run.itemEffect(run.item.name, skills.map((key) => ({ key: `system.skills.${key}.setback`, mode: AE_MODES.ADD, value: "1" })));
+    await run.itemEffect(run.item.name, skills.map((key) => ({ key: `system.skills.${key}.setback`, type: AE_TYPES.ADD, value: "1" })));
     run.done("Maimed");
     run.note("MaimedLimb");
   },
@@ -609,7 +609,7 @@ const INJURIES = {
     for (const [key, skill] of Object.entries(run.actor.system?.skills ?? {})) {
       const name = `${key} ${game.i18n.localize(skill?.label ?? "")}`.toLowerCase();
       const senses = name.includes("perception") || name.includes("vigilance");
-      changes.push({ key: `system.skills.${key}.upgradeDifficulty`, mode: AE_MODES.ADD, value: senses ? "3" : "2" });
+      changes.push({ key: `system.skills.${key}.upgradeDifficulty`, type: AE_TYPES.ADD, value: senses ? "3" : "2" });
     }
     await run.itemEffect(run.item.name, changes);
     run.done("Blinded");

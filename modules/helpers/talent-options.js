@@ -52,6 +52,13 @@ import TalentSpy from "./talent-spy.js";
 import TalentSwashbuckler from "./talent-swashbuckler.js";
 import TalentMisc from "./talent-misc.js";
 import TalentVeterans from "./talent-veterans.js";
+import TalentUpgrades from "./talent-upgrades.js";
+import Traits from "./traits.js";
+import GearRules from "./gear-rules.js";
+import Substances from "./substances.js";
+import CrewActions from "./crew-actions.js";
+import TextTalents from "./text-talents.js";
+import PopoutEditor from "../popout-editor.js";
 import ForceChecks from "./force-checks.js";
 import ForceEffects from "./force-effects.js";
 import ForceTalents from "./force-talents.js";
@@ -59,7 +66,7 @@ import MartialProwess, { MARTIAL_PROWESS, MARTIAL_PROWESS_STRAIN } from "./marti
 import TwoWeapon from "./two-weapon.js";
 import { payDestiny } from "./talent-combat.js";
 
-const FIELDS = ["proficiency", "ability", "challenge", "difficulty", "boost", "setback", "success", "advantage", "threat", "triumph", "despair", "light", "dark"];
+const FIELDS = ["proficiency", "ability", "challenge", "difficulty", "boost", "setback", "remsetback", "success", "failure", "advantage", "threat", "triumph", "despair", "light", "dark"];
 const SOCIAL = ["charm", "coercion", "deception", "leadership", "negotiation"];
 const ITEM_STEPS = ["None", "Minor", "Moderate", "Major"];
 
@@ -235,7 +242,11 @@ export default class TalentOptions {
       } });
     }
     if (item?.documentName === "Item" && item.uuid && ranks("Exceed Specifications") > 0) {
-      add({ key: "exceedSpecs", talent: "Exceed Specifications", label: t("ExceedSpecs"), itemUuid: item.uuid, apply: (pool) => (pool.boost += 1) });
+      add({ key: "exceedSpecs", talent: "Exceed Specifications", label: t(ranks("Exceed Specifications (Improved)") > 0 ? "ExceedSpecsImproved" : "ExceedSpecs"), itemUuid: item.uuid, apply: (pool) => {
+        // Improved: the ability upgraded once instead of the boost die
+        if (ranks("Exceed Specifications (Improved)") > 0) pool.upgrade(1);
+        else pool.boost += 1;
+      } });
     }
     if (kind === "medicine" && ranks("Surgeon (Improved)") > 0 && ranks("Surgeon") > 0) {
       add({ key: "surgeonImproved", talent: "Surgeon (Improved)", label: t("SurgeonImproved"), kind: "count", max: ranks("Surgeon"), strainPer: 1,
@@ -264,6 +275,16 @@ export default class TalentOptions {
     TalentMisc.options({ app, actor, item, skill, add: (option) => add({ ...option, prefix: true }) });
     // Crippling Blow, Clanker Killer, Exhaust Port (helpers/talent-veterans.js)
     TalentVeterans.options({ app, actor, item, add: (option) => add({ ...option, prefix: true }) });
+    TalentUpgrades.options({ app, actor, item, skill, add: (option) => add({ ...option, prefix: true }) });
+    // Plot Course (helpers/crew-actions.js)
+    CrewActions.options({ app, item, add: (option) => add({ ...option, prefix: true }) });
+    // the drugs the character is under, Neutralizer (helpers/substances.js)
+    Substances.options({ app, actor, item, skill, add: (option) => add({ ...option, prefix: true }) });
+    // Tibanna-Jacked, Dual-Phase, a med-aid patch (helpers/gear-rules.js)
+    GearRules.options({ app, actor, item, skill, add: (option) => add({ ...option, prefix: true }) });
+    // whatever the text of a talent, trait or worn gear nothing else automates offers (helpers/text-talents.js)
+    Traits.options({ actor, item, skill, add: (option) => add({ ...option, prefix: true }) });
+    TextTalents.options({ actor, item, skill, add: (option) => add({ ...option, prefix: true }) });
     // Force powers combined with the check, and the talents that let Force dice join it (helpers/force-talents.js)
     powers();
     ForceTalents.options({ app, actor, item, skill, add: (option) => add({ ...option, prefix: true }) });
@@ -314,7 +335,7 @@ export default class TalentOptions {
   /** An option's label; tier-A labels leave the talent's name to be put in front of them. */
   static _labelHTML(option) {
     const label = typeof option.label === "function" ? option.label() : option.label;
-    return option.prefix ? `<span><strong>${escapeHTML(option.talent)}:</strong> ${escapeHTML(label)}</span>` : escapeHTML(label);
+    return option.prefix ? `<span${option.tooltip ? ` data-tooltip="${escapeHTML(option.tooltip)}"` : ""}><strong>${escapeHTML(option.talent)}:</strong> ${option.symbols ? PopoutEditor.replaceDiceSymbols(escapeHTML(label)) : escapeHTML(label)}</span>` : escapeHTML(label);
   }
 
   /** The skill / characteristic pair a swap option points the dialog at (some pick it from a list). */
@@ -533,6 +554,9 @@ export default class TalentOptions {
           actorUuid: option.actorUuid,
           damage: option.damage ?? 0,
           stunDamage: Boolean(option.stunDamage),
+          quality: option.quality ?? null,
+          qualityRank: option.qualityPer ? choice.count * option.qualityPer : option.qualityRank ?? 0,
+          qualityPer: option.qualityPer ?? 0,
           itemUuid: option.itemUuid ?? null,
           destiny: Boolean(option.destiny),
           after: option.after ?? null,
@@ -575,14 +599,26 @@ export default class TalentOptions {
     const list = this.chosen(app);
     const damage = list.reduce((sum, choice) => sum + (Number(choice.damage) || 0), 0);
     const merciful = list.some((choice) => choice.stunDamage);
-    if (!damage && !merciful) return boosts;
+    // a quality an option puts on the attack (Rapid Fire's Auto-fire)
+    const added = list.filter((choice) => choice.quality);
+    if (!damage && !merciful && !added.length) return boosts;
     const { default: AttackBoosts } = await import("./attack-boosts.js");
     const merged = { damage: (boosts?.damage ?? 0) + damage, crit: boosts?.crit ?? 0, qualities: [...(boosts?.qualities ?? [])], note: boosts?.note ?? "" };
     if (merciful && !merged.qualities.some((quality) => normalize(quality.name) === "stundamage")) {
       const found = await AttackBoosts.lookupQuality("Stun Damage");
       merged.qualities.push({ name: "Stun Damage", rank: 0, description: found?.description ?? "", img: found?.img ?? null });
     }
-    if (!merged.note) merged.note = list.filter((choice) => choice.damage || choice.stunDamage).map((choice) => choice.talent).join(", ");
+    for (const { quality: name, qualityRank, qualityPer: per } of added) {
+      const there = merged.qualities.find((quality) => normalize(quality.name) === normalize(name));
+      if (there) {
+        // paid for by the rank (Arquebus): on top of what aiming gave
+        if (per) there.rank = (Number(there.rank) || 0) + (Number(qualityRank) || 0);
+        continue;
+      }
+      const found = await AttackBoosts.lookupQuality(name);
+      merged.qualities.push({ name, rank: Number(qualityRank) || 0, description: found?.description ?? "", img: found?.img ?? null });
+    }
+    if (!merged.note) merged.note = list.filter((choice) => choice.damage || choice.stunDamage || choice.quality).map((choice) => choice.talent).join(", ");
     return AttackBoosts.normalize(merged);
   }
 
@@ -659,6 +695,9 @@ export default class TalentOptions {
     // Greased Palms' money and maneuver, ...They Can't Refuse's despair (helpers/talent-misc.js)
     try {
       lines.push(...(await TalentMisc.afterOptions(message, list)));
+      lines.push(...(await TalentUpgrades.afterOptions(message, list)));
+      lines.push(...(await GearRules.afterOptions(list)));
+      await Traits.afterOptions(list);
     } catch (err) {
       CONFIG.logger?.warn?.("Talent Automation: could not apply a talent's effect", err);
     }

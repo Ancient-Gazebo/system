@@ -56,9 +56,11 @@ async function subspeciesChoice(item) {
       own.abilities.push({ name: read.name, description: ImportHelpers.cleanDescription(option.Description) });
     }
     own.weapons = await speciesWeapons(kind);
+    // the species' own figure counts for all of them
+    if (!number(item.CyberneticsAdjust) && number(kind.CyberneticsAdjust)) own.cybernetics = number(kind.CyberneticsAdjust);
     options.push(own);
   }
-  const gives = (option) => ["ranks", "career", "talents", "train", "abilities", "weapons"].some((field) => option[field].length) || Object.keys(option.attributes).length > 0;
+  const gives = (option) => option.cybernetics || ["ranks", "career", "talents", "train", "abilities", "weapons"].some((field) => option[field].length) || Object.keys(option.attributes).length > 0;
   return options.some(gives) ? { key: "subspecies", name: "Subspecies", options } : null;
 }
 
@@ -192,6 +194,13 @@ export default class Species {
                 };
               }
             });
+
+            // a species that carries more (Cosian), as a modifier of its own: the (inherent) effect sets the threshold to Brawn
+            // outright. And one with room for more cybernetics or none (ActorFFG#_prepareCyberneticsData)
+            const carries = number(item.StartingAttrs?.EncumbranceBonus);
+            if (carries) data.data.attributes[ImportHelpers.attrKey()] = { mod: "EncumbranceMax", modtype: "Stat", value: carries, exclude: false };
+            const cybernetics = number(item.CyberneticsAdjust);
+            if (cybernetics) data.flags.starwarsffg.cyberneticsCap = cybernetics;
 
             // populate species bonus skills
             if (item?.SkillModifiers?.SkillModifier) {

@@ -34,7 +34,7 @@ import { askChoices, askCount, chargeStrain, payDestiny, skillKind, slug, stampU
 import { actedThisRound, mark, skillChanges } from "./talent-tactics.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { NEGATIVE, POSITIVE, addToCard, blanks, changeDice, facesOf } from "./signature-dice.js";
-import { AE_MODES } from "../config/ffg-active-effect-modes.js";
+import { AE_TYPES } from "../config/ffg-active-effect-types.js";
 import { escapeHTML } from "./html.js";
 
 const TOOL = "talent-sig-";
@@ -43,7 +43,7 @@ const BARGAIN = ["charm", "coercion", "deception", "negotiation"];
 const BANDS = ["engaged", "short", "medium", "long", "extreme"];
 const t = (key, data) => (data ? game.i18n.format(`SWFFG.Signature.${key}`, data) : game.i18n.localize(`SWFFG.Signature.${key}`));
 const say = (key, data) => t(`Done.${key}`, data);
-const add = (path, value) => ({ key: `system.stats.${path}`, mode: AE_MODES.ADD, value: String(value) });
+const add = (path, value) => ({ key: `system.stats.${path}`, type: AE_TYPES.ADD, value: String(value) });
 const act = (key, icon, run, extra = {}) => ({ key, icon, run, label: t(`Act.${key}`), ...extra });
 const me = (ctx) => targetOf(ctx.actor);
 const without = (targets, actor) => targets.filter((target) => target.actor.uuid !== actor.uuid);

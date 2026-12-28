@@ -5,6 +5,8 @@ import SharedMemories from "../helpers/shared-memories.js";
 import WeaponQualities from "../helpers/weapon-qualities.js";
 import RangeBands from "../helpers/range-bands.js";
 import AttackModifiers from "../helpers/attack-modifiers.js";
+import ShipDefense from "../helpers/ship-defense.js";
+import OpposedCheck from "../helpers/opposed-check.js";
 import AttackBoosts from "../helpers/attack-boosts.js";
 import TalentOptions from "../helpers/talent-options.js";
 import TalentCombat from "../helpers/talent-combat.js";
@@ -109,6 +111,8 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
      */
     this.messageFlags = rollOptions?.messageFlags ?? null;
     this.onRolled = rollOptions?.onRolled ?? null;
+    /** The vehicle a crew member rolls aboard (helpers/crew-actions.js). */
+    this.crewVehicle = rollOptions?.crewVehicle ?? null;
     /**
      * The range measured for a weapon attack and what it set the difficulty to (helpers/range-bands.js
      * RangeBands.attack), shown above the pool. null when nothing was measured.
@@ -116,6 +120,8 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
     this.rangeNotice = rollOptions?.rangeNotice ?? null;
     /** Talent tick boxes for the attack (Dynamic Fire, It's Personal; helpers/attack-modifiers.js). */
     this.attackOptions = rollOptions?.attackOptions ?? [];
+    /** Whose skill opposes the check, and with which skill (helpers/opposed-check.js). */
+    this.opposed = rollOptions?.opposed ?? null;
     /** Attack Boosts already entered by whoever sent this pool to the player (helpers/attack-boosts.js). */
     const sentBoosts = AttackBoosts.normalize(rollOptions?.attackBoosts);
     if (sentBoosts) this._attackBoosts = sentBoosts;
@@ -139,7 +145,8 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
     // Which pool the dialog shows/rolls when an Adversary is targeted. Defaults
     // to the Adversary pool so the upgrade is applied by default. Only takes
     // effect while adversaryRanks > 0.
-    this._adversaryMode = true;
+    // An Adversary only makes combat checks harder: any other check starts without it.
+    this._adversaryMode = !this.opposed;
     // How many of the Adversary's difficulty upgrades the user has manually
     // peeled back with the Downgrade Difficulty button. The Adversary upgrade is
     // computed on a clone rather than stored in the base pool, so a downgrade has
@@ -373,7 +380,6 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
     };
 
     let canUserAddAudio = await game.settings.get("starwarsffg", "allowUsersAddRollAudio");
-    let canUserAddFlavor = game.user.isGM || !this?.roll?.flavor;
 
     if (game.user.isGM) {
       game.playlists.contents.forEach((playlist) => {
@@ -494,6 +500,9 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
     // dice passed on to this character out of combat (helpers/passed-dice.js)
     PassedDice.decorateRollBuilder(this, html);
     AttackModifiers.decorateRollBuilder(this, html);
+    // the defense zone of a targeted vehicle (helpers/ship-defense.js)
+    ShipDefense.decorateRollBuilder(this, html);
+    OpposedCheck.decorateRollBuilder(this, html);
     // talents used as the check is made, mostly for strain (helpers/talent-options.js)
     TalentOptions.decorateRollBuilder(this, html);
     WeaponQualities.decorateRollBuilder(this, html);
@@ -996,6 +1005,7 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
     this._skillDice = this._readSkillDice();
     if (this._autoFire && !TalentTactics.ignoresAutoFire(this.roll.data?.document)) this.dicePool.difficulty += 1;
     AttackModifiers.reapply(this);
+    ShipDefense.reapply(this);
     AimManeuver.reapply(this);
     TalentOptions.reapply(this);
     const html = $(this.element);
@@ -1047,6 +1057,7 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       if (this._autoFire && !TalentTactics.ignoresAutoFire(this.roll.data?.document)) this.dicePool.difficulty += 1;
       // so are the talents ticked for this attack
       AttackModifiers.reapply(this);
+      ShipDefense.reapply(this);
       // and a two-weapon check's extra difficulty (picking the second weapon is itself such a swap)
       TwoWeapon.reapply(this);
       // and the aims' dice, a Called Shot's too
@@ -1055,6 +1066,8 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       ImprovisedWeapons.reapply(this);
       // and the talent options' dice
       TalentOptions.reapply(this);
+      // another skill may be opposed by another one
+      OpposedCheck.decorateRollBuilder(this, html);
       // Keep the chat card honest: the flavor line names the skill that was actually rolled.
       this.roll.skillName = rolled.label ?? this.roll.skillName;
       // The "(default - X)" characteristic option depends on the selected skill, so it is relabelled

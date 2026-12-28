@@ -16,6 +16,8 @@ import { isVehicleGroup } from "./minions.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
 import { escapeHTML } from "./html.js";
+import TalentUpgrades from "./talent-upgrades.js";
+import GearRules from "./gear-rules.js";
 
 const ZONES = ["fore", "port", "starboard", "aft"];
 const PER_DEFENSE = { minor: 10, major: 5 };
@@ -85,12 +87,13 @@ export default class Collisions {
     if (!answer || typeof answer !== "object") return;
     for (const [index, { actor, name }] of involved.entries()) {
       const { on, zone } = answer.hits[index];
-      if (on) await this.strike(actor, { name, zone, kind: answer.kind });
+      // Crash Through: the armor of the vehicle that ran into it (helpers/talent-upgrades.js)
+      if (on) await this.strike(actor, { name, zone, kind: answer.kind, instigator: actor === vehicle, crash: actor === vehicle ? 0 : TalentUpgrades.crashThrough(vehicle) });
     }
   }
 
   /** One vehicle's Critical Hit. */
-  static async strike(actor, { name = actor.name, zone, kind }) {
+  static async strike(actor, { name = actor.name, zone, kind, crash = 0, instigator = false }) {
     const roller = new CriticalRollerFFG({
       applyContext: { critType: "criticaldamage", preferredTableName: "Critical Damage", targetName: name, actorUuid: actor.uuid },
     });
@@ -98,11 +101,15 @@ export default class Collisions {
     if (!table) return ui.notifications.warn(game.i18n.localize("SWFFG.ApplyCrit.NoTable"));
 
     const existing = actor.items.filter((item) => item.type === "criticaldamage").length;
-    const defense = n(actor.system?.stats?.shields?.[zone]);
+    // Ram Attachment, Reinforced Cowlings (helpers/gear-rules.js)
+    const fitted = GearRules.collision(actor);
+    const defense = n(actor.system?.stats?.shields?.[zone]) + (instigator ? fitted.defence : 0);
     const own = ItemRules.incomingCritRoll(actor);
     const breakdown = [];
     if (existing) breakdown.push({ label: t("Existing"), count: existing, contribution: existing * 10 });
     if (defense) breakdown.push({ label: t("Defense", { zone: game.i18n.localize(`SWFFG.VehiclePilot.Zone.${zone}`) }), count: defense, contribution: -defense * PER_DEFENSE[kind] });
+    if (crash) breakdown.push({ label: "Crash Through", count: null, contribution: crash });
+    if (fitted.crit) breakdown.push({ label: game.i18n.localize("SWFFG.GearRules.Line.fitted"), count: null, contribution: -fitted.crit });
     if (own) breakdown.push({ label: t("Own"), count: null, contribution: own });
     const modifier = breakdown.reduce((sum, line) => sum + line.contribution, 0);
     const roll = await new Roll(modifier ? `1d100 ${modifier > 0 ? "+" : "-"} ${Math.abs(modifier)}` : "1d100").evaluate();

@@ -7,6 +7,8 @@
  * right-click context menu of the public card.
  */
 import ItemRules from "./item-rules.js";
+import GearRules from "./gear-rules.js";
+import Traits from "./traits.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import IonRules from "./ion.js";
 import { attackTarget, ownTargetsOnly, playersMayApply } from "./attack-target.js";
@@ -27,6 +29,9 @@ import HitTalents, { cardDrawn } from "./hit-talents.js";
 import { shownStat } from "./shown-stat.js";
 
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
+import { involuntaryStrain } from "./talent-upgrades.js";
+import Substances from "./substances.js";
+import CrewActions from "./crew-actions.js";
 
 /**
  * Block / Deflect tiers. These replace the old Parry / Reflect ranks field: the
@@ -42,8 +47,8 @@ const BLOCK_TIERS = [
 ];
 
 /** Strain the defender pays per use of Block / Deflect. 3 is the printed cost;
- * unarmed Block is 2, and 1 is left available for further talent reductions. */
-const STRAIN_PER_USE_OPTIONS = [3, 2, 1];
+ * unarmed Block is 2, and 1 is left available for further talent reductions; an attacker's ability can make it dearer. */
+const STRAIN_PER_USE_OPTIONS = [3, 2, 1, 4, 5];
 
 const ANTI_VEHICLE_DIVISOR = 10;
 
@@ -331,7 +336,10 @@ export class ApplyDamage {
     const successes = hasFixedDamage(itemData) ? 0 : Number(message.rolls?.[0]?.ffg?.success) || 0;
     // Weak Core: damage the GM took off each hit with threat (helpers/item-rules.js)
     const damageDown = Math.max(0, parseInt(message.getFlag(game.system.id, "spend")?.damageDown, 10) || 0);
-    const autoDamage = Math.max(0, baseDamage + successes - damageDown);
+    // Ionizing Coils against a droid and the like (helpers/gear-rules.js)
+    const gearDamage = [...GearRules.damageAgainst(itemData, a), ...Traits.damage(TalentAutomation.attacker(message), itemData)];
+    for (const entry of gearDamage) twoWeaponNotes.push({ text: `${entry.name}: ${game.i18n.format("SWFFG.GearRules.Damage.against", { count: entry.damage > 0 ? `+${entry.damage}` : entry.damage, name: a.name })}` });
+    const autoDamage = Math.max(0, baseDamage + successes - damageDown + gearDamage.reduce((sum, entry) => sum + entry.damage, 0));
     // Made to Kill: no strain damage; Static Charged: wounds bring 1 strain; Trainer's Mark (helpers/item-rules.js)
     const itemRules = ItemRules.damageRulesOf(message, itemData).rules;
     if (itemRules.madeToKill) canChoosePool = false;
@@ -360,7 +368,7 @@ export class ApplyDamage {
     // once the form grew, and a row here cannot be laid out away by dialog form styling.
     // A Stun Damage weapon deals its damage as strain, and an Ion weapon deals it to a vehicle's
     // system strain, so open on that track instead of making the GM switch it every time.
-    const strainFirst = !itemRules.madeToKill && WeaponQualities.defaultDamagePool(itemData, isVehicleTarget) === "strain";
+    const strainFirst = !itemRules.madeToKill && WeaponQualities.defaultDamagePool(itemData, isVehicleTarget, a) === "strain";
     const poolRow = canChoosePool
       ? `<label>${applyToLabel}:</label>
          <select name="pool" style="width:100%;">
@@ -388,6 +396,8 @@ export class ApplyDamage {
     const damageTalents = attacker ? TalentAttacks.damageTalents(message, attacker, itemData) : [];
     // the defender's side: Heroic Resilience, Stronger Than Flesh (Supreme), Hold Together, Barrel Roll (helpers/talent-reactions.js)
     const defenceTalents = TalentAutomation.enabled ? TalentReactions.damageTalents(a, { message, tokenUuid: target.uuid }) : [];
+    // what the target's armour does against this kind of hit (helpers/gear-rules.js)
+    const gearRows = GearRules.defenceRows(a, itemData);
     // Protect on the target, and what its committed dice take off every hit (helpers/force-effects.js)
     const protections = ForceEffects.protections(a);
     // signature abilities: a soak to ignore, hits to halve, Peerless Interception (helpers/signature-rules.js)
@@ -424,6 +434,7 @@ export class ApplyDamage {
       </div>
       ${TalentAttacks.damageTalentsHTML(damageTalents)}
       ${TalentReactions.damageTalentsHTML(defenceTalents)}
+      ${GearRules.damageHTML(gearRows)}
       ${ForceEffects.protectHTML(protections)}
       ${SignatureRules.damageHTML(abilities)}
     `;
@@ -499,7 +510,7 @@ export class ApplyDamage {
             const hits = num("hits", 1, 1);
             const damage = num("damage", 0, 0);
             const pierce = num("pierce", 0, 0);
-            const reduction = num("reduction", 0, 0);
+            let reduction = num("reduction", 0, 0);
             const block = num("block", 0, 0);
             let interception = block > 0 ? abilities.interception : null;
             let blockValue = block + (interception?.extra ?? 0);
@@ -535,7 +546,9 @@ export class ApplyDamage {
               blockStrain = defence.barrel.strain;
               blockName = "Barrel Roll";
             }
-            const pool = defence.holdTogether && strainPath ? "strain" : (canChoosePool ? root.querySelector('select[name="pool"]')?.value : "wounds") || "wounds";
+            // Pressure Point: strain instead of wounds, soak ignored (helpers/talent-upgrades.js)
+            const pressure = Boolean(strainPath && root.querySelector('[name="talentdmg-pressurePoint"]')?.checked);
+            const pool = (defence.holdTogether || pressure) && strainPath ? "strain" : (canChoosePool ? root.querySelector('select[name="pool"]')?.value : "wounds") || "wounds";
             const path = pool === "strain" ? strainPath : woundPath;
             const poolLabel = pool === "strain" ? strainLabel : woundLabel;
             if (!path) {
@@ -546,13 +559,16 @@ export class ApplyDamage {
             // Crossing scales upward: a ship-scale weapon striking a personal-scale target hits far
             // harder than its printed damage. Scale first, so Block / Deflect and Damage Reduction
             // then come off the real incoming figure rather than the unscaled one.
-            const scaledDamage = scaleHit(damage, profile);
+            const gear = GearRules.readDamage(root, gearRows, pool === "strain");
+            reduction += gear.less;
+            const scaled = (value) => (gear.half ? Math.ceil(scaleHit(value, profile) / 2) : scaleHit(value, profile));
+            const scaledDamage = scaled(damage);
             // For a vehicle, `pierce` here holds Breach ranks and `soakValue` holds Armour points:
             // subtract Breach from Armour first, then convert to soak-equivalent via the scale
             // multiplier (x10 vs a personal weapon, x1 vs a ship weapon). For every other target
             // the multiplier is 1 and this is the original soak-minus-pierce calculation.
             const noSoak = Boolean(abilities.noSoak && root.querySelector('[name="signatureNoSoak"]')?.checked);
-            const effectiveSoak = noSoak ? 0 : Math.max(0, soakValue + defence.soak - pierce) * armourMultiplier;
+            const effectiveSoak = noSoak || gear.noSoak || pressure ? 0 : Math.max(0, soakValue + defence.soak + gear.soak - pierce) * armourMultiplier;
 
             // Every hit is resolved on its own: soak and Damage Reduction apply to each one, and
             // Block / Deflect only to the hits it was actually spent on. That is what makes
@@ -575,7 +591,7 @@ export class ApplyDamage {
             const talentDamage = TalentAttacks.readDamageTalents(root, damageTalents);
             let talentLines = [];
             let talentHit = null;
-            if (talentDamage.total > 0) {
+            if (talentDamage.chosen.length) {
               try {
                 talentLines = await TalentAttacks.payDamageTalents(attacker, talentDamage.chosen, message, itemData);
               } catch (err) {
@@ -584,24 +600,30 @@ export class ApplyDamage {
                 return;
               }
               const mitigation = plainHits > 0 ? 0 : blockValue;
-              talentHit = resolveHit(mitigation, scaleHit(damage + talentDamage.total, profile));
+              talentHit = resolveHit(mitigation, scaled(damage + talentDamage.total));
               applied += talentHit.applied - (plainHits > 0 ? plainHit.applied : blockedHit.applied);
             }
 
             // Protect takes its damage off one hit, the talents' one when there is one
             const protect = ForceEffects.readProtect(root, protections);
-            const hitDamage = talentHit ? scaleHit(damage + talentDamage.total, profile) : scaledDamage;
+            const hitDamage = talentHit ? scaled(damage + talentDamage.total) : scaledDamage;
             if (protect) {
               const mitigation = plainHits > 0 ? 0 : blockValue;
               const before = talentHit ?? (plainHits > 0 ? plainHit : blockedHit);
               applied += resolveHit(mitigation + protect.amount, hitDamage).applied - before.applied;
             }
 
+            // Reactive Plating: the encounter's first hit only
+            if (gear.once) {
+              const mitigation = (plainHits > 0 ? 0 : blockValue) + (protect?.amount ?? 0);
+              applied += resolveHit(mitigation + gear.once, hitDamage).applied - resolveHit(mitigation, hitDamage).applied;
+            }
+
             // Unmatched Protection halves hits, rounded up, before soak: the biggest one first, then plain ones, then blocked
             const halved = abilities.halve ? Math.min(num("signatureHalve", 0, 0), abilities.halve.left, hits) : 0;
             const abilityLines = [];
             if (halved) {
-              const mitigation = (plainHits > 0 ? 0 : blockValue) + (protect?.amount ?? 0);
+              const mitigation = (plainHits > 0 ? 0 : blockValue) + (protect?.amount ?? 0) + gear.once;
               applied += resolveHit(mitigation, Math.ceil(hitDamage / 2)).applied - resolveHit(mitigation, hitDamage).applied;
               const plain = Math.min(halved - 1, Math.max(0, plainHits - 1));
               const half = Math.ceil(scaledDamage / 2);
@@ -620,6 +642,14 @@ export class ApplyDamage {
             // merges them into a single update.
             const costPath = strainPath ?? woundPath;
             const costLabel = strainPath || blockedBy ? strainLabel : woundLabel;
+            // Resolve, Bound Together: less strain than was dealt
+            const steady = pool === "strain" ? involuntaryStrain(a, applied) : null;
+            if (steady?.note) {
+              applied = steady.amount;
+              abilityLines.push(steady.note);
+            }
+            // Wracking Venom: whatever is suffered is two more
+            if (applied > 0) applied += Substances.wracked(a);
             const deltas = [{ path, delta: applied }];
             if (blockStrain && !blockedBy) deltas.push({ path: costPath, delta: blockStrain });
             const ruleLines = [...abilityLines];
@@ -748,6 +778,9 @@ export class ApplyDamage {
             // Swing 'Em Right Round: the body swung is hurt as well
             const swung = await PcAbilities.swungDamage(itemData, damage, hits).catch(() => null);
             if (swung) ruleLines.push(swung);
+            // Reactive Plating spent, a tractor beam's hold, Blast Knuckles' strain
+            ruleLines.push(...(await GearRules.defenceUsed(gear.chosen).catch((err) => CONFIG.logger?.warn?.("ApplyDamage: gear failed", err) ?? [])));
+            ruleLines.push(...(await GearRules.afterDamage({ attacker: attacker ?? TalentAutomation.attacker(message), target: a, itemData }).catch((err) => CONFIG.logger?.warn?.("ApplyDamage: gear failed", err) ?? [])));
             if (ruleLines.length) publicContent += ruleLines.map((line) => `<p><i class="fa-solid fa-gear"></i> ${escapeHTML(line)}</p>`).join("");
             if (talentLines.length) publicContent += talentLines.map((line) => `<p><i class="fa-solid fa-star"></i> ${escapeHTML(line)}</p>`).join("");
             if (defence.lines.length) publicContent += defence.lines.map((line) => `<p><i class="fa-solid fa-shield-heart"></i> ${escapeHTML(line)}</p>`).join("");
@@ -776,6 +809,8 @@ export class ApplyDamage {
             if (pair) await TwoWeapon.recordApplied(message, second ? "second" : "primary", hits);
             // the ram's damage is taken, so its Critical in place of it no longer is
             if (ram) await Ramming.mark(message, "damage");
+            // Fire Discipline: every hit inflicts system strain as well
+            await CrewActions.afterDamage(message, { weapon: fromUuidSync(itemData?.flags?.starwarsffg?.uuid ?? itemData?.flags?.starwarsffg?.ffgUuid ?? "", { strict: false }), target: a, hits });
             // damage through to a vehicle lets a personal Ion weapon hit a component (helpers/ion.js)
             if (applied > 0 && a.type === "vehicle") {
               await IonRules.recordVehicleDamage(message, a);

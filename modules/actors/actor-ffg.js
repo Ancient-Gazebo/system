@@ -1,11 +1,12 @@
-import PopoutEditor from "../popout-editor.js";
 import ItemDamage from "../helpers/item-damage.js";
 import ItemRules from "../helpers/item-rules.js";
 import ModifierHelpers from "../helpers/modifiers.js";
 import { skillKeyIn } from "../helpers/skill-keys.js";
 import ImprovisedWeapons from "../helpers/improvised-weapons.js";
 import TalentAutomation from "../helpers/talent-automation.js";
+import SpeciesChoices from "../helpers/species-choices.js";
 import { legacyDeletionsToOperators } from "../helpers/update-operators.js";
+import TalentUpgrades from "../helpers/talent-upgrades.js";
 
 /**
  * Extend the base Actor entity.
@@ -402,7 +403,6 @@ export class ActorFFG extends Actor {
   prepareDerivedData() {
     const actor = this;
     const data = actor.system;
-    const flags = actor.flags;
 
     // Ensure every configured currency denomination is present (in-memory) so sheets and the
     // CurrencyManager always see a complete map, even on actors created before a denomination was
@@ -487,6 +487,9 @@ export class ActorFFG extends Actor {
     }
     // damaged armour and gear (helpers/item-damage.js)
     ItemDamage.applyToActor(actor);
+
+    // Defensive Training (helpers/talent-upgrades.js)
+    TalentUpgrades.applyDerived(actor);
 
     // Personal-scale defence (melee and ranged) is capped at 4 each. Armor, talents, and other
     // effects can otherwise stack a defence value above this with no upper bound. This runs last,
@@ -1032,7 +1035,8 @@ export class ActorFFG extends Actor {
    *
    * cap = Brawn + adjustment, where:
    *   Brawn      - the base cybernetics limit per the core rules (one cybernetic per point of Brawn).
-   *   adjustment - a manual, signed offset stored on the actor and changed with the +/- controls on
+   *   adjustment - what the species (flags.starwarsffg.cyberneticsCap) and More Machine Than Man give, or once the
+   *                +/- controls were used, that number instead: a manual, signed offset stored on the actor and changed on
    *                the inventory tab. This covers every source that alters the cap (species such as
    *                Droids or Ganks, implants, talents, etc.) without needing a separate modifier for
    *                each, per the GM's preference for a simple manual override.
@@ -1050,7 +1054,9 @@ export class ActorFFG extends Actor {
     const base = Number.isFinite(brawn) ? brawn : 0;
 
     const rawAdjustment = parseInt(actorData.flags?.starwarsffg?.config?.cyberneticsCapAdjustment, 10);
-    const adjustment = Number.isFinite(rawAdjustment) ? rawAdjustment : 0;
+    // set by hand it is the whole adjustment, as it was before the species and talents were read
+    const byHand = Number.isFinite(rawAdjustment);
+    const adjustment = byHand ? rawAdjustment : SpeciesChoices.cyberneticsCap(actorData) + TalentAutomation.ranks(actorData, "More Machine Than Man");
 
     const max = Math.max(0, base + adjustment);
 
@@ -1074,6 +1080,7 @@ export class ActorFFG extends Actor {
       max,
       base,
       adjustment,
+      byHand,
       overCap: installed > max,
       // used as the CSS class on the display block so an over-cap state can be highlighted
       cssClass: installed > max ? "cybernetics over-cap" : "cybernetics",

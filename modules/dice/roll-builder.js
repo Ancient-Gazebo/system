@@ -1318,6 +1318,13 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       this._initializeInputs(html);
     });
 
+    // the minus on a die: what a right click on it does
+    html.find(".pool-less").on("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      $(event.currentTarget).closest(".pool-container").trigger("contextmenu");
+    });
+
     html.find(".pool-container, .pool-additional").on("click", (event) => {
       let input;
 
@@ -1368,6 +1375,32 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
   }
 
   /**
+   * The ring and the lines next to the success chance.
+   * @param {object} odds   what the simulation came to
+   * @param {DicePoolFFG} pool
+   */
+  _paintOdds(odds, pool) {
+    const root = this.element?.querySelector(".ffg-odds");
+    if (!root) return;
+    const ring = root.querySelector(".ffg-odds-ring");
+    ring?.style.setProperty("--chance", odds.successProbability.toFixed(3));
+    ring?.classList.toggle("likely", odds.successProbability > 0.75);
+    ring?.classList.toggle("unlikely", odds.successProbability < 0.25);
+    const line = (name, text, shown = true) => {
+      const element = root.querySelector(`[data-odds="${name}"]`);
+      if (!element) return;
+      element.hidden = !shown;
+      element.querySelector("strong").textContent = text;
+    };
+    const percent = (value) => `${(value * 100).toLocaleString(undefined, { maximumFractionDigits: 0 })}%`;
+    const advantage = odds.averages.advantages - odds.averages.threats;
+    line("advantage", advantage.toLocaleString(undefined, { maximumFractionDigits: 1, signDisplay: "exceptZero" }));
+    // a triumph needs a proficiency die, a despair a challenge die
+    line("triumph", percent(odds.criticalSuccessProbability), pool.proficiency > 0 || pool.triumph > 0);
+    line("despair", percent(odds.criticalFailureProbability), pool.challenge > 0 || pool.despair > 0);
+  }
+
+  /**
    * Add the results of the dice simulation
    * @private
    */
@@ -1407,6 +1440,8 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       });
       const simResults = simPool.simulate();
       if (seq !== this._simSeq) return;
+
+      this._paintOdds(simResults, pool);
 
       let newClass = "";
       if (simResults.successProbability < .25) {

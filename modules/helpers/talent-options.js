@@ -62,6 +62,7 @@ import PopoutEditor from "../popout-editor.js";
 import ForceChecks from "./force-checks.js";
 import ForceEffects from "./force-effects.js";
 import ForceTalents from "./force-talents.js";
+import ConditionalEffects from "./conditional-effects.js";
 import MartialProwess, { MARTIAL_PROWESS, MARTIAL_PROWESS_STRAIN } from "./martial-prowess.js";
 import TwoWeapon from "./two-weapon.js";
 import { payDestiny } from "./talent-combat.js";
@@ -81,7 +82,7 @@ const t = (key, data) => (data ? game.i18n.format(`SWFFG.TalentOptions.${key}`, 
 function settleForce(app) {
   const pool = app?.dicePool;
   if (!pool) return;
-  const count = (value) => Math.max(0, Number(value) || 0);
+  const count = (value) => Math.max(0, Number(typeof value === "function" ? value() : value) || 0);
   const given = app._forceGiven?.pool === pool ? app._forceGiven.count : 0;
   const base = Math.max(0, count(pool.force) - given);
   let join = 0;
@@ -166,7 +167,7 @@ export default class TalentOptions {
    */
   static optionsFor(app) {
     const actor = rollerOf(app);
-    if (!(this.enabled || ForceEffects.enabled) || !actor || !["character", "nemesis", "rival", "minion"].includes(actor.type)) return [];
+    if (!actor || !["character", "nemesis", "rival", "minion"].includes(actor.type)) return [];
     const item = app.roll?.item;
     const weapon = item?.type === "weapon" ? item : null;
     const skill = baseSkillOf(app, actor);
@@ -174,6 +175,9 @@ export default class TalentOptions {
     const ranks = (name) => talentRanks(actor, name);
     const options = [];
     const add = (option) => options.push({ strain: 0, kind: "check", period: null, actorUuid: actor.uuid, ...option });
+    // modifiers that count only sometimes, whatever the table tools say (helpers/conditional-effects.js)
+    ConditionalEffects.options({ app, actor, skill, add: (option) => add({ ...option, prefix: true }) });
+    if (!(this.enabled || ForceEffects.enabled)) return options;
     const powers = () => ForceChecks.options({ app, actor, item, skill, add: (option) => add({ ...option, prefix: true }) });
     // Force powers' dice and effects have a toggle of their own (helpers/force-checks.js)
     if (!this.enabled) {

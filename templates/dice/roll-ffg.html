@@ -20,14 +20,15 @@
           {{> "systems/starwarsffg/templates/chat/roll-weapon-card.html"}}
         {{/if}}
       {{/if}}
-      <div class="ffgDiceArray">
+      <div class="ffgDiceArray{{#if neon}} ffg-neon-dice{{/if}}">
         <ol class="dice-rolls">
           {{#each ffgDice}} {{#if this.isFFG}} {{#each this.rolls}}
           <li class="roll">{{{this.result}}}</li>
           {{/each}} {{/if}} {{/each}}
         </ol>
       </div>
-      <div>
+      {{#if neon.line}}<div class="ffg-neon-line">{{{neon.line}}}</div>{{/if}}
+      <div{{#if neon}} class="ffg-neon-added"{{/if}}>
         {{#each addedResults}} {{#if (ne this.value 0)}}
         <div>{{#if this.negative}}-{{else}}+{{/if}}{{this.value}}{{{this.symbol}}}</div>
         {{/if}} {{/each}}
@@ -39,7 +40,7 @@
     {{/if}}
     {{#if publicRoll}}
       {{#if hasFFG}}
-      <ul>
+      <ul{{#if neon}} class="ffg-neon-verdict"{{/if}}>
         {{#if hasSuccess}}
           {{#if ffg.success}}
           <li class="roll-success">{{localize "SWFFG.RollSucceeded"}}</li>
@@ -47,11 +48,15 @@
           <li class="roll-failure">{{localize "SWFFG.RollFailure"}}</li>
           {{/if}}
         {{/if}}
+        {{#if neon}}
+          {{{neon.net}}}
+        {{else}}
         {{#each ffg as | result key|}}
           {{#if this}}
           <li>{{localize (lookup ../this.diceresults [key])}}: {{this}}</li>
           {{/if}}
         {{/each}}
+        {{/if}}
       </ul>
       {{/if}}
     {{/if}}

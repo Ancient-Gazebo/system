@@ -79,13 +79,15 @@ export default class PassedDice {
    * @param {object} [options]
    * @param {string} [options.name]  the roller's name as the card showed it
    * @param {?User} [options.author]  who rolled; decides the side of a roll made without an actor
+   * @returns {Promise<string>} the grant's id
    */
   static async queue(roller, kind, { name, author } = {}) {
     if (!game.user.isGM) throw new Error(game.i18n.localize("SWFFG.GMBridge.NoGM"));
     return serialized(async () => {
       const grants = this.all();
+      const id = foundry.utils.randomID();
       grants.push({
-        id: foundry.utils.randomID(),
+        id,
         kind,
         side: roller ? this.side(roller) : author?.isGM ? "gm" : "party",
         from: roller?.isToken ? roller.token?.baseActor?.uuid ?? roller.uuid : roller?.uuid ?? null,
@@ -93,7 +95,14 @@ export default class PassedDice {
         time: Date.now(),
       });
       await game.settings.set("starwarsffg", SETTING, grants);
+      return id;
     });
+  }
+
+  /** Take a waiting grant back (an undone spend). GM only. @returns {Promise<number>} 0 when a roll has used it */
+  static async takeBack(id) {
+    if (!game.user.isGM) return 0;
+    return (await this._claimLocal([id])).length;
   }
 
   /** A new session: dice passed on last session and never rolled are gone. GM only. */

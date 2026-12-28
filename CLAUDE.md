@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `6.0.23`, compatibility minimum 14 /
+(`system.json`: id `starwarsffg`, version `6.0.24`, compatibility minimum 14 /
 verified `"14.371"` — **V14 only**; V13 support was dropped in 5.0.27). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -472,6 +472,20 @@ on purpose — they are not build output to be regenerated.
     droid brains, chases, jumps, Tables 7-6 / 7-7; markers "talent-crew-..." on the vehicle), `helpers/ship-defense.js` (defense
     zones), `helpers/opposed-check.js`, `helpers/competitive-check.js` (card flag `contestCard`; each roll carries `contest`)
     and `helpers/attachment-fit.js` (what an attachment is made for, flag `fits`; asks, never refuses).
+    Since 6.0.24: `helpers/spend-panel.js` (Spend Results in the roll card; per user, `spendLayout`: "card" / "window". It only picks:
+    options, targets and checks are SpendResults', whose `process` carries a request's `picks` out in order. The report card's flag
+    `spendReport` holds the lines; what `_automate` returns as `undo` is what `_revert` takes back, so a new automation that can be
+    reversed returns one) and `helpers/conditional-effects.js` (Only Sometimes: effect flags `conditional` / `conditionalWhen`; the
+    dice are left out by `ActiveEffectFFG#shouldApplyChange`, so code that reads dice off an effect's CHANGES must ask
+    `effect.isConditionalChange(change)`) and `helpers/roll-card.js` (the neon roll card, per user, `rollCardLook`; its line of symbols is worked
+    out from the dice faces and `roll.ffg`, so a stored roll that is rewritten keeps adding up) and `helpers/xp-purchase.js` (what an
+    advance costs, buying and refunding it, for the sheet and the creator alike; talents and upgrades inside a tree are bought in item-sheet-ffg.js)
+    and `apps/character-creator.js` (works on the REAL actor, no draft; `flags.starwarsffg.creation` holds the step, the free ranks,
+    the money given and what was bought. The free ranks are ONE effect flagged `creationRanks`, rebuilt by `_syncRanks`; never edit
+    it. Refused while the skill has bought ranks, whose price counts them. `_note` writes only
+    the parts it changes: the GM and the player may both have the window open. World Items hide the compendium entry of their name;
+    unpriced items are never in the shop; `_completeSpecies` lends an old species copy the compendium's choices.
+    Replacing a species waits for the hook `ffgSpeciesRemoved`, called at the end of the deleteItem clean-up in swffg-main.js).
     They share `helpers/status-effects.js` (stacking "next check" statuses,
     statuses with a lifetime, and the stacking Upgrade Incoming Attacks statuses
     that `DiceHelpers.getDefenseUpgrades` reads off an attack's targets) and `helpers/combat-turns.js` (whose turn it is,

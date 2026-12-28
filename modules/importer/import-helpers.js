@@ -1171,10 +1171,26 @@ export default class ImportHelpers {
         for (const key of Object.keys(box?.attributes ?? {})) keys.add(key);
       }
     }
-    const stale = item.effects.filter((effect) => effect.name?.startsWith("attr") && !keys.has(effect.name)).map((effect) => effect.id);
+    const gone = item.effects.filter((effect) => effect.name?.startsWith("attr") && !keys.has(effect.name));
+    // Only Sometimes (helpers/conditional-effects.js) is the table's own: it goes over to the effect that does the same,
+    // else to the one that does it by another amount
+    const does = (effect, amount = true) => (effect._source.system?.changes ?? []).map((change) => `${change.key}${amount ? `=${change.value}` : ""}`).sort().join("|");
+    const conditional = gone.filter((effect) => effect.flags?.starwarsffg?.conditional).map((effect) => ({ does: does(effect), any: does(effect, false), when: effect.flags.starwarsffg.conditionalWhen ?? "" }));
+    const stale = gone.map((effect) => effect.id);
     if (stale.length) await item.deleteEmbeddedDocuments("ActiveEffect", stale, { noHook: true });
     await ImportHelpers.applyActiveEffectOnUpdate(item, { system });
     await ImportHelpers.applyTalentActiveEffects(item);
+    // the exact ones first, so that a changed one cannot take another's place
+    const updates = new Map();
+    for (const amount of [true, false]) {
+      for (const entry of conditional.filter((other) => !other.found)) {
+        const effect = item.effects.find((other) => does(other, amount) === (amount ? entry.does : entry.any) && !other.flags?.starwarsffg?.conditional && !updates.has(other.id));
+        if (!effect) continue;
+        entry.found = true;
+        updates.set(effect.id, { _id: effect.id, "flags.starwarsffg.conditional": true, "flags.starwarsffg.conditionalWhen": entry.when });
+      }
+    }
+    if (updates.size) await item.updateEmbeddedDocuments("ActiveEffect", [...updates.values()], { noHook: true });
   }
 
   static async getCompendiumPack(type, name) {

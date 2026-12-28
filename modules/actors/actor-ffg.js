@@ -1097,6 +1097,7 @@ export class ActorFFG extends Actor {
     const actorActiveEffects = actorData.getEmbeddedCollection("ActiveEffect");
     for (const effect of actorActiveEffects) {
       for (const change of effect.changes) {
+        if (effect.isConditionalChange?.(change)) continue;
         if (change.key.includes("system.skills")) {
           const skillName = change.key.split('.')[2].capitalize();
           const skillMod = change.key.split('.')[3];
@@ -1148,6 +1149,7 @@ export class ActorFFG extends Actor {
         // suppressed as well as disabled effects add nothing to the pool, so they are no source of it
         if (effect.active) {
           for (const change of effect.changes) {
+            if (effect.isConditionalChange?.(change)) continue;
             if (change.key.includes("system.skills")) {
               // system.skills.Astrogation.value
               const skillName = change.key.split('.')[2].capitalize();
@@ -1190,7 +1192,7 @@ export class ActorFFG extends Actor {
       if (!effect.active) continue;
       for (const change of effect.changes) {
         const match = change.key?.match(/^system\.characteristics\.(\w+)\.dice\.(\w+)$/);
-        if (!match) continue;
+        if (!match || effect.isConditionalChange?.(change)) continue;
         const [, characteristic, field] = match;
         const amount = parseInt(effect.scaleChangeValue?.(change) ?? change.value, 10);
         if (!amount) continue;

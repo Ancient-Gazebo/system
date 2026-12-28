@@ -116,6 +116,9 @@ const TYPE_FIELDS = {
   obligation: [NAME, DESCRIPTION],
 };
 
+/** The types that are only a name and a text. */
+const NAME_AND_TEXT = new Set(["background", "motivation", "obligation"]);
+
 /** Item types whose copies are reviewed. */
 export const COPY_TYPES = Object.keys(TYPE_FIELDS);
 
@@ -315,6 +318,43 @@ function lostModifiers(desc, type, copyData, sourceData) {
   const nameless = (mods) => mods.filter((mod) => /^unique mod\b/i.test(mod.name ?? "")).length;
   if (nameless(theirs) > nameless(mine)) lost.push(game.i18n.localize("SWFFG.ImportReview.OptionNames"));
   return lost;
+}
+
+/** What a stored modifier changes, whatever its value ("Roll Modifiers|Add Boost"). */
+const modifierTarget = (entry) => entry.split("|").slice(0, 2).join("|");
+
+/**
+ * The rows of a modifier list an import from before 5.0.20 wrote under a bare id or a name ("X4qPCTU47MZ45K5P", "Brawn")
+ * that say what one of `rows` says as well. isLiveModifier leaves such keys out, yet an installed attachment gives them
+ * all the same (createMissingModifierEffects, a weapon's roll modifiers), so beside the new row they count twice.
+ */
+function leftoverKeys(attrs, rows) {
+  const targets = new Set(modifierList(rows).map(modifierTarget));
+  return Object.entries(attrs ?? {})
+    .filter(([key, attr]) => attr && typeof attr === "object" && !key.startsWith("attr") && !isLiveModifier(key, attr) && targets.has(`${attr.modtype ?? ""}|${attr.mod ?? ""}`))
+    .map(([key]) => key);
+}
+
+/** The modifiers of the qualities that are in effect: on an attachment the installed options, elsewhere all of them. */
+function workingQualityModifiers(type, data) {
+  const raw = data.system?.itemmodifier;
+  return (Array.isArray(raw) ? raw : Object.values(raw ?? {}))
+    .filter((quality) => quality && (type !== "itemattachment" || TalentTree._bool(quality.system?.active)))
+    .flatMap((quality) => modifierList(quality.system?.attributes));
+}
+
+/**
+ * Out-of-date modifiers that the copy already has as a quality added by hand, or the other way round, in words. Imports
+ * used to leave an attachment's own Accurate or Inaccurate as text, so the GM installed the quality on the copy; since
+ * they write its dice as a modifier, taking that beside the kept quality counted it twice (6.0.24).
+ * @param {"modifiers"|"qualities"} taken  the field that would be taken over; the other one is kept
+ */
+function doubledModifiers(taken, type, copyData, sourceData) {
+  const plain = (data) => modifierList(data.system?.attributes);
+  const quality = (data) => workingQualityModifiers(type, data);
+  const [take, keep] = taken === "modifiers" ? [plain, quality] : [quality, plain];
+  const kept = new Set(missingFrom(keep(copyData), keep(sourceData)).map(modifierTarget));
+  return missingFrom(take(sourceData), take(copyData)).filter((entry) => kept.has(modifierTarget(entry))).map(modifierLabel);
 }
 
 /**
@@ -714,8 +754,10 @@ function sourceInfo(doc, cache) {
 
 /**
  * Compare a copy with its compendium entry.
- * `lost` names the working modifiers a customized field would lose to the compendium's version.
- * @returns {{fields: Array<{id, group, status: "outdated"|"custom", forced?: boolean, replacedText?: boolean, lost?: string[]}>,
+ * `lost` names the working modifiers a customized field would lose to the compendium's version, `doubled` those an
+ * out-of-date field would add a second time, and `another` marks an entry that has become a different one.
+ * @returns {{fields: Array<{id, group, status: "outdated"|"custom", forced?: boolean, replacedText?: boolean, lost?: string[],
+ *              doubled?: string[], another?: boolean}>,
  *            boxChanges: Array<{box, from, to, learned}>}}
  */
 function compare(copyData, info) {
@@ -753,6 +795,25 @@ function compare(copyData, info) {
     && copyData.system?.skill?.useBrawn === true
     && info.data.system?.characteristic?.value === "Brawn") {
     legacyBrawn.status = "outdated";
+  }
+
+  // Review Updates before 6.0.24 added an attachment's new modifiers beside the old rows (a Strength Enhancing System
+  // with Brawn +1 twice): the list reads as up to date, and is not
+  if (!statuses.has("modifiers") && copy.has("modifiers") && info.fields.has("modifiers")) {
+    const own = Object.fromEntries(Object.entries(copyData.system?.attributes ?? {}).filter(([key, attr]) => isLiveModifier(key, attr)));
+    if (leftoverKeys(copyData.system?.attributes, own).length) statuses.set("modifiers", { id: "modifiers", group: "modifiers", status: "outdated" });
+  }
+
+  for (const [taken, kept] of [["modifiers", "qualities"], ["qualities", "modifiers"]]) {
+    if (statuses.get(taken)?.status !== "outdated" || statuses.get(kept)?.status !== "custom") continue;
+    const doubled = doubledModifiers(taken, type, copyData, info.data);
+    if (doubled.length) statuses.get(taken).doubled = doubled;
+  }
+
+  // Nothing but a name and a text, and both are new: another entry took this one's place. Two backgrounds with one
+  // OggDude key shared an entry (importers/backgrounds.js), so "A Higher Calling" came to be "The High and Mighty".
+  if (NAME_AND_TEXT.has(type) && ["name", "description"].every((id) => statuses.get(id)?.status === "outdated")) {
+    for (const id of ["name", "description"]) statuses.get(id).another = true;
   }
 
   // A box that now holds a different talent or upgrade takes the new one's wording and modifiers whole:
@@ -1144,7 +1205,8 @@ function branch(update, keys) {
 }
 
 /**
- * Write a modifier list into an update: the new entries, and every old "attr*" key marked deleted.
+ * Write a modifier list into an update: the new entries, and every old "attr*" key marked deleted, along with the rows
+ * of older imports the new entries take the place of.
  * Built by hand, never through mergeObject: V14's mergeObject drops deletions (see update-operators.js).
  * A key kept with a different modifier (a copy whose modifier was edited by hand, set back to the
  * compendium's) goes in `rewrittenKeys`: its effect still applies the old one and has to be rebuilt.
@@ -1159,6 +1221,11 @@ function writeModifiers(parent, oldAttrs, newAttrs, removedKeys, rewrittenKeys) 
   }
   for (const [key, attr] of Object.entries(oldAttrs ?? {})) {
     if (!isLiveModifier(key, attr) || key in next) continue;
+    markDeleted(next, key);
+    removedKeys.add(key);
+  }
+  for (const key of leftoverKeys(oldAttrs, newAttrs)) {
+    if (key in next) continue;
     markDeleted(next, key);
     removedKeys.add(key);
   }

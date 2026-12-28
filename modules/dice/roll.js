@@ -1,3 +1,4 @@
+import RollCard from "../helpers/roll-card.js";
 import { messageModeOf } from "../helpers/message-mode.js";
 import { ForceDie } from "./dietype/ForceDie.js";
 import {migrateDataToSystem} from "../helpers/migration.js";
@@ -325,6 +326,8 @@ export class RollFFG extends Roll {
       };
     }
 
+    // each die with its face and the line of symbols (helpers/roll-card.js); null for the older pictures
+    const neon = isPrivate ? null : RollCard.context(this);
     const chatData = {
       formula: isPrivate ? "???" : this._formula,
       flavor: isPrivate ? null : chatOptions.flavor,
@@ -340,11 +343,12 @@ export class RollFFG extends Roll {
               isFFG: game.ffg.diceterms.includes(cls),
               rolls: d.results.map((r) => {
                 return {
-                  result: d.getResultLabel(r),
+                  result: (neon && RollCard.die(d, r)?.html) || d.getResultLabel(r),
                 };
               }),
             };
           }),
+      neon,
       hasFFG: this.hasFFG,
       hasStandard: this.hasStandard,
       // a roll of fixed results only (no dice) is a check too, unless all it holds is Force pips

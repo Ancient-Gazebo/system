@@ -124,7 +124,7 @@ export default class ImportReview extends ApplicationV2 {
         Object.entries(entries ?? {}).map(([importId, name]) => ({ pack, importId, name, key: `${pack}|${importId}` })));
       const sel = ImportReview.emptySelection();
       for (const row of scan.rows) {
-        if (row.outdated.length) sel.updates.add(row.uuid);
+        if (row.outdated.length && this._defaultChoices("updates", row).size) sel.updates.add(row.uuid);
       }
       for (const row of scan.replaced) {
         if (!row.awaitsCareers) sel.replaced.add(row.uuid);
@@ -350,6 +350,8 @@ export default class ImportReview extends ApplicationV2 {
       const choice = choices.get(key);
       // a box whose talent changed takes the new talent's modifiers whatever it had
       if (entry.lost && !entry.forced) choice.lost = [...(choice.lost ?? []), ...entry.lost];
+      if (entry.doubled) choice.doubled = [...(choice.doubled ?? []), ...entry.doubled];
+      if (entry.another) choice.another = true;
       choice.ids.push(entry.id);
       if (entry.box) choice.parts.push(this._fieldLabel(entry));
     };
@@ -365,16 +367,24 @@ export default class ImportReview extends ApplicationV2 {
 
   /**
    * The changes a row applies unless picked by hand: the out-of-date ones, or on a differing copy, all but
-   * those that would take working modifiers off it. A copy somebody gave a name of its own is most likely another
-   * item built on this one (a Power Zweihänder made from a powersword): nothing of it is picked.
+   * those that would take working modifiers off it. Never what the copy already has in another form (`doubled`), nor
+   * an entry that has become a different one (`another`). A copy that is an item of its own: nothing of it is picked.
    */
   _defaultChoices(kind, row) {
-    if (kind !== "updates" && this._ownName(row)) return new Set();
-    return new Set(this._choices(kind, row).filter((choice) => !choice.custom && !choice.lost).map((choice) => choice.key));
+    if (this._ownItem(kind, row)) return new Set();
+    return new Set(this._choices(kind, row)
+      .filter((choice) => !choice.custom && !choice.lost && !choice.doubled && !choice.another)
+      .map((choice) => choice.key));
   }
 
-  _ownName(row) {
-    return row.custom.some((entry) => entry.id === "name");
+  /**
+   * A copy somebody gave a name of its own is most likely another item built on this one (a Power Zweihänder made from
+   * a powersword). One the import left out of date may only be a character's renamed blaster, which still wants its
+   * fixes: that one also needs a text of its own (Hologoggles without a skill).
+   */
+  _ownItem(kind, row) {
+    const own = (id) => row.custom.some((entry) => entry.id === id);
+    return own("name") && (kind !== "updates" || own("description"));
   }
 
   _picked(kind, row) {
@@ -400,11 +410,17 @@ export default class ImportReview extends ApplicationV2 {
     if (customs.length) {
       notes.push(`<div class="ffg-review-override"><span>${loc(`${L}.Override`)}</span> ${customs.map((choice) => this._choiceHTML(kind, row, choice, picked)).join("")}</div>`);
     }
-    if (kind !== "updates" && this._ownName(row)) {
+    if (this._ownItem(kind, row)) {
       notes.push(`<span class="ffg-review-note ffg-review-warn"><i class="fa-solid fa-triangle-exclamation"></i> ${loc(`${L}.OwnName`, { name: escapeHTML(row.sourceName) })}</span>`);
     }
     for (const choice of choices.filter((entry) => entry.lost)) {
       notes.push(`<span class="ffg-review-note ffg-review-warn"><i class="fa-solid fa-triangle-exclamation"></i> ${loc(`${L}.LosesModifiers`, { field: choice.label, list: escapeHTML([...new Set(choice.lost)].join(", ")) })}</span>`);
+    }
+    for (const choice of choices.filter((entry) => entry.doubled)) {
+      notes.push(`<span class="ffg-review-note ffg-review-warn"><i class="fa-solid fa-triangle-exclamation"></i> ${loc(`${L}.Doubled`, { field: choice.label, list: escapeHTML([...new Set(choice.doubled)].join(", ")) })}</span>`);
+    }
+    if (choices.some((entry) => entry.another)) {
+      notes.push(`<span class="ffg-review-note ffg-review-warn"><i class="fa-solid fa-triangle-exclamation"></i> ${loc(`${L}.Another`, { name: escapeHTML(row.sourceName) })}</span>`);
     }
     for (const change of row.boxChanges ?? []) {
       // A bought box that now holds a different talent changes what the character has: flag it.

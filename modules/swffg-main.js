@@ -35,6 +35,8 @@ import DestinyTracker from "./ffg-destiny-tracker.js";
 import { defaultSkillList } from "./config/ffg-skillslist.js";
 import { skillModifierTypes } from "./config/ffg-modifiers.js";
 import SettingsHelpers from "./settings/settings-helpers.js";
+import RollCard from "./helpers/roll-card.js";
+import ConditionalEffects from "./helpers/conditional-effects.js";
 import {register_crew} from "./helpers/crew.js";
 import { registerChatTimestampGuard } from "./helpers/chat-timestamp-guard.js";
 
@@ -150,6 +152,7 @@ import Caretaker from "./helpers/caretaker.js";
 import TalentAttacks from "./helpers/talent-attacks.js";
 import ForceDuel from "./apps/force-duel.js";
 import NpcGenerator from "./apps/npc-generator.js";
+import CharacterCreator from "./apps/character-creator.js";
 import GmDestiny from "./apps/gm-destiny.js";
 import ImportReview from "./apps/import-review.js";
 import NpcRefit from "./apps/npc-refit.js";
@@ -306,6 +309,8 @@ Hooks.once("init", async function () {
     ForceDuel,
     // `game.ffg.NpcGenerator.open()` opens the minion / rival / nemesis builder.
     NpcGenerator,
+    // `game.ffg.CharacterCreator.open(actor)` opens the step-by-step creator on a character.
+    CharacterCreator,
     // `game.ffg.ImportReview.open()` lists the copies an OggDude import left out of date (GM).
     ImportReview,
     // `game.ffg.NpcRefit.open()` brings the items of older NPCs up to date, keeping their numbers (GM).
@@ -350,6 +355,7 @@ Hooks.once("init", async function () {
   registerToolControls();
   // The NPC Generator's Actors directory button; the sidebar is drawn before `ready`.
   NpcGenerator.register();
+  CharacterCreator.register();
   // The import review's settings (the last run, entries deleted from import compendiums) and the hooks
   // that record those deletions.
   registerCopySync();
@@ -535,6 +541,7 @@ Hooks.once("init", async function () {
   registerDefenseSkillSettings();
   NpcRefit.register();
   SpendResults.registerSettings();
+  RollCard.registerSettings();
   DestinySession.registerSettings();
   FlynsEcho.registerSettings();
   BondInvocation.registerSettings();
@@ -2268,8 +2275,11 @@ Hooks.once("ready", async () => {
         }
         toDelete.push(...actor.items.filter((i) => SpeciesChoices.isWeaponOf(i, item)).map((i) => i.id));
         if (toDelete.length > 0) {
-          actor.deleteEmbeddedDocuments("Item", toDelete);
+          await actor.deleteEmbeddedDocuments("Item", toDelete);
         }
+        // whoever replaces the species waits for this (apps/character-creator.js): the XP log and the granted talents,
+        // found by name, are only safe to write once the old ones are gone
+        Hooks.callAll("ffgSpeciesRemoved", actor, item);
       }
     }
   });
@@ -2364,6 +2374,7 @@ Hooks.once("ready", async () => {
   registerStatusExpiry();
   registerCritAutomation();
   SpendResults.register();
+  ConditionalEffects.register();
   BondInvocation.register();
   DestinyReroll.register();
   TalentRerolls.register();

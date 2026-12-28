@@ -47,9 +47,60 @@
     </details>
     {{/if}}
     <div class="dice-pool"></div>
-    <div class="simulation" {{#if simDisplay }} {{ else }}style="display: none"{{/if}}>
-      Success chance: <span id="success_chance">{{ success }}</span>
-      <i class="fa-regular fa-block-question" title="Based on {{ simCount }} simulated rolls. Powered by SWRPG Online"></i>
+    <div class="simulation ffg-odds" {{#if simDisplay }} {{ else }}style="display: none"{{/if}} data-tooltip="{{localize 'SWFFG.Odds.Hint' count=simCount}}">
+      <div class="ffg-odds-ring"><span id="success_chance">{{ success }}</span></div>
+      <div class="ffg-odds-text">
+        <span class="ffg-odds-title">{{localize "SWFFG.Odds.Success"}}</span>
+        <span class="ffg-odds-line" data-odds="advantage"><span>{{localize "SWFFG.Odds.Advantage"}}</span> <strong></strong></span>
+        <span class="ffg-odds-line" data-odds="triumph"><span>{{localize "SWFFG.Triumph"}}</span> <strong></strong></span>
+        <span class="ffg-odds-line" data-odds="despair"><span>{{localize "SWFFG.Despair"}}</span> <strong></strong></span>
+      </div>
+    </div>
+    <div class="pool-dice-pool">
+      <div class="pool-container die-proficiency">
+        <img src="systems/starwarsffg/images/dice/starwars/yellow.png" width="26" height="26" alt="" />
+        <label for="proficiency">{{localize "SWFFG.DiceProficiency"}}</label>
+        <button type="button" class="pool-less" aria-label="{{localize "SWFFG.Odds.Less"}}"><i class="fa-solid fa-minus" inert></i></button>
+        <div class="pool-value"><input type="button" name="proficiency" min="0" /></div>
+      </div>
+      <div class="pool-container die-challenge">
+        <img src="systems/starwarsffg/images/dice/starwars/red.png" width="26" height="26" alt="" />
+        <label for="challenge">{{localize "SWFFG.DiceChallenge"}}</label>
+        <button type="button" class="pool-less" aria-label="{{localize "SWFFG.Odds.Less"}}"><i class="fa-solid fa-minus" inert></i></button>
+        <div class="pool-value"><input type="button" name="challenge" min="0" /></div>
+      </div>
+      <div class="pool-container die-ability">
+        <img src="systems/starwarsffg/images/dice/starwars/green.png" width="26" height="26" alt="" />
+        <label for="ability">{{localize "SWFFG.DiceAbility"}}</label>
+        <button type="button" class="pool-less" aria-label="{{localize "SWFFG.Odds.Less"}}"><i class="fa-solid fa-minus" inert></i></button>
+        <div class="pool-value"><input type="button" name="ability" min="0" /></div>
+      </div>
+      <div class="pool-container die-difficulty">
+        <img src="systems/starwarsffg/images/dice/starwars/purple.png" width="26" height="26" alt="" />
+        <label for="difficulty">{{localize "SWFFG.DiceDifficulty"}}</label>
+        <button type="button" class="pool-less" aria-label="{{localize "SWFFG.Odds.Less"}}"><i class="fa-solid fa-minus" inert></i></button>
+        <div class="pool-value"><input type="button" name="difficulty" min="0" /></div>
+      </div>
+      <div class="pool-container die-boost">
+        <img src="systems/starwarsffg/images/dice/starwars/blue.png" width="26" height="26" alt="" />
+        <label for="boost">{{localize "SWFFG.DiceBoost"}}</label>
+        <button type="button" class="pool-less" aria-label="{{localize "SWFFG.Odds.Less"}}"><i class="fa-solid fa-minus" inert></i></button>
+        <div class="pool-value"><input type="button" name="boost" min="0" /></div>
+      </div>
+      <div class="pool-container die-setback">
+        <img src="systems/starwarsffg/images/dice/starwars/black.png" width="26" height="26" alt="" />
+        <label for="setback">{{localize "SWFFG.DiceSetback"}}</label>
+        <button type="button" class="pool-less" aria-label="{{localize "SWFFG.Odds.Less"}}"><i class="fa-solid fa-minus" inert></i></button>
+        <div class="pool-value"><input type="button" name="setback" min="0" /></div>
+      </div>
+      {{#if enableForceDie}}
+      <div class="pool-container die-force">
+        <img src="systems/starwarsffg/images/dice/starwars/whiteHex.png" width="26" height="26" alt="" />
+        <label for="force">{{localize "SWFFG.DiceForce"}}</label>
+        <button type="button" class="pool-less" aria-label="{{localize "SWFFG.Odds.Less"}}"><i class="fa-solid fa-minus" inert></i></button>
+        <div class="pool-value"><input type="button" name="force" min="0" /></div>
+      </div>
+      {{/if}}
     </div>
     <div class="upgrade-buttons">
       <button id="upgrade-ability">{{localize "SWFFG.UpgradeAbility"}}</button>
@@ -59,9 +110,7 @@
       <button id="downgrade-ability">{{localize "SWFFG.DowngradeAbility"}}</button>
       <button id="downgrade-difficulty">{{localize "SWFFG.DowngradeDifficulty"}}</button>
     </div>
-    <div style="margin: 10px 1px 5px 1px;">
-      <span><em>{{localize "SWFFG.DicePoolAddsHint"}}</em></span>
-    </div>
+    <p class="ffg-pool-hint">{{localize "SWFFG.DicePoolAddsHint"}}</p>
     <details>
     <summary>Fixed Results</summary>
     <table class="pool-additional-container">
@@ -105,61 +154,6 @@
       {{/if}}
     </table>
     </details>
-    <table class="pool-dice-pool">
-      <tr class="pool-container flex-group-center">
-        <td><img src="systems/starwarsffg/images/dice/starwars/yellow.png" width="30" height="30" /></td>
-        <td>
-          <div class="pool-value">
-            <input type="button" name="proficiency" min="0" />
-          </div>
-        </td>
-        <td class="pool-text"><label for="proficiency">{{localize "SWFFG.DiceProficiency"}}</label></td>
-      </tr>
-      <tr class="pool-container flex-group-center">
-        <td><img src="systems/starwarsffg/images/dice/starwars/green.png" width="30" height="30" /></td>
-        <td>
-          <div class="pool-value"><input type="button" name="ability" min="0" /></div>
-        </td>
-        <td class="pool-text"><label for="ability">{{localize "SWFFG.DiceAbility"}}</label></td>
-      </tr>
-      <tr class="pool-container flex-group-center">
-        <td><img src="systems/starwarsffg/images/dice/starwars/red.png" width="30" height="30" /></td>
-        <td>
-          <div class="pool-value"><input type="button" name="challenge" min="0" /></div>
-        </td>
-        <td class="pool-text"><label for="challenge">{{localize "SWFFG.DiceChallenge"}}</label></td>
-      </tr>
-      <tr class="pool-container flex-group-center">
-        <td><img src="systems/starwarsffg/images/dice/starwars/purple.png" width="30" height="30" /></td>
-        <td>
-          <div class="pool-value"><input type="button" name="difficulty" min="0" /></div>
-        </td>
-        <td class="pool-text"><label for="difficulty">{{localize "SWFFG.DiceDifficulty"}}</label></td>
-      </tr>
-      <tr class="pool-container flex-group-center">
-        <td><img src="systems/starwarsffg/images/dice/starwars/blue.png" width="30" height="30" /></td>
-        <td>
-          <div class="pool-value"><input type="button" name="boost" min="0" /></div>
-        </td>
-        <td class="pool-text"><label for="boost">{{localize "SWFFG.DiceBoost"}}</label></td>
-      </tr>
-      <tr class="pool-container flex-group-center">
-        <td><img src="systems/starwarsffg/images/dice/starwars/black.png" width="30" height="30" /></td>
-        <td>
-          <div class="pool-value"><input type="button" name="setback" min="0" /></div>
-        </td>
-        <td class="pool-text"><label for="setback">{{localize "SWFFG.DiceSetback"}}</label></td>
-      </tr>
-      {{#if enableForceDie}}
-      <tr class="pool-container flex-group-center">
-        <td><img src="systems/starwarsffg/images/dice/starwars/whiteHex.png" width="30" height="30" /></td>
-        <td>
-          <div class="pool-value"><input type="button" name="force" min="0" /></div>
-        </td>
-        <td class="pool-text"><label for="force">{{localize "SWFFG.DiceForce"}}</label></td>
-      </tr>
-      {{/if}}
-    </table>
     <details>
     <summary>Options</summary>
     <div class="pool-roll-options">

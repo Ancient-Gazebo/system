@@ -1180,6 +1180,7 @@ export default class TalentTactics {
       const crit = ["criticalinjury", "criticaldamage"].includes(parent?.type) || effect.flags?.starwarsffg?.critSource;
       if (!crit) continue;
       for (const change of effect.changes ?? effect.system?.changes ?? []) {
+        if (effect.isConditionalChange?.(change)) continue;
         const value = Number(change.value) || 0;
         if (change.key === `system.characteristics.${characteristic}.value`) sums.characteristic = (sums.characteristic ?? 0) + value;
         const match = /^system\.skills\.([^.]+)\.([a-zA-Z]+)$/.exec(change.key ?? "");

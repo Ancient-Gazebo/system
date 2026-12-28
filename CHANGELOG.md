@@ -32,6 +32,30 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.24`
+* **Spend results in the roll card**: Spend opens a list under the card instead of a window. Options are grouped by price;
+  pick as many as the roll pays for, choose who they land on, and apply them together. A triumph is only used where advantage
+  falls short, and a click on a price pays with the other symbol. The old window is still there: Configure Settings, Spend Results In.
+* **Undo** on the card that says what was bought: strain, dice passed on, statuses, extra maneuvers, extra hits and everything the
+  table describes itself. What has been used since stays, and so do Critical Injuries, Sunder and changes to the roll.
+* **Only Sometimes** on a modifier (the question mark on its row, or the effect's own window), with the reason: its dice are no
+  longer added to every check, the roll dialog's Talents panel offers them as a tick box. An import into the same compendium keeps it.
+* **Neon roll card**: each die shows its face, and one line below shows every symbol of the roll with the cancelled ones greyed
+  out, whatever was added afterwards included. The pictures are still there: Configure Settings, Roll Card Look.
+* **Roll dialog**: the success chance is a ring, with the average advantage and the chance of a triumph or a despair beside it, and
+  the dice are compact tiles with a minus button each.
+* **Character Creator**: Create Character in the Actors directory, and a button on characters without species, career and
+  specialization. One window for concept, species, career, first specialization, free skill ranks, XP, a gear shop and a last
+  check, with the character as it stands beside it. It works on the real character: nothing to save, everything can be refunded
+  or given back, and a GM can open the same character and follow along. Starting money, highest characteristic and skill rank,
+  rarity, restricted gear and Obligation / Duty / Morality are in Configure Settings, Table Tools. Species from older Items
+  directory copies get the choices (a Human's two skills) the compendium's version has.
+* **Review Updates** no longer ticks three kinds of changes for you: modifiers your copy already has through a quality you added by
+  hand (a Balanced Hilt with Accurate installed would have counted it twice), an entry that has become a different one (A Higher
+  Calling and The High and Mighty), and copies with a name and a description of their own. Each says why.
+* Review Updates left an attachment's old modifier beside the new one (Strength Enhancing System: Brawn +1 twice), and both counted
+  once it was fitted. It replaces them now, and lists the copies that already have one twice.
+
 `6.0.23`
 * **Talents read from their text**: talents, species traits and gear that had no automation now get what their wording says:
   a tick box in the roll dialog's Talents panel, an entry in the Character Pilot (and the bolt on the talent's row) with the

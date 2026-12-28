@@ -339,6 +339,37 @@ export default class CharacterPilot extends ApplicationV2 {
     return this._setGranted(actor, this.grantedManeuvers(actor) + 1);
   }
 
+  /**
+   * What a grant is about to add to, for taking it back ({@link ungrantManeuver}). Read before {@link grantManeuver}.
+   * @returns {{within: boolean, key: string}}
+   */
+  static grantRecord(actor, { withinLimit = false } = {}) {
+    const within = !!(withinLimit && activeCombat() && isActorsTurn(actor) && !this.atManeuverLimit(actor));
+    return { within, key: within ? this.turnState(actor).key : this._grantKey() };
+  }
+
+  /**
+   * Take a granted maneuver back.
+   * @param {Actor} actor
+   * @param {{within: boolean, key: string}} record  from {@link grantRecord}
+   * @returns {Promise<boolean>} false when it was used, or went with its turn or round
+   */
+  static async ungrantManeuver(actor, { within, key }) {
+    if (within) {
+      const state = this.turnState(actor);
+      // after the turn its record is kept to be read, but the maneuver is gone
+      if (!isActorsTurn(actor) || state.key !== key || state.extraManeuvers < 1) return false;
+      state.extraManeuvers -= 1;
+      if (state.maneuversUsed > this.capacity(actor, state)) return false;
+      await this.saveTurn(actor, state);
+      return true;
+    }
+    const granted = this.grantedManeuvers(actor);
+    if (key !== this._grantKey() || granted < 1) return false;
+    await this._setGranted(actor, granted - 1);
+    return true;
+  }
+
   /** Whether the character may take a maneuver now: on its turn, or at any time with one granted. Warns otherwise. */
   static canManeuver(actor) {
     return this.grantedManeuvers(actor) > 0 || this.canAct(actor);

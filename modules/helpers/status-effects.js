@@ -254,6 +254,19 @@ export async function applyNextCheckLocal(actor, kind, amount = 1) {
 }
 
 /**
+ * Take one stack of a next-check status back off (an undone spend).
+ * @param {Actor} actor
+ * @param {string} kind  a key of {@link NEXT_CHECK}
+ * @returns {Promise<boolean>} false when there is none left: a check has used it
+ */
+export async function removeNextCheckLocal(actor, kind) {
+  const effect = findStatusEffect(actor, NEXT_CHECK[kind]);
+  if (!effect) return false;
+  await writeStackCount(effect, stackCount(effect) - 1);
+  return true;
+}
+
+/**
  * Whether a status stacks instead of being on or off. The dice statuses ("next check" or "this
  * combat") do: their changes are all additive, so ActiveEffectFFG#getStackCount can multiply them.
  * So does any status flagged `stackable`, whose count is read directly where it matters (the

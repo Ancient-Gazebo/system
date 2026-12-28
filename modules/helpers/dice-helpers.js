@@ -823,6 +823,7 @@ export function statusSkillUpgrades(actor, skillKey) {
     let sum = 0;
     // the list as stored
     for (const change of effect._source.system?.changes ?? []) {
+      if (effect.isConditionalChange?.(change)) continue;
       const value = Number(change?.value) || 0;
       if (change?.key === up) sum += value;
       else if (change?.key === down) sum -= value;

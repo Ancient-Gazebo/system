@@ -112,6 +112,24 @@ function ionRulesOn() {
   }
 }
 
+/** The skill fields that end up in a dice pool. */
+const SKILL_DICE = new Set([
+  "boost", "setback", "remsetback", "force", "difficulty", "decreaseDifficulty", "upgrades", "downgradeAbility", "upgradeDifficulty", "downgradeDifficulty",
+  "success", "failure", "advantage", "threat", "triumph", "despair", "light", "dark",
+]);
+
+/**
+ * What dice a change's key stands for.
+ * @param {string} key
+ * @returns {?{kind: "skills"|"characteristics", name: string, field: string}} null when it is not about dice
+ */
+export function diceChange(key) {
+  const [, kind, name, a, b, more] = /^system\./.test(key ?? "") ? String(key).split(".") : [];
+  if (more !== undefined) return null;
+  const field = kind === "skills" && b === undefined ? a : kind === "characteristics" && a === "dice" ? b : null;
+  return SKILL_DICE.has(field) ? { kind, name, field } : null;
+}
+
 /**
  * Extend the basic ActiveEffect
  * @extends {ActiveEffect}
@@ -199,6 +217,21 @@ export class ActiveEffectFFG extends ActiveEffect {
     // a specialization's Force Rating 1, beside a career that brings its own
     if (item instanceof Item && CareerPowers.suppresses(this)) return true;
     return super.isSuppressed;
+  }
+
+  /**
+   * Whether a change is one of the dice of an effect that counts only sometimes (helpers/conditional-effects.js): the
+   * roll dialog offers those, nothing else may add them. Whoever reads an effect's dice off its changes has to ask.
+   * @param {object} change
+   * @returns {boolean}
+   */
+  isConditionalChange(change) {
+    return Boolean(this.flags?.starwarsffg?.conditional) && diceChange(change?.key) !== null;
+  }
+
+  /** @override */
+  shouldApplyChange(change, options) {
+    return !this.isConditionalChange(change) && super.shouldApplyChange(change, options);
   }
 
   /**

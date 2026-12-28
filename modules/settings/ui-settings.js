@@ -247,6 +247,13 @@ export class toolsSettings extends ffgSettings {
       "starwarsffg.enableVehiclePilot",
       "starwarsffg.enableForceDuels",
       "starwarsffg.enableNpcGenerator",
+      "starwarsffg.enableCharacterCreator",
+      "starwarsffg.creatorMoney",
+      "starwarsffg.creatorMaxCharacteristic",
+      "starwarsffg.creatorMaxSkill",
+      "starwarsffg.creatorMaxRarity",
+      "starwarsffg.creatorRestricted",
+      "starwarsffg.creatorObligation",
       "starwarsffg.enableCareerPowers",
     ];
     return this._buildSettingsContext(includeSettingsNames);

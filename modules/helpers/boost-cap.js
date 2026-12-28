@@ -72,7 +72,7 @@ export default class BoostCap {
     let total = 0;
     for (const effect of actor.effects ?? []) {
       if (effect.disabled || effect.isSuppressed) continue;
-      const boost = (effect._source.system?.changes ?? []).filter((change) => change.key === path).reduce((sum, change) => sum + (Number(change.value) || 0), 0);
+      const boost = (effect._source.system?.changes ?? []).filter((change) => change.key === path && !effect.isConditionalChange?.(change)).reduce((sum, change) => sum + (Number(change.value) || 0), 0);
       if (boost > 0 && this.limited(effect)) total += boost;
     }
     return total;

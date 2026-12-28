@@ -10,6 +10,7 @@ import ActorOptions from "./actor-ffg-options.js";
 import ImportHelpers from "../importer/import-helpers.js";
 import ModifierHelpers from "../helpers/modifiers.js";
 import ActorHelpers, {logDate, purchaseCost, xpLogEarn, xpLogSpend} from "../helpers/actor-helpers.js";
+import XpPurchase, { BASE_REFUND_KINDS } from "../helpers/xp-purchase.js";
 import TalentTree from "../helpers/talent-tree.js";
 import ItemHelpers from "../helpers/item-helpers.js";
 import StackHelpers from "../helpers/stack-helpers.js";
@@ -93,11 +94,7 @@ export class ActorSheetFFG extends FFGActorSheet {
   pools = new Map();
 
   /** XP-log refund kinds for a purchased base item: the root of a tree, refunded as a whole. */
-  static BASE_REFUND_KINDS = {
-    forcepower: "forcepower-base",
-    signatureability: "signatureability-base",
-    specialization: "specialization-base",
-  };
+  static BASE_REFUND_KINDS = BASE_REFUND_KINDS;
 
   static DEFAULT_OPTIONS = {
     // `v2` is required, not cosmetic: the stylesheets key actor-sheet layout
@@ -225,25 +222,7 @@ export class ActorSheetFFG extends FFGActorSheet {
       }
 
       if (this.actor.type === "character" && itemData.type === "species") {
-        // add starting XP from species
-        const startingXP = parseInt(itemData.system?.startingXP);
-        // Effective (sheet-visible) values, used for the XP-log entry.
-        const effectiveAvailable = parseInt(this.actor.system?.experience?.available);
-        const effectiveTotal = parseInt(this.actor.system?.experience?.total);
-        // Grant against the BASE values (before the purchase active effects) so those deductions
-        // are not double-counted (see the purchase flow below).
-        const { available: baseAvailable, total: baseTotal } = ActorHelpers.baseExperience(this.actor);
-        await this.actor.update(
-          {
-            system: {
-              experience: {
-                available: baseAvailable + startingXP,
-                total: baseTotal + startingXP,
-              }
-            }
-          }
-        );
-        await xpLogEarn(this.actor, startingXP, effectiveAvailable + startingXP, effectiveTotal + startingXP, game.i18n.format("SWFFG.GrantXPSpecies", {species: itemData.name}) );
+        await XpPurchase.grantSpeciesXp(this.actor, itemData);
       }
 
       if (this.actor.type === "character" && ["talent", "specialization", "signatureability", "forcepower"].includes(itemData.type)) {
@@ -393,14 +372,10 @@ export class ActorSheetFFG extends FFGActorSheet {
   }
 
   async calcPurchasePrice(itemData) {
-    let cost = 0;
     if (itemData.type === "specialization") {
       const career = this.actor.items.find(i => i.type === "career");
       if (career) {
-        // house rule: a specialization outside the career costs no more than one inside it
-        const specializationCount = (this.actor.items.filter(i => i.type === "specialization") || []).length;
-        cost = (specializationCount + 1) * 10;
-        return cost;
+        return XpPurchase.specializationCost(this.actor);
       } else {
         return -1;
       }
@@ -3218,12 +3193,9 @@ export class ActorSheetFFG extends FFGActorSheet {
   async _buySkillRank(a) {
     const skill = $(a).data("ability");
     const curRank = this.object.system.skills[skill].rank;
-    const availableXP = this.object.system.experience.available;
-    const totalXP = this.object.system.experience.total;
-    const careerSkill = this.object.system.skills[skill].careerskill;
-    const cost = careerSkill ? (curRank + 1) * 5 : (curRank + 1) * 5 + 5;
+    const cost = XpPurchase.skillCost(this.actor, skill);
 
-    if (cost > availableXP) {
+    if (!XpPurchase.canAfford(this.actor, cost)) {
       ui.notifications.warn(game.i18n.localize("SWFFG.Actors.Sheets.Purchase.NotEnoughXP"));
       return;
     }
@@ -3241,8 +3213,7 @@ export class ActorSheetFFG extends FFGActorSheet {
             // V1 passed the dialog's jQuery content as this parameter; rebind it.
               if(!this.actor.verifyEditModeIsNotEnabled()) return;
 
-              const id = await this._spendXp(`system.skills.${skill}.rank`, 1, cost);
-              await xpLogSpend(game.actors.get(this.object.id), `skill rank ${skill} ${curRank} --> ${curRank + 1}`, cost, availableXP - cost, totalXP, id);
+              await XpPurchase.buySkill(this.actor, skill);
             },
           },
           {
@@ -3264,53 +3235,7 @@ export class ActorSheetFFG extends FFGActorSheet {
    * @returns {Promise<string>} - the ID of the Active Effect created for this purchase
    */
   async _spendXp(boughtPath, boughtValue, spentXP) {
-    const spentId = foundry.utils.randomID();
-    const effects = {
-      name: `purchased-${spentId}`,
-      changes: [
-        {
-          key: boughtPath,
-          type: AE_TYPES.ADD,
-          value: boughtValue,
-        },
-        {
-          key: "system.experience.available",
-          type: AE_TYPES.ADD,
-          value: spentXP * -1,
-        }
-      ],
-    };
-
-    // Brawn increases Soak, Wound Threshold, and Encumbrance Threshold.
-    // (This path builds AE changes by hand instead of going through explodeMod.)
-    if (boughtPath === "system.characteristics.Brawn.value") {
-      effects.changes.push({
-        key: "system.stats.soak.value",
-        type: AE_TYPES.ADD,
-        value: boughtValue,
-      });
-      effects.changes.push({
-        key: "system.stats.wounds.max",
-        type: AE_TYPES.ADD,
-        value: boughtValue,
-      });
-      effects.changes.push({
-        key: "system.stats.encumbrance.max",
-        type: AE_TYPES.ADD,
-        value: boughtValue,
-      });
-    }
-
-    // Willpower increases Strain Threshold.
-    if (boughtPath === "system.characteristics.Willpower.value") {
-      effects.changes.push({
-        key: "system.stats.strain.max",
-        type: AE_TYPES.ADD,
-        value: boughtValue,
-      });
-    }
-    await this.object.createEmbeddedDocuments("ActiveEffect", [effects]);
-    return spentId;
+    return XpPurchase.spend(this.actor, boughtPath, boughtValue, spentXP);
   }
 
   /**
@@ -3343,54 +3268,7 @@ export class ActorSheetFFG extends FFGActorSheet {
             // V1 passed the dialog's jQuery content as this parameter; rebind it.
                 if(!this.actor.verifyEditModeIsNotEnabled()) return;
 
-                // Read the effective (sheet-visible) XP BEFORE the purchase's Active
-                // Effect is deleted. Reading it afterwards returned the actor's base
-                // value rather than the AE-adjusted one - the effect had been removed
-                // but the derived data the sheet shows had not settled - so the log
-                // recorded a number that did not match the XP box.
-                let logEntries = this.object.getFlag("starwarsffg", "xpLog") || [];
-                let cost = 0;
-                let description = 'unknown';
-                for (const entry of logEntries) {
-                  if (entry.id === purchaseId) {
-                    cost = entry.xp.cost;
-                    description = entry.description;
-                    entry.id = undefined;  // denotes that there is no an AE for the purchase
-                  }
-                }
-                // Effective (sheet-visible) XP before the refund. The stored
-                // experience.available is the BASE value whenever purchases are
-                // represented by Active Effects, so it does not match the XP box.
-                // The newest log entry always records the effective available after
-                // its own operation, making it the reliable current value; the
-                // stored field is only a fallback for an empty/malformed log.
-                const newestEntry = logEntries?.[0]?.xp;
-                const availableBefore = Number.isFinite(Number(newestEntry?.available))
-                  ? Number(newestEntry.available)
-                  : Number(this.object.system.experience.available) || 0;
-                const totalBefore = Number.isFinite(Number(newestEntry?.total))
-                  ? Number(newestEntry.total)
-                  : Number(this.object.system.experience.total) || 0;
-
-                await this.object.deleteEmbeddedDocuments("ActiveEffect", [purchasedEffect.id]);
-                CONFIG.logger.debug("deleted AE, updating log");
-
-                const date = logDate();
-                logEntries.unshift({
-                  action: 'refunded',
-                  id: undefined,
-                  xp: {
-                    // Refunding returns the spent XP, so the post-refund figures are
-                    // derived arithmetically. This always matches what the sheet shows
-                    // once the deletion has re-derived, unlike re-reading mid-update.
-                    cost: cost,
-                    available: availableBefore + (Number(cost) || 0),
-                    total: totalBefore,
-                  },
-                  date: date,
-                  description: description,
-                });
-                await this.object.setFlag("starwarsffg", "xpLog", logEntries);
+                await XpPurchase.refund(this.actor, purchaseId);
                 CONFIG.logger.debug(`completed refund for ${purchaseId}!`);
               },
           },
@@ -4340,57 +4218,17 @@ export class ActorSheetFFG extends FFGActorSheet {
     const template = "systems/starwarsffg/templates/dialogs/ffg-confirm-purchase.html";
     let content;
     const availableXP = this.object.system.experience.available;
-    const totalXP = this.object.system.experience.total;
     let itemType;
     const groups = [];
     if (action === "specialization") {
-      const inCareer = this.object.items.find(i => i.type === "career")?.system?.specializations;
-      if (!inCareer) {
+      const offers = await XpPurchase.specializationOffers(this.actor);
+      if (!offers) {
         ui.notifications.warn("Could not locate any specializations in your career! Please define them first");
         return;
       }
-      const inCareerNames = Object.values(inCareer).map(i => i.name);
-      // An Items directory copy of the same name is sold in place of the compendium entry, as Force
-      // powers already were: a tree edited there reaches later buyers too (ItemHelpers.worldCopies).
-      const copies = ItemHelpers.worldCopies("specialization");
-      const unclear = new Set();
-      const copyOf = (name) => {
-        const copy = copies.get(name);
-        if (copy === null) unclear.add(name);
-        return copy ?? null;
-      };
-      const inCareerOffers = Object.fromEntries(Object.entries(inCareer).map(([key, entry]) => {
-        const copy = copyOf(entry?.name);
-        return [key, copy ? { ...entry, id: copy.id, source: copy.uuid } : entry];
-      }));
-      const sources = game.settings.get("starwarsffg", "specializationCompendiums").split(",");
-      let outCareer = [];
-      let universal = [];
-      const listedCopies = new Set();
-      for (const source of sources) {
-        const pack = game.packs.get(source);
-        if (!pack) {
-          continue;
-        }
-        const items = await pack.getDocuments();
-        for (const packItem of items) {
-          if (inCareerNames.includes(packItem.name)) continue;
-          const copy = copyOf(packItem.name);
-          // Two specialization compendiums holding one name would list the same copy twice.
-          if (copy && listedCopies.has(copy.id)) continue;
-          if (copy) listedCopies.add(copy.id);
-          const item = copy ?? packItem;
-          (item.system.universal ? universal : outCareer).push({
-            name: item.name,
-            id: item.id,
-            source: item.uuid,
-          });
-        }
-      }
-      ItemHelpers.warnUnclearCopies(unclear);
-      outCareer = sortDataBy(outCareer, "name");
-      universal = sortDataBy(universal, "name");
-      const baseCost = (this.object.items.filter(i => i.type === "specialization").length + 1) * 10;
+      ItemHelpers.warnUnclearCopies(offers.unclear);
+      const { inCareer: inCareerOffers, outCareer, universal } = offers;
+      const baseCost = XpPurchase.specializationCost(this.actor);
       if (baseCost > availableXP) {
         ui.notifications.warn(game.i18n.localize("SWFFG.Actors.Sheets.Purchase.NotEnoughXP"));
         return;
@@ -4498,41 +4336,8 @@ export class ActorSheetFFG extends FFGActorSheet {
       itemType = game.i18n.localize("TYPES.Item.signatureability");
       content = await foundry.applications.handlebars.renderTemplate(template, { selectableItems, itemType: itemType, itemCategory: "signatureability" });
     } else if (action === "forcepower") {
-      const sources = game.settings.get("starwarsffg", "forcePowerCompendiums").split(",");
-      let selectableItems = [];
-      const worldItems = game.items.filter(i => i.type === "forcepower");
-      for (const worldItem of worldItems) {
-        selectableItems.push({
-          name: worldItem.name,
-          id: worldItem.id,
-          source: worldItem.uuid,
-          cost: CareerPowers.price(this.actor, worldItem).cost,
-          careerPower: CareerPowers.isCareerPower(this.actor, worldItem.name),
-          requiredForceRating: parseInt(worldItem.system.required_force_rating),
-        });
-        addIfNotExist(groups, parseInt(worldItem.system.required_force_rating));
-      }
-      for (const source of sources) {
-        const pack = game.packs.get(source);
-        if (!pack) {
-          continue;
-        }
-        const items = await pack.getDocuments();
-        for (const item of items) {
-          // a world copy (possibly customised) takes precedence; listing both showed every power twice
-          if (selectableItems.some((s) => s.name === item.name)) continue;
-          selectableItems.push({
-            name: item.name,
-            id: item.id,
-            source: item.uuid,
-            cost: CareerPowers.price(this.actor, item).cost,
-            careerPower: CareerPowers.isCareerPower(this.actor, item.name),
-            requiredForceRating: parseInt(item.system.required_force_rating),
-          });
-          addIfNotExist(groups, parseInt(item.system.required_force_rating));
-        }
-      }
-      selectableItems = sortDataBy(selectableItems, "name");
+      const selectableItems = await XpPurchase.forcePowerOffers(this.actor);
+      for (const offer of selectableItems) addIfNotExist(groups, offer.requiredForceRating);
       itemType = game.i18n.localize("TYPES.Item.forcepower");
       groups.sort();
       content = await foundry.applications.handlebars.renderTemplate(template, { selectableItems, itemType: itemType, itemCategory: "forcepower", groups: groups });
@@ -4633,23 +4438,7 @@ export class ActorSheetFFG extends FFGActorSheet {
                   return;
                 }
               }
-              await this.object.createEmbeddedDocuments("Item", [purchasedItem]);
-              const updatedAvailableXP = ActorHelpers.baseExperience(this.actor).available;
-              // this does not use _spendXp as it's granting items, which AEs cannot reasonably do
-              await this.object.update({
-                system: {
-                  experience: {
-                    available: updatedAvailableXP - cost,
-                  },
-                },
-              });
-              // Carry the same refund data drag-and-drop purchases do, so the XP log offers a refund
-              // for a base power, ability or specialization bought here too.
-              const refundKind = ActorSheetFFG.BASE_REFUND_KINDS[purchasedItem.type];
-              const discounted = purchasedItem.type === "forcepower" && CareerPowers.price(this.actor, purchasedItem).discounted;
-              const note = discounted ? ` (${game.i18n.localize("SWFFG.CareerPowers.DiscountLog")})` : "";
-              await xpLogSpend(game.actors.get(this.object.id), `new ${action} ${purchasedItem.name}${note}`, cost, availableXP - cost, totalXP, undefined,
-                refundKind ? { kind: refundKind, name: purchasedItem.name } : undefined);
+              await XpPurchase.buyItem(this.actor, purchasedItem, cost);
             },
           },
           {
@@ -4671,10 +4460,8 @@ export class ActorSheetFFG extends FFGActorSheet {
       ui.notifications.warn(game.i18n.localize("SWFFG.Actors.Sheets.Purchase.Characteristic.Max"));
       return;
     }
-    const availableXP = this.actor.system.experience.available;
-    const totalXP = this.actor.system.experience.total;
-    const cost = (characteristicValue + 1) * 10;
-    if (cost > availableXP) {
+    const cost = XpPurchase.characteristicCost(this.actor, characteristic);
+    if (!XpPurchase.canAfford(this.actor, cost)) {
       ui.notifications.warn(game.i18n.localize("SWFFG.Actors.Sheets.Purchase.NotEnoughXP"));
       return;
     }
@@ -4692,8 +4479,7 @@ export class ActorSheetFFG extends FFGActorSheet {
             // V1 passed the dialog's jQuery content as this parameter; rebind it.
               if(!this.actor.verifyEditModeIsNotEnabled()) return;
 
-              const statusId = await this._spendXp(`system.characteristics.${characteristic}.value`, 1, cost);
-              await xpLogSpend(game.actors.get(this.object.id), `characteristic ${characteristic} level ${characteristicValue} --> ${characteristicValue + 1}`, cost, availableXP - cost, totalXP, statusId);
+              await XpPurchase.buyCharacteristic(this.actor, characteristic);
               await this.render(true);
             },
           },

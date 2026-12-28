@@ -21,12 +21,20 @@
  * attack, an ally), and a player cannot update another player's roll message. So a spend is always
  * carried out by one client that can do all of it - the active GM when there is one, otherwise the
  * spender, limited to what they own. Requests travel over the system socket.
+ *
+ * Two ways to spend, by each user's own setting (`spendLayout`): in the roll card itself, where several
+ * options are picked and applied together (helpers/spend-panel.js), or in a window, one at a time. Both send
+ * the same request: `process` carries the picks out in order, checking each against what the one before left.
+ *
+ * What was bought is one report card (`flags.starwarsffg.spendReport`), with an Undo on each line that can be
+ * taken back: `_automate` returns `undo`, the record `_revert` works from. A spend without one (a Critical, a
+ * talent, anything that rewrites the roll) cannot be undone. A grant already used by a check cannot either.
  */
 import PopoutEditor from "../popout-editor.js";
 import WeaponQualities, { CRIT_ACTIVATION_MAX } from "./weapon-qualities.js";
 import TwoWeapon, { SECOND_CRIT_OPTION } from "./two-weapon.js";
 import { applyToTargetActor } from "./gm-bridge.js";
-import { NEXT_CHECK, STATUS, applyNextCheckLocal, nextCheckCount, statusLabel, strainTrack } from "./status-effects.js";
+import { NEXT_CHECK, STATUS, applyNextCheckLocal, findStatusEffect, nextCheckCount, removeNextCheckLocal, removeStatusLocal, statusLabel, strainTrack } from "./status-effects.js";
 import { activeCombat, combatantDisposition, isActorsTurn, slotClaimant, usesSlots } from "./combat-turns.js";
 import { escapeHTML, loc } from "./html.js";
 import ImprovisedWeapons from "./improvised-weapons.js";
@@ -55,6 +63,7 @@ import ItemDamage from "./item-damage.js";
 import SpecialAmmo from "../integrations/special-ammo.js";
 import Sunder from "./sunder.js";
 import CharacterPilot from "../apps/character-pilot.js";
+import SpendPanel from "./spend-panel.js";
 
 const { ApplicationV2 } = foundry.applications.api;
 
@@ -62,16 +71,22 @@ const SOCKET = "system.starwarsffg";
 const REQUEST_EVENT = "ffgSpendRequest";
 const FEEDBACK_EVENT = "ffgSpendFeedback";
 const HAND_OVER_EVENT = "ffgSpendHandOver";
+const UNDO_EVENT = "ffgSpendUndo";
 const FLAG = "spend";
+const REPORT_FLAG = "spendReport";
+/** Each user's way to spend: "card" or "window". */
+const LAYOUT_SETTING = "spendLayout";
+/** The most options one request may buy. */
+const MAX_PICKS = 30;
 const PENDING_FLAG = "pendingNextCheck";
 const CUSTOM_SETTING = "spendCustomOptions";
 /** The attack option that triggers the weapon's Critical rating (resolved by Apply Crit). */
 const CRIT_OPTION = "criticalInjury";
 
-const SYMBOLS = ["advantage", "triumph", "threat", "despair"];
+export const SYMBOLS = ["advantage", "triumph", "threat", "despair"];
 const SYMBOL_CODE = { advantage: "[AD]", triumph: "[TR]", threat: "[TH]", despair: "[DE]" };
 /** Players spend what they rolled in their favour; what went against them is the GM's to spend. */
-const PLAYER_SYMBOLS = ["advantage", "triumph"];
+export const PLAYER_SYMBOLS = ["advantage", "triumph"];
 
 /**
  * The built-in options. `costs` lists every way an option can be paid for; `target` says who an
@@ -150,12 +165,12 @@ const TABLES = {
 };
 
 /** Dice-symbol markup for a symbol name, as the rest of the system renders it. */
-function symbolIcon(symbol) {
+export function symbolIcon(symbol) {
   return PopoutEditor.replaceDiceSymbols(SYMBOL_CODE[symbol]);
 }
 
 /** Escape free text, then render any dice codes ([BO], [SE], ...) the string carries. */
-function richText(text) {
+export function richText(text) {
   return PopoutEditor.replaceDiceSymbols(escapeHTML(text));
 }
 
@@ -596,6 +611,60 @@ export default class SpendResults {
     return null;
   }
 
+  /**
+   * Who an option lands on, as a control for the list: a name, or a picker (`[data-target]`) where there is a choice.
+   * @param {object} option
+   * @param {ChatMessage} message
+   * @param {?string} [selected]  what the picker says already
+   * @returns {string} markup
+   */
+  static targetControl(option, message, selected = null) {
+    if (!option.target || !option.automation) return "";
+    let mode = option.target;
+    if (mode === "nextAlly") {
+      if (activeCombat()) {
+        const slot = this.nextAlliedSlot(message);
+        if (!slot) return `<div class="ffg-spend-target missing">${loc("SWFFG.Spend.Errors.NoAllySlot")}</div>`;
+        const who = slot.claimant?.name ?? game.i18n.localize("SWFFG.Spend.Target.NextSlot");
+        return `<div class="ffg-spend-target"><i class="fa-solid fa-hourglass-half"></i> ${escapeHTML(who)}</div>`;
+      }
+      // out of combat: the next character on the roller's side to roll (helpers/passed-dice.js)
+      if (option.automation.type === "nextCheck") {
+        return `<div class="ffg-spend-target"><i class="fa-solid fa-hourglass-half"></i> ${loc("SWFFG.Spend.Target.NextCharacter")}</div>`;
+      }
+      mode = "ally";
+    }
+    if (mode === "self") return "";
+    const choices = this.targetChoices(message, mode, game.user);
+    const pick = (uuid, name) => `<option value="${escapeHTML(uuid)}"${uuid === selected ? " selected" : ""}>${name}</option>`;
+    // Out of combat the scene often holds nobody but the roller: the next character to roll comes first.
+    if (mode === "ally" && !activeCombat() && option.automation.type === "nextCheck") {
+      const options = [pick(NEXT_CHARACTER, loc("SWFFG.Spend.Target.NextCharacter"))]
+        .concat(choices.map((choice) => pick(choice.uuid, escapeHTML(choice.name))))
+        .join("");
+      return `<div class="ffg-spend-target"><i class="fa-solid fa-crosshairs"></i> <select data-target>${options}</select></div>`;
+    }
+    if (!choices.length) {
+      if (option.optionalTarget) return "";
+      return `<div class="ffg-spend-target missing">${loc(mode === "target" ? "SWFFG.Spend.Target.NoneTargeted" : "SWFFG.Spend.Target.NoAllies")}</div>`;
+    }
+    if (choices.length === 1) {
+      return `<div class="ffg-spend-target"><i class="fa-solid fa-crosshairs"></i> ${escapeHTML(choices[0].name)}<input type="hidden" data-target value="${escapeHTML(choices[0].uuid)}" /></div>`;
+    }
+    const options = choices.map((choice) => pick(choice.uuid, escapeHTML(choice.name))).join("");
+    return `<div class="ffg-spend-target"><i class="fa-solid fa-crosshairs"></i> <select data-target>${options}</select></div>`;
+  }
+
+  /** Whether an option's automated effect has somewhere to land. */
+  static targetAvailable(option, message) {
+    if (!option.target || !option.automation || option.optionalTarget) return true;
+    if (option.target === "nextAlly" && activeCombat()) return !!this.nextAlliedSlot(message);
+    // out of combat the next character to roll is always somewhere to land
+    if (!activeCombat() && option.automation.type === "nextCheck" && ["nextAlly", "ally"].includes(option.target)) return true;
+    const mode = option.target === "nextAlly" ? "ally" : option.target;
+    return this.targetChoices(message, mode, game.user).length > 0;
+  }
+
   /* -------------------------------------------- */
   /*  Chat card strip                             */
   /* -------------------------------------------- */
@@ -609,6 +678,7 @@ export default class SpendResults {
   static bindChatMessage(message, html) {
     if (!this.enabled || this._isInitiative(message)) return;
     if (message.isContentVisible === false) return;
+    if (this._bindReport(message, html)) return;
     const rolled = this.rolled(message);
     if (!SYMBOLS.some((symbol) => rolled[symbol] > 0)) return;
 
@@ -630,12 +700,13 @@ export default class SpendResults {
       <span class="ffg-spend-badges">${badges}</span>
       ${canSpend ? `<button type="button" class="ffg-spend-open"><i class="fa-solid fa-coins"></i> ${loc("SWFFG.Spend.Button")}</button>` : ""}`;
     content.append(strip);
+    // the Spend button is caught page-wide (helpers/spend-panel.js); an open list is drawn again with the card
+    if (canSpend) SpendPanel.draw(strip, message);
+  }
 
-    strip.querySelector(".ffg-spend-open")?.addEventListener("click", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      SpendResultsDialog.open(message.id);
-    });
+  /** Whether this user spends in the card itself rather than in a window. */
+  static get inCard() {
+    return game.settings.get("starwarsffg", LAYOUT_SETTING) !== "window";
   }
 
   /* -------------------------------------------- */
@@ -643,22 +714,28 @@ export default class SpendResults {
   /* -------------------------------------------- */
 
   /**
-   * Ask for a spend. Runs it here when this client can do all of it, otherwise hands it to the GM.
-   * @param {object} payload `{messageId, optionId, symbol, targetUuid, context}`
+   * Ask for one spend or several. Runs them here when this client can do all of it, otherwise hands them to the GM.
+   * @param {object} payload `{messageId, context, picks: [{optionId, symbol, targetUuid}]}`
    * @returns {Promise<boolean>} false when the request could not even be sent
    */
   static async request(payload) {
-    const request = { ...payload, userId: game.user.id };
-    // what the spender has to fill in is asked here, not on the GM's screen
     const message = game.messages.get(payload.messageId);
-    const automation = message ? this.options(message, payload.context).find((entry) => entry.id === payload.optionId)?.automation : null;
-    if (automation?.type === "tt-spend" && automation.place) {
-      request.placed = await TextTalents.askSpend(automation);
-      if (!request.placed) {
-        SpendResultsDialog.settle();
-        return false;
-      }
+    const options = message ? this.options(message, payload.context) : [];
+    const picks = [];
+    for (const pick of payload.picks ?? []) {
+      // what the spender has to fill in is asked here, not on the GM's screen
+      const automation = options.find((entry) => entry.id === pick.optionId)?.automation;
+      if (automation?.type === "tt-spend" && automation.place) {
+        const placed = await TextTalents.askSpend(automation);
+        if (!placed) continue;
+        picks.push({ ...pick, placed });
+      } else picks.push(pick);
     }
+    if (!picks.length) {
+      this._settle(payload.messageId, false);
+      return false;
+    }
+    const request = { messageId: payload.messageId, context: payload.context, picks, userId: game.user.id };
     if (game.user.isGM || !game.users.activeGM) {
       await this.process(request);
       return true;
@@ -667,94 +744,228 @@ export default class SpendResults {
     return true;
   }
 
-  /** Report back to whoever asked, on whichever client they are. */
-  static _feedback(userId, text, level = "warn") {
-    if (userId === game.user.id) {
-      ui.notifications[level]?.(text);
-      SpendResultsDialog.settle();
-    } else {
-      game.socket.emit(SOCKET, { event: FEEDBACK_EVENT, userId, text, level });
-    }
+  /**
+   * Report back to whoever asked, on whichever client they are.
+   * @param {string} userId
+   * @param {?string} text   nothing to say when everything went through
+   * @param {string} [level]
+   * @param {object} [about]
+   * @param {string} [about.messageId]
+   * @param {boolean} [about.done]  the request was carried out, as far as it could be
+   */
+  static _feedback(userId, text, level = "warn", { messageId = null, done = false } = {}) {
+    if (userId === game.user.id) this._onFeedback({ text, level, messageId, done });
+    else game.socket.emit(SOCKET, { event: FEEDBACK_EVENT, userId, text, level, messageId, done });
+  }
+
+  static _onFeedback({ text, level, messageId, done }) {
+    if (text) ui.notifications[level]?.(text);
+    this._settle(messageId, done);
+  }
+
+  /** An answer came back: the buttons may be used again. */
+  static _settle(messageId, done) {
+    SpendResultsDialog.settle();
+    SpendPanel.settle(messageId, done);
   }
 
   /**
-   * Carry out a spend. Validates everything again here - the request came over a socket and the
-   * roll may have been spent from since the dialog was drawn.
-   * @param {object} request `{messageId, optionId, symbol, targetUuid, context, userId}`
+   * Carry out a request. Validates everything again here - it came over a socket and the roll may have been spent from
+   * since the list was drawn. The picks go one after the other, each against what the one before left; one that cannot
+   * be carried out is not charged for, and does not hold up the rest.
+   * @param {object} request `{messageId, context, picks: [{optionId, symbol, targetUuid, placed}], userId}`
    */
   static async process(request) {
     const user = game.users.get(request.userId);
     const message = game.messages.get(request.messageId);
     if (!user || !message) return;
-    const fail = (key, data) => this._feedback(user.id, data ? game.i18n.format(key, data) : game.i18n.localize(key));
+    const fail = (key) => this._feedback(user.id, game.i18n.localize(key), "warn", { messageId: message.id });
 
     if (!this.enabled) return fail("SWFFG.Spend.Errors.Disabled");
     if (!this.canSpend(user, message)) return fail("SWFFG.Spend.Errors.NoPermission");
+    const picks = (Array.isArray(request.picks) ? request.picks : []).slice(0, MAX_PICKS);
+    if (!picks.length) return;
 
-    const option = this.options(message, request.context).find((entry) => entry.id === request.optionId);
-    const symbol = request.symbol;
+    if (this._locks.has(message.id)) return fail("SWFFG.Spend.Errors.Busy");
+    this._locks.add(message.id);
+    const lines = [];
+    const problems = new Set();
+    let level = "warn";
+    try {
+      for (const pick of picks) {
+        const result = await this._spendOne(message, user, pick, request.context);
+        if (result.line) lines.push(result.line);
+        else {
+          if (result.level) level = result.level;
+          problems.add(picks.length > 1 && result.title ? `${result.title}: ${result.error}` : result.error);
+        }
+      }
+    } catch (err) {
+      console.error("Star Wars FFG | Spend Results failed", err);
+      level = "error";
+      problems.add(game.i18n.localize("SWFFG.Spend.Errors.Failed"));
+    }
+    // whatever went before a failure is paid for: it is announced, and can be undone
+    try {
+      if (lines.length) await this._announce(message, user, lines);
+    } catch (err) {
+      console.error("Star Wars FFG | Spend Results could not post its card", err);
+    } finally {
+      this._locks.delete(message.id);
+    }
+    this._feedback(user.id, [...problems].join(" "), level, { messageId: message.id, done: true });
+  }
+
+  /**
+   * One pick of a request.
+   * @returns {Promise<{line?: object, error?: string, title?: string, level?: string}>}
+   */
+  static async _spendOne(message, user, pick, context) {
+    const option = this.options(message, context).find((entry) => entry.id === pick?.optionId);
+    const fail = (key, data) => ({ title: option?.title, error: data ? game.i18n.format(key, data) : game.i18n.localize(key) });
+    const symbol = pick?.symbol;
     const cost = option?.costs?.[symbol];
     if (!option || !cost) return fail("SWFFG.Spend.Errors.OptionMissing");
     if (!this.symbolsFor(user).includes(symbol)) return fail("SWFFG.Spend.Errors.GMOnly");
     const blocked = this.unavailableReason(message, option);
-    if (blocked) return this._feedback(user.id, blocked);
+    if (blocked) return { title: option.title, error: blocked };
 
+    const before = this.state(message);
+    const available = this.rolled(message)[symbol] - before.spent[symbol];
+    if (available < cost) {
+      return fail("SWFFG.Spend.Errors.NotEnough", { symbol: game.i18n.localize(`SWFFG.Spend.Symbols.${symbol}`), cost, available });
+    }
+    if (option.max && before.history.filter((entry) => entry.option === option.id).length >= option.max) {
+      return fail("SWFFG.Spend.Errors.MaxReached", { max: option.max });
+    }
+    const limit = this.limitUse(message, option);
+    if (limit && limit.used >= limit.max) return fail("SWFFG.Spend.Errors.BoostCap", { max: limit.max });
+
+    // Resolve who the effect lands on, from the same list the dialog offered.
+    let target = null;
+    const mode = this.passesToNextCharacter(option, pick.targetUuid)
+      ? "nextCharacter"
+      : option.target === "nextAlly" && !activeCombat() ? "ally" : option.target;
+    if (mode && mode !== "nextAlly" && mode !== "nextCharacter") {
+      const choices = this.targetChoices(message, mode, user);
+      target = choices.find((choice) => choice.uuid === pick.targetUuid) ?? (choices.length === 1 ? choices[0] : null);
+      if (!target && option.automation && !option.optionalTarget) {
+        return fail({ target: "SWFFG.Spend.Errors.NoTarget", self: "SWFFG.Spend.Errors.NoRoller" }[mode] ?? "SWFFG.Spend.Errors.TargetRequired");
+      }
+    }
+
+    // The effect first, the bookkeeping second: a spend that could not be carried out must not
+    // be charged for.
+    let result;
+    try {
+      result = await this._automate(message, option, target, mode, pick.placed);
+    } catch (err) {
+      CONFIG.logger?.warn?.("Spend Results: automation failed", err);
+      return { title: option.title, error: err?.message || game.i18n.localize("SWFFG.Spend.Errors.Failed"), level: "error" };
+    }
+
+    // read again: some effects write to the roll or its record themselves
+    const state = this.state(message);
+    const id = foundry.utils.randomID();
+    state.spent[symbol] += cost;
+    state.extraHits += result?.extraHits ?? 0;
+    state.secondHits += result?.secondHits ?? 0;
+    state.damageDown += result?.damageDown ?? 0;
+    state.history.push({ id, option: option.id, title: option.title, symbol, cost, user: user.id, target: target?.name ?? null, time: Date.now() });
+    await message.update({ [`flags.starwarsffg.${FLAG}`]: state });
+    return { line: { id, title: option.title, description: option.description || "", symbol, cost, summary: result?.summary ?? null, undo: this._undoOf(option, result) } };
+  }
+
+  /** How a spend is taken back, or null when it cannot be. */
+  static _undoOf(option, result) {
+    if (result?.undo) return result.undo;
+    if (option.id === CRIT_OPTION || option.id === SECOND_CRIT_OPTION) return null;
+    // the story's to tell: nothing was written but the price
+    if (!option.automation) return { type: "none" };
+    if (option.automation.type === "quality") {
+      if (["autofire", "linked"].includes(option.automation.quality)) return { type: "none", extraHits: result?.extraHits ?? 0, secondHits: result?.secondHits ?? 0 };
+      return null;
+    }
+    // these come back empty-handed when there was nothing to automate
+    if (!result && ["maneuver", "itemDamage", "ammo"].includes(option.automation.type)) return { type: "none" };
+    return null;
+  }
+
+  /* -------------------------------------------- */
+  /*  Undo                                        */
+  /* -------------------------------------------- */
+
+  /** Whether a user may take back a line of a report card. */
+  static canUndo(user, card, line) {
+    const report = card?.flags?.starwarsffg?.[REPORT_FLAG];
+    return Boolean(report && line?.undo && !line.undone && this.enabled && (user.isGM || report.user === user.id));
+  }
+
+  /** Ask for a line to be taken back. */
+  static async requestUndo(cardId, lineId) {
+    const request = { cardId, lineId, userId: game.user.id };
+    if (game.user.isGM || !game.users.activeGM) return this.undo(request);
+    game.socket.emit(SOCKET, { event: UNDO_EVENT, request });
+  }
+
+  /**
+   * Take back one line: what it did, then its price.
+   * @param {object} request `{cardId, lineId, userId}`
+   */
+  static async undo({ cardId, lineId, userId }) {
+    const user = game.users.get(userId);
+    const card = game.messages.get(cardId);
+    const report = foundry.utils.deepClone(card?.flags?.starwarsffg?.[REPORT_FLAG] ?? null);
+    const line = report?.lines?.find((entry) => entry.id === lineId);
+    if (!user || !line || line.undone) return;
+    const fail = (key) => this._feedback(user.id, game.i18n.localize(key));
+    if (!this.canUndo(user, card, line)) return fail("SWFFG.Spend.Errors.NoPermission");
+    const message = game.messages.get(report.source);
+    if (!message) return fail("SWFFG.Spend.Errors.MessageGone");
     if (this._locks.has(message.id)) return fail("SWFFG.Spend.Errors.Busy");
     this._locks.add(message.id);
     try {
+      if (!this.state(message).history.some((entry) => entry.id === line.id)) return fail("SWFFG.Spend.Undo.Gone");
+      if (!(await this._revert(line.undo))) return fail("SWFFG.Spend.Undo.Gone");
       const state = this.state(message);
-      const available = this.rolled(message)[symbol] - state.spent[symbol];
-      if (available < cost) {
-        return fail("SWFFG.Spend.Errors.NotEnough", { symbol: game.i18n.localize(`SWFFG.Spend.Symbols.${symbol}`), cost, available });
-      }
-      if (option.max && state.history.filter((entry) => entry.option === option.id).length >= option.max) {
-        return fail("SWFFG.Spend.Errors.MaxReached", { max: option.max });
-      }
-      const limit = this.limitUse(message, option);
-      if (limit && limit.used >= limit.max) return fail("SWFFG.Spend.Errors.BoostCap", { max: limit.max });
-
-      // Resolve who the effect lands on, from the same list the dialog offered.
-      let target = null;
-      const mode = this.passesToNextCharacter(option, request.targetUuid)
-        ? "nextCharacter"
-        : option.target === "nextAlly" && !activeCombat() ? "ally" : option.target;
-      if (mode && mode !== "nextAlly" && mode !== "nextCharacter") {
-        const choices = this.targetChoices(message, mode, user);
-        target = choices.find((choice) => choice.uuid === request.targetUuid) ?? (choices.length === 1 ? choices[0] : null);
-        if (!target && option.automation && !option.optionalTarget) {
-          return fail({ target: "SWFFG.Spend.Errors.NoTarget", self: "SWFFG.Spend.Errors.NoRoller" }[mode] ?? "SWFFG.Spend.Errors.TargetRequired");
-        }
-      }
-
-      // The effect first, the bookkeeping second: a spend that could not be carried out must not
-      // be charged for.
-      let result;
-      try {
-        result = await this._automate(message, option, target, mode, request.placed);
-      } catch (err) {
-        CONFIG.logger?.warn?.("Spend Results: automation failed", err);
-        return this._feedback(user.id, err?.message || game.i18n.localize("SWFFG.Spend.Errors.Failed"), "error");
-      }
-
-      state.spent[symbol] += cost;
-      state.extraHits += result?.extraHits ?? 0;
-      state.secondHits += result?.secondHits ?? 0;
-      state.damageDown += result?.damageDown ?? 0;
-      state.history.push({ option: option.id, title: option.title, symbol, cost, user: user.id, target: target?.name ?? null, time: Date.now() });
+      state.spent[line.symbol] = Math.max(0, state.spent[line.symbol] - line.cost);
+      state.extraHits = Math.max(0, state.extraHits - (line.undo.extraHits ?? 0));
+      state.secondHits = Math.max(0, state.secondHits - (line.undo.secondHits ?? 0));
+      state.history = state.history.filter((entry) => entry.id !== line.id);
       await message.update({ [`flags.starwarsffg.${FLAG}`]: state });
-      await this._announce(message, user, option, symbol, cost, result?.summary ?? null);
-      if (user.id === game.user.id) SpendResultsDialog.settle();
+      line.undone = true;
+      await card.update({ content: this._reportHTML(report), [`flags.starwarsffg.${REPORT_FLAG}`]: report });
     } catch (err) {
-      console.error("Star Wars FFG | Spend Results failed", err);
+      console.error("Star Wars FFG | Undoing a spend failed", err);
       this._feedback(user.id, game.i18n.localize("SWFFG.Spend.Errors.Failed"), "error");
     } finally {
       this._locks.delete(message.id);
     }
   }
 
+  /** Reverse what a spend did. @returns {Promise<boolean>} false when it has been used up or changed since */
+  static async _revert(undo) {
+    if (undo.type === "none") return true;
+    if (undo.type === "passed") return (await PassedDice.takeBack(undo.id)) > 0;
+    if (undo.type === "pending") {
+      const combat = game.combats.get(undo.combatId);
+      const pending = combat?.getFlag("starwarsffg", PENDING_FLAG) ?? [];
+      if (!pending.some((entry) => entry.id === undo.id)) return false;
+      await combat.setFlag("starwarsffg", PENDING_FLAG, pending.filter((entry) => entry.id !== undo.id));
+      return true;
+    }
+    const actor = await fromUuid(undo.actorUuid).catch(() => null);
+    if (!actor?.isOwner) return false;
+    if (undo.type === "strain") return Boolean(await applyToTargetActor(actor, { type: "damage", path: undo.path, delta: -undo.delta, floor: true }));
+    if (undo.type === "nextCheck") return removeNextCheckLocal(actor, undo.kind);
+    if (undo.type === "status") return removeStatusLocal(actor, undo.statusId);
+    if (undo.type === "maneuver") return CharacterPilot.ungrantManeuver(actor, undo);
+    return false;
+  }
+
   /**
    * Apply an option's mechanical effect.
-   * @returns {Promise<?{summary: ?string, extraHits?: number, secondHits?: number}>}
+   * @returns {Promise<?{summary: ?string, extraHits?: number, secondHits?: number, undo?: object}>} `undo`: see {@link _revert}
    */
   static async _automate(message, option, target, mode, placed = null) {
     const automation = option.automation;
@@ -796,15 +1007,19 @@ export default class SpendResults {
       const applied = await applyToTargetActor(actor, { type: "damage", path: `system.stats.${track}.value`, delta: automation.delta, floor: true });
       if (!applied) throw noGM();
       const key = automation.delta < 0 ? "StrainRecovered" : track === "wounds" ? "StrainAsWounds" : "StrainSuffered";
-      return { summary: game.i18n.format(`SWFFG.Spend.Summary.${key}`, { actor: target.name, before, after }) };
+      return {
+        summary: game.i18n.format(`SWFFG.Spend.Summary.${key}`, { actor: target.name, before, after }),
+        undo: { type: "strain", actorUuid: actor.uuid, path: `system.stats.${track}.value`, delta: after - before },
+      };
     }
 
     if (automation.type === "maneuver") {
       const actor = this._maneuverActor(option.target ? target?.actor : this.rollerActor(message));
       if (!actor) return null;
+      const undo = { type: "maneuver", actorUuid: actor.uuid, ...CharacterPilot.grantRecord(actor, { withinLimit: !option.target }) };
       const applied = await applyToTargetActor(actor, { type: "grant-maneuver", withinLimit: !option.target });
       if (!applied) throw noGM();
-      return { summary: game.i18n.format("SWFFG.Spend.Summary.ManeuverGranted", { actor: target?.name ?? this.rollerToken(message)?.name ?? actor.name }) };
+      return { undo, summary: game.i18n.format("SWFFG.Spend.Summary.ManeuverGranted", { actor: target?.name ?? this.rollerToken(message)?.name ?? actor.name }) };
     }
 
     if (automation.type === "nextCheck") {
@@ -814,8 +1029,8 @@ export default class SpendResults {
         const roller = this.rollerActor(message);
         const author = message.author ?? game.users.get(message.user);
         const name = this.rollerToken(message)?.name || roller?.name || author?.name || "";
-        await PassedDice.queue(roller, automation.kind, { name, author });
-        return { summary: game.i18n.format("SWFFG.Spend.Summary.NextCharacterQueued", { effect, actor: name }) };
+        const id = await PassedDice.queue(roller, automation.kind, { name, author });
+        return { undo: { type: "passed", id }, summary: game.i18n.format("SWFFG.Spend.Summary.NextCharacterQueued", { effect, actor: name }) };
       }
       const actor = target?.actor;
       if (!actor) throw new Error(game.i18n.localize("SWFFG.Spend.Errors.TargetRequired"));
@@ -825,16 +1040,17 @@ export default class SpendResults {
       // A vehicle makes no checks of its own - its crew does, with their own skills - so on a vehicle
       // the status can only be a marker. Say so, rather than implying the dice have been handled.
       const key = actor.type === "vehicle" ? "SWFFG.Spend.Summary.NextCheckVehicle" : "SWFFG.Spend.Summary.NextCheck";
-      return { summary: game.i18n.format(key, { effect, actor: target.name, count: before + 1 }) };
+      return { undo: { type: "nextCheck", actorUuid: actor.uuid, kind: automation.kind }, summary: game.i18n.format(key, { effect, actor: target.name, count: before + 1 }) };
     }
 
     if (automation.type === "status") {
       const actor = target?.actor;
       if (!actor) throw new Error(game.i18n.localize("SWFFG.Spend.Errors.NoRoller"));
       const statusId = STATUS[automation.status];
+      const already = !!findStatusEffect(actor, statusId);
       const applied = await applyToTargetActor(actor, { type: "status", status: { statusId } });
       if (!applied) throw noGM();
-      return { summary: game.i18n.format("SWFFG.Spend.Summary.Status", { actor: target.name, status: statusLabel(statusId) }) };
+      return { undo: already ? { type: "none" } : { type: "status", actorUuid: actor.uuid, statusId }, summary: game.i18n.format("SWFFG.Spend.Summary.Status", { actor: target.name, status: statusLabel(statusId) }) };
     }
 
     if (automation.type === "itemDamage") {
@@ -875,14 +1091,15 @@ export default class SpendResults {
     if (slot.claimant?.actor) {
       const applied = await applyToTargetActor(slot.claimant.actor, { type: "next-check", kind, amount: 1 });
       if (!applied) throw new Error(game.i18n.localize("SWFFG.GMBridge.NoGM"));
-      return { summary: game.i18n.format("SWFFG.Spend.Summary.NextCheck", { effect, actor: slot.claimant.name, count: nextCheckCount(slot.claimant.actor, kind) || 1 }) };
+      return { undo: { type: "nextCheck", actorUuid: slot.claimant.actor.uuid, kind }, summary: game.i18n.format("SWFFG.Spend.Summary.NextCheck", { effect, actor: slot.claimant.name, count: nextCheckCount(slot.claimant.actor, kind) || 1 }) };
     }
 
     if (!game.user.isGM) throw new Error(game.i18n.localize("SWFFG.GMBridge.NoGM"));
     const pending = foundry.utils.deepClone(slot.combat.getFlag("starwarsffg", PENDING_FLAG) ?? []);
-    pending.push({ id: foundry.utils.randomID(), kind, slotId: slot.turn.id, round: slot.round, index: slot.index, side: slot.side, by: this.rollerActor(message)?.uuid ?? null });
+    const id = foundry.utils.randomID();
+    pending.push({ id, kind, slotId: slot.turn.id, round: slot.round, index: slot.index, side: slot.side, by: this.rollerActor(message)?.uuid ?? null });
     await slot.combat.setFlag("starwarsffg", PENDING_FLAG, pending);
-    return { summary: game.i18n.format("SWFFG.Spend.Summary.NextAllyQueued", { effect }) };
+    return { undo: { type: "pending", combatId: slot.combat.id, id }, summary: game.i18n.format("SWFFG.Spend.Summary.NextAllyQueued", { effect }) };
   }
 
   /**
@@ -983,21 +1200,50 @@ export default class SpendResults {
     }
   }
 
-  /** Post the "X spent ..." card, with the same visibility as the roll it came from. */
-  static async _announce(message, user, option, symbol, cost, summary) {
-    const paid = `<span class="ffg-spend-badge">${symbolIcon(symbol)}<b>${cost}</b></span>`;
-    const content = `
-      <div class="ffg-spend-card">
-        <div class="ffg-spend-card-title">${paid} <strong>${escapeHTML(option.title)}</strong></div>
-        ${option.description ? `<div class="ffg-spend-card-desc">${richText(option.description)}</div>` : ""}
-        ${summary ? `<div class="ffg-spend-card-auto"><i class="fa-solid fa-bolt"></i> ${escapeHTML(summary)}</div>` : ""}
-        <div class="ffg-spend-card-by">${loc("SWFFG.Spend.SpentBy", { user: user.name })}</div>
-      </div>`;
-    const data = { content, speaker: message.speaker };
+  /**
+   * Post the card that says what was bought, with the same visibility as the roll it came from.
+   * @param {ChatMessage} message
+   * @param {User} user
+   * @param {object[]} lines  as {@link _spendOne} returns them
+   */
+  static async _announce(message, user, lines) {
+    const report = { source: message.id, user: user.id, name: user.name, lines };
+    const data = { content: this._reportHTML(report), speaker: message.speaker, flags: { starwarsffg: { [REPORT_FLAG]: report } } };
     const whisper = (message.whisper ?? []).map((entry) => entry?.id ?? entry).filter(Boolean);
     if (whisper.length) data.whisper = whisper;
     if (message.blind) data.blind = true;
     await ChatMessage.create(data);
+  }
+
+  static _reportHTML(report) {
+    const lines = report.lines.map((line) => `
+        <div class="ffg-spend-line${line.undone ? " undone" : ""}" data-line="${escapeHTML(line.id)}">
+          <div class="ffg-spend-card-title"><span class="ffg-spend-badge">${symbolIcon(line.symbol)}<b>${line.cost}</b></span> <strong>${escapeHTML(line.title)}</strong></div>
+          ${line.undone ? `<div class="ffg-spend-card-desc">${loc("SWFFG.Spend.Undo.Done")}</div>` : `
+          ${line.description ? `<div class="ffg-spend-card-desc">${richText(line.description)}</div>` : ""}
+          ${line.summary ? `<div class="ffg-spend-card-auto"><i class="fa-solid fa-bolt"></i> ${escapeHTML(line.summary)}</div>` : ""}`}
+        </div>`);
+    return `
+      <div class="ffg-spend-card">${lines.join("")}
+        <div class="ffg-spend-card-by">${loc("SWFFG.Spend.SpentBy", { user: report.name })}</div>
+      </div>`;
+  }
+
+  /** The Undo buttons of a report card, for whoever may press them. */
+  static _bindReport(message, html) {
+    const report = message.flags?.starwarsffg?.[REPORT_FLAG];
+    if (!report) return false;
+    for (const element of html.find(".ffg-spend-line[data-line]")) {
+      const line = report.lines?.find((entry) => entry.id === element.dataset.line);
+      if (!this.canUndo(game.user, message, line) || element.querySelector(".ffg-spend-undo")) continue;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "ffg-spend-undo";
+      button.dataset.tooltip = game.i18n.localize("SWFFG.Spend.Undo.Tooltip");
+      button.innerHTML = `<i class="fa-solid fa-rotate-left" inert></i> ${loc("SWFFG.Spend.Undo.Button")}`;
+      element.querySelector(".ffg-spend-card-title")?.append(button);
+    }
+    return true;
   }
 
   /* -------------------------------------------- */
@@ -1015,6 +1261,16 @@ export default class SpendResults {
       type: SpendOptionsSettings,
       restricted: true,
     });
+    game.settings.register("starwarsffg", LAYOUT_SETTING, {
+      name: "SWFFG.Spend.Layout.Name",
+      hint: "SWFFG.Spend.Layout.Hint",
+      scope: "client",
+      config: this.enabled,
+      default: "card",
+      type: String,
+      choices: { card: "SWFFG.Spend.Layout.Card", window: "SWFFG.Spend.Layout.Window" },
+      onChange: () => SpendPanel.redraw(),
+    });
     game.settings.register("starwarsffg", CUSTOM_SETTING, {
       name: CUSTOM_SETTING,
       scope: "world",
@@ -1030,6 +1286,8 @@ export default class SpendResults {
       if (data?.event === REQUEST_EVENT) {
         // one executor: the active GM
         if (game.users.activeGM?.isSelf) await this.process(data.request);
+      } else if (data?.event === UNDO_EVENT) {
+        if (game.users.activeGM?.isSelf) await this.undo(data.request);
       } else if (data?.event === HAND_OVER_EVENT) {
         if (!game.users.activeGM?.isSelf) return;
         const actor = await fromUuid(data.actorUuid);
@@ -1037,13 +1295,13 @@ export default class SpendResults {
         const combat = game.combats.get(data.combatId);
         if (actor && user && combat && actor.testUserPermission(user, "OWNER")) await this._handOver(combat, actor);
       } else if (data?.event === FEEDBACK_EVENT && data.userId === game.user.id) {
-        ui.notifications[data.level]?.(data.text);
-        SpendResultsDialog.settle();
+        this._onFeedback(data);
       }
     });
 
     Hooks.on("updateChatMessage", (message) => SpendResultsDialog.refresh(message.id));
     Hooks.on("deleteChatMessage", (message) => SpendResultsDialog.instances.get(message.id)?.close());
+    SpendPanel.register();
     Hooks.on("targetToken", () => SpendResultsDialog.refresh());
     Hooks.on("updateCombat", (combat) => {
       this._resolvePending(combat);
@@ -1124,52 +1382,6 @@ export class SpendResultsDialog extends ApplicationV2 {
     return super.close(options);
   }
 
-  _targetControl(option, message) {
-    if (!option.target || !option.automation) return "";
-    let mode = option.target;
-    if (mode === "nextAlly") {
-      if (activeCombat()) {
-        const slot = SpendResults.nextAlliedSlot(message);
-        if (!slot) return `<div class="ffg-spend-target missing">${loc("SWFFG.Spend.Errors.NoAllySlot")}</div>`;
-        const who = slot.claimant?.name ?? game.i18n.localize("SWFFG.Spend.Target.NextSlot");
-        return `<div class="ffg-spend-target"><i class="fa-solid fa-hourglass-half"></i> ${escapeHTML(who)}</div>`;
-      }
-      // out of combat: the next character on the roller's side to roll (helpers/passed-dice.js)
-      if (option.automation.type === "nextCheck") {
-        return `<div class="ffg-spend-target"><i class="fa-solid fa-hourglass-half"></i> ${loc("SWFFG.Spend.Target.NextCharacter")}</div>`;
-      }
-      mode = "ally";
-    }
-    if (mode === "self") return "";
-    const choices = SpendResults.targetChoices(message, mode, game.user);
-    // Out of combat the scene often holds nobody but the roller: the next character to roll comes first.
-    if (mode === "ally" && !activeCombat() && option.automation.type === "nextCheck") {
-      const options = [`<option value="${NEXT_CHARACTER}">${loc("SWFFG.Spend.Target.NextCharacter")}</option>`]
-        .concat(choices.map((choice) => `<option value="${escapeHTML(choice.uuid)}">${escapeHTML(choice.name)}</option>`))
-        .join("");
-      return `<div class="ffg-spend-target"><i class="fa-solid fa-crosshairs"></i> <select data-target>${options}</select></div>`;
-    }
-    if (!choices.length) {
-      if (option.optionalTarget) return "";
-      return `<div class="ffg-spend-target missing">${loc(mode === "target" ? "SWFFG.Spend.Target.NoneTargeted" : "SWFFG.Spend.Target.NoAllies")}</div>`;
-    }
-    if (choices.length === 1) {
-      return `<div class="ffg-spend-target"><i class="fa-solid fa-crosshairs"></i> ${escapeHTML(choices[0].name)}<input type="hidden" data-target value="${escapeHTML(choices[0].uuid)}" /></div>`;
-    }
-    const options = choices.map((choice) => `<option value="${escapeHTML(choice.uuid)}">${escapeHTML(choice.name)}</option>`).join("");
-    return `<div class="ffg-spend-target"><i class="fa-solid fa-crosshairs"></i> <select data-target>${options}</select></div>`;
-  }
-
-  /** Whether an option's automated effect has somewhere to land. */
-  _targetAvailable(option, message) {
-    if (!option.target || !option.automation || option.optionalTarget) return true;
-    if (option.target === "nextAlly" && activeCombat()) return !!SpendResults.nextAlliedSlot(message);
-    // out of combat the next character to roll is always somewhere to land
-    if (!activeCombat() && option.automation.type === "nextCheck" && ["nextAlly", "ally"].includes(option.target)) return true;
-    const mode = option.target === "nextAlly" ? "ally" : option.target;
-    return SpendResults.targetChoices(message, mode, game.user).length > 0;
-  }
-
   /** @override */
   async _renderHTML(_context, _options) {
     const root = document.createElement("div");
@@ -1199,7 +1411,7 @@ export class SpendResultsDialog extends ApplicationV2 {
       const limit = SpendResults.limitUse(message, option);
       const exhausted = (!!option.max && used >= option.max) || (!!limit && limit.used >= limit.max);
       const blocked = SpendResults.unavailableReason(message, option);
-      const targetOk = !blocked && this._targetAvailable(option, message);
+      const targetOk = !blocked && SpendResults.targetAvailable(option, message);
       const buttons = Object.entries(option.costs)
         .filter(([symbol]) => allowed.includes(symbol))
         .map(([symbol, cost]) => {
@@ -1218,7 +1430,7 @@ export class SpendResultsDialog extends ApplicationV2 {
           <div class="ffg-spend-option-text">
             <div class="ffg-spend-option-title">${escapeHTML(option.title)}${count}</div>
             ${option.description ? `<div class="ffg-spend-option-desc">${richText(option.description)}</div>` : ""}
-            ${blocked ? `<div class="ffg-spend-target missing">${escapeHTML(blocked)}</div>` : this._targetControl(option, message)}
+            ${blocked ? `<div class="ffg-spend-target missing">${escapeHTML(blocked)}</div>` : SpendResults.targetControl(option, message)}
           </div>
           <div class="ffg-spend-option-pay">${buttons}</div>
         </div>`;
@@ -1290,10 +1502,12 @@ export class SpendResultsDialog extends ApplicationV2 {
         }, 5000);
         await SpendResults.request({
           messageId: this.messageId,
-          optionId: button.dataset.option,
-          symbol: button.dataset.symbol,
-          targetUuid: rowElement?.querySelector("[data-target]")?.value ?? null,
           context: this.context,
+          picks: [{
+            optionId: button.dataset.option,
+            symbol: button.dataset.symbol,
+            targetUuid: rowElement?.querySelector("[data-target]")?.value ?? null,
+          }],
         });
       });
     }

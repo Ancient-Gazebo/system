@@ -264,7 +264,7 @@ const PLAYER_ONLY = /career skill/i;
  * What makes a World Item and a compendium entry the same item for the browser: type and name, with
  * case, runs of spaces and compatibility characters ("…" against "...") ignored.
  */
-function shadowKey(type, name) {
+export function shadowKey(type, name) {
   return `${type}|${String(name ?? "").normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase()}`;
 }
 

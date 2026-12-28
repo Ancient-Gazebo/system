@@ -1731,6 +1731,7 @@ Hooks.on("renderChatMessageHTML", async (app, html, messageData) => {
     ForcePoints.bindChatMessage(app, html);
     bindCritAutomationCard(app, html);
     EncounterRecovery.bindCard(app, html);
+    SpecialAmmo.bindChatMessage(app, html);
     Sunder.bindChatMessage(app, html);
     LastStand.bindChatMessage(app, html);
     TalentCombat.decorateCritCard(app, html);

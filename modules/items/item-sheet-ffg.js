@@ -874,6 +874,24 @@ export class ItemSheetFFG extends FFGDocumentSheet {
           type: "Boolean",
           default: false,
         });
+        // how many rounds it holds, and what an early reload costs (integrations/special-ammo.js)
+        this.sheetoptions.register("magazineSize", {
+          name: game.i18n.localize("SWFFG.SheetOptions2.magazineSize.Name"),
+          hint: game.i18n.localize("SWFFG.SheetOptions2.magazineSize.Hint"),
+          type: "String",
+          default: "",
+        });
+        this.sheetoptions.register("loading", {
+          name: game.i18n.localize("SWFFG.SheetOptions2.loading.Name"),
+          hint: game.i18n.localize("SWFFG.SheetOptions2.loading.Hint"),
+          type: "Array",
+          default: 0,
+          options: {
+            0: game.i18n.localize("SWFFG.SheetOptions2.loading.Auto"),
+            1: game.i18n.localize("SWFFG.SheetOptions2.loading.Magazine"),
+            2: game.i18n.localize("SWFFG.SheetOptions2.loading.Single"),
+          },
+        });
         this.sheetoptions.register("enableQuantity", {
           name: game.i18n.localize("SWFFG.SheetOptions2.enableQuantity.Name"),
           hint: game.i18n.localize("SWFFG.SheetOptions2.enableQuantity.Hint"),

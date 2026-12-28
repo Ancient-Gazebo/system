@@ -842,11 +842,12 @@ export default class GearRules {
       }
       case "recharge": {
         const { default: SpecialAmmo } = await import("../integrations/special-ammo.js");
-        const empty = [...actor.items].filter((item) => item.type === "weapon" && item !== part.item && SpecialAmmo.problem(item));
+        const empty = SpecialAmmo.reloadable([actor]).filter((item) => item !== part.item);
         if (!empty.length) return ui.notifications.info(t("Errors.NothingEmpty", { name }));
-        const picked = empty.length === 1 ? empty[0] : actor.items.get((await askChoices({ title: part.name, hint: t("Ask.recharge"), choices: empty.map((item) => ({ value: item.id, label: item.name })), one: true }))?.values[0]);
-        if (!picked || !(await (/as an action/i.test(part.line) ? action() : maneuver()))) return;
-        await SpecialAmmo.reload(picked);
+        const picked = empty.length === 1 ? empty[0] : actor.items.get((await askChoices({ title: part.name, hint: t("Ask.recharge"), choices: empty.map((item) => ({ value: item.id, label: SpecialAmmo.nameWithRounds(item) })), one: true }))?.values[0]);
+        // paid for once the weapon is sure to be reloaded; spending the action answers nothing
+        const pay = /as an action/i.test(part.line) ? async () => (await action(), true) : maneuver;
+        if (!picked || !(await SpecialAmmo.reload(picked, { pay, announce: false }))) return;
         return say(t("Done.recharge", { name, item: part.name, weapon: picked.name }), "fa-solid fa-battery-full");
       }
       case "selfRepair": {

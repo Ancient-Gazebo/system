@@ -128,7 +128,7 @@ function attackRows(actor) {
     // as it fires with the ammo loaded in it
     const { system } = SpecialAmmo.fired(item);
     const crit = Number(shownStat(system.crit)) || 0;
-    const ammo = WeaponAmmo.tracks(item) ? Number(WeaponAmmo.of(item)?.value) || 0 : SpecialAmmo.rounds(item)?.count ?? null;
+    const ammo = SpecialAmmo.rounds(item)?.count ?? (WeaponAmmo.tracks(item) ? WeaponAmmo.of(item).value : null);
     const parts = [
       `<b>${escapeHTML(shownStat(system.damage) ?? 0)}</b><small>${loc(`${L}.Damage`)}</small>`,
       crit ? `<b>${crit}</b><small>${loc(`${L}.Crit`)}</small>` : "",

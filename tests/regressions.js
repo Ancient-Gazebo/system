@@ -733,12 +733,14 @@ test("ammo: a Limited Ammo weapon counts its shots, with special ammo or without
   await shows("2/3");
   tagOf(rootOf(hero.sheet), weapon).querySelector(".ffg-ammo-reload").click();
   await shows("3/3");
-  // running dry empties it, and a round put in by hand can be fired
+  // running dry empties it, and only a reload helps
   await SpecialAmmo.runDry(weapon);
   await shows("0/3");
   await SpecialAmmo.changeRounds(weapon, 1);
-  await shows("1/3");
-  t.equal(SpecialAmmo.problem(weapon), null, "after a round was put in");
+  t.equal(SpecialAmmo.rounds(weapon).count, 0, "a round taken back in a weapon that ran dry");
+  await SpecialAmmo.reload(weapon);
+  await shows("3/3");
+  t.equal(SpecialAmmo.problem(weapon), null, "after the reload");
   root = rootOf(hero.sheet);
   t.equal([countOf(root, tube), tagOf(root, plain)], ["1/1", null], "the other weapons");
 });
@@ -759,23 +761,354 @@ test("ammo: special rounds count in the weapon and in the inventory", async (t) 
   await roll(t, () => root.querySelector(`.item[data-item-id="${weapon.id}"] .roll-button`).click());
   await until(() => SpecialAmmo.carriedRounds(box, weapon) === 3, "the round off the stack");
   t.equal(state(), [3, 3], "one shot, once from each");
-  // a reload cannot put in more than is carried
-  t.equal([SpecialAmmo.rounds(weapon).max, SpecialAmmo.needsRefill(weapon)], [3, false], "nothing to fill it up with");
+  // the last magazine: throwing it away would leave nothing
+  t.equal([SpecialAmmo.rounds(weapon).max, SpecialAmmo.needsRefill(weapon), await SpecialAmmo.reload(weapon)], [0, false, false], "nothing to reload it with");
+  t.equal(state(), [3, 3], "and nothing lost");
+  // the - uses rounds up, the + takes that back and no more
   await SpecialAmmo.changeRounds(weapon, -3);
-  t.equal([state(), SpecialAmmo.isSpent(weapon), SpecialAmmo.usable(weapon)], [[0, 3], true, true], "spent: other ammo can still be picked");
-  t.ok(SpecialAmmo.problem(weapon), "it can be fired as it is");
+  t.equal([state(), SpecialAmmo.usable(weapon)], [[0, 0], true], "used up: other ammo can still be picked");
+  await SpecialAmmo.changeRounds(weapon, 9);
+  t.equal(state(), [4, 4], "taken back");
   await SpecialAmmo.load(weapon, other.id);
-  t.equal([SpecialAmmo.rounds(weapon).count, SpecialAmmo.problem(weapon)], [4, null], "the other kind");
-  // Enable Ammo keeps its own counter, a Mixed Load its own list
+  t.equal([SpecialAmmo.rounds(weapon).count, SpecialAmmo.problem(weapon), SpecialAmmo.carriedRounds(box, weapon)], [4, null, 4], "the other kind, and a full magazine is kept");
+  // a Mixed Load has its own list
+  await SpecialAmmo.setMixed(weapon, true);
+  t.equal([SpecialAmmo.hasMagazine(weapon), SpecialAmmo.rounds(weapon).count], [false, 4], "Mixed Load");
+  const mix = () => [SpecialAmmo.rounds(weapon).count, SpecialAmmo.carriedRounds(other, weapon)];
+  await SpecialAmmo.changeRounds(weapon, -1);
+  t.equal(mix(), [3, 7], "one used up out of the mix");
+  await SpecialAmmo.changeRounds(weapon, 2);
+  t.equal(mix(), [4, 8], "taken back into the mix");
+});
+
+/** Answer the question that is open. */
+async function answer(action) {
+  const ask = await until(() => [...foundry.applications.instances.values()].find((app) => app instanceof foundry.applications.api.DialogV2 && app.rendered), "a question");
+  rootOf(ask).querySelector(`[data-action="${action}"]`).click();
+  await until(() => !ask.rendered, "the question to close");
+}
+
+test("ammo: an early reload loses a magazine, and tops up a revolver", async (t) => {
+  const setup = await launcherFor(t);
+  if (!setup) return;
+  const { SpecialAmmo, hero, weapon } = setup;
+  await weapon.update({ name: "Slug Pistol", "system.itemmodifier": [QUALITY("Limited Ammo", 8)] });
+  const box = await t.owned(hero, "gear", AMMO("Hollow Points", { quantity: { value: 3 } }));
+  const ion = await t.owned(hero, "gear", AMMO("Ion Shots", { quantity: { value: 1 } }));
+  await SpecialAmmo.load(weapon, box.id);
+  const state = () => [SpecialAmmo.rounds(weapon).count, SpecialAmmo.carriedRounds(box, weapon)];
+  await openSheet(hero);
+  const tag = () => tagOf(rootOf(hero.sheet), weapon);
+  const shows = (count, spare) => until(() => countOf(rootOf(hero.sheet), weapon) === count && tag().textContent.includes(` ${spare} spare`), `${count} and ${spare} spare (it shows ${tag()?.textContent.replace(/\s+/g, " ")})`);
+  await shows("8/8", 16);
+  tag().querySelector('[data-step="-1"]').click();
+  await shows("7/8", 16);
+  t.equal(state(), [7, 23], "one used up");
+  tag().querySelector(".ffg-ammo-reload").click();
+  await answer("no");
+  t.equal(state(), [7, 23], "changed one's mind");
+  tag().querySelector(".ffg-ammo-reload").click();
+  await answer("yes");
+  await shows("8/8", 8);
+  t.equal([state(), box.system.quantity.value], [[8, 16], 2], "the magazine is lost");
+  // other ammo is a new magazine as well
+  await SpecialAmmo.changeRounds(weapon, -2);
+  const pick = (value) => {
+    const select = tag().querySelector("select");
+    select.value = value;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  await shows("6/8", 8);
+  pick(ion.id);
+  await answer("no");
+  await until(() => tag().querySelector("select").value === box.id, "the dropdown to go back");
+  t.equal(state(), [6, 14], "kept");
+  pick(ion.id);
+  await answer("yes");
+  await until(() => SpecialAmmo.carriedRounds(box, weapon) === 8, "the rest of the magazine to go");
+  t.equal(SpecialAmmo.rounds(weapon).count, 8, "the other magazine");
+  await SpecialAmmo.load(weapon, box.id);
+  // a despair: what was in it is gone
+  await box.update({ "system.quantity.value": 3 });
+  await SpecialAmmo.changeRounds(weapon, -1);
+  await SpecialAmmo.runDry(weapon);
+  await SpecialAmmo.reload(weapon);
+  t.equal(state(), [8, 16], "after it ran dry");
+  // one round at a time: by its name, or as the sheet option says
+  t.equal(SpecialAmmo.loadsByHand(weapon, box), false, "a pistol");
+  await weapon.update({ name: "Only God (Revolver)" });
+  await SpecialAmmo.changeRounds(weapon, -3);
+  t.equal(state(), [5, 13], "three used up");
+  await SpecialAmmo.reload(weapon);
+  t.equal(state(), [8, 13], "topped up");
+  await weapon.update({ "flags.starwarsffg.config.loading": "1" });
+  t.equal(SpecialAmmo.loadsByHand(weapon, box), false, "a revolver set to Magazine");
+  await weapon.update({ name: "Pistol", "flags.starwarsffg.config.loading": "2" });
+  t.equal(SpecialAmmo.loadsByHand(weapon, box), true, "a pistol set to One Round at a Time");
+  const arrow = { type: "gear", system: {}, flags: { [ENHANCEMENTS]: { "ammo-data": { type: "simple" } } } };
+  t.equal(SpecialAmmo.loadsByHand({ name: "Compound Bow" }, arrow), true, "a bow");
+  for (const [name, single] of [["Pump-Action Shotgun", true], ["Scattergun", true], ["Bolt Action Rifle", true], ["Blaster Rifle", false], ["Shotgunner's Knife", false]]) {
+    t.equal(SpecialAmmo.loadsByHand({ name }), single, name);
+  }
+});
+
+/** A running fight between two tokens, on the turn of the first one, which is its actor's own as a player's token is. */
+async function fight(t, own, other) {
+  await own.update({ actorLink: true });
+  const combat = await t.make(Combat.implementation, { scene: canvas.scene.id, active: true });
+  await combat.createEmbeddedDocuments("Combatant", [own, other].map((token) => ({ tokenId: token.id, sceneId: canvas.scene.id, actorId: token.actorId })));
+  const mine = combat.combatants.find((one) => one.tokenId === own.id);
+  for (const one of combat.combatants) await one.update({ initiative: one === mine ? 3 : 1 });
+  await combat.startCombat();
+  const { currentCombatant } = await load("helpers/combat-turns.js");
+  if (combat.claimSlot) await combat.claimSlot(combat.round, combat.turns[combat.turn].id, mine.id);
+  await until(() => game.combat === combat && currentCombatant()?.id === mine.id, "the hero's turn");
+  return combat;
+}
+
+const reloadCard = (after) => until(() => game.messages.find((one) => !after.has(one.id) && one.flags?.starwarsffg?.reload), "the reload's card");
+
+test("ammo: a reload in combat takes a maneuver, and its Undo gives all of it back", async (t) => {
+  const setup = await launcherFor(t);
+  if (!setup) return;
+  const { SpecialAmmo, hero, weapon, own, other } = setup;
+  const { default: CharacterPilot } = await load("apps/character-pilot.js");
+  if (!CharacterPilot.enabled) return;
+  await weapon.update({ name: "Slug Pistol", "system.itemmodifier": [QUALITY("Limited Ammo", 8)] });
+  const box = await t.owned(hero, "gear", AMMO("Slugs", { quantity: { value: 9 } }));
+  await SpecialAmmo.load(weapon, box.id);
+  await openSheet(hero);
+  const state = () => [SpecialAmmo.rounds(weapon).count, SpecialAmmo.carriedRounds(box, weapon), CharacterPilot.turnState(hero).maneuversUsed, hero.system.stats.strain.value];
+  const click = async (shiftKey = false) => {
+    const button = await until(() => tagOf(rootOf(hero.sheet), weapon)?.querySelector(".ffg-ammo-reload"), "the Reload button");
+    button.dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey }));
+  };
+  const undo = async (message) => {
+    const element = await until(() => document.querySelector(`#chat [data-message-id="${message.id}"] .ffg-reload-undo, #chat-notifications [data-message-id="${message.id}"] .ffg-reload-undo`), "the Undo button");
+    element.click();
+  };
+  const start = hero.system.stats.strain.value;
+  const combat = await fight(t, own, other);
+
+  await SpecialAmmo.changeRounds(weapon, -3);
+  t.equal(state(), [5, 69, 0, start], "three fired");
+  let seen = new Set(game.messages.keys());
+  await click();
+  await answer("yes");
+  const first = await reloadCard(seen);
+  t.equal(state(), [8, 64, 1, start], "the free maneuver, and five rounds lost");
+  t.ok(/5 x Slugs/.test(first.content) && /takes a maneuver\./.test(first.content), `the card says ${first.content}`);
+
+  // the second one costs strain, once the player says so
+  await SpecialAmmo.changeRounds(weapon, -8);
+  seen = new Set(game.messages.keys());
+  await click();
+  await answer("no");
+  t.equal(state(), [0, 56, 1, start], "kept the strain");
+  await click();
+  await answer("yes");
+  const second = await reloadCard(seen);
+  t.equal(state(), [8, 56, 2, start + 2], "a maneuver for strain");
+  // the first reload is history
+  await SpecialAmmo.undoReload(first);
+  t.equal([state(), first.flags.starwarsffg.reload.undone], [[8, 56, 2, start + 2], undefined], "too late for the first one");
+  await undo(second);
+  await until(() => second.flags.starwarsffg.reload.undone, "the card to be undone");
+  t.equal(state(), [0, 56, 1, start], "undone");
+  t.ok(!second.content.includes("ffg-reload-undo"), "the button is still there");
+
+  // two clicks are one reload; Shift is free
+  seen = new Set(game.messages.keys());
+  await click(true);
+  await reloadCard(seen);
+  t.equal(state(), [8, 56, 1, start], "with Shift");
+  await CharacterPilot.saveTurn(hero, { ...CharacterPilot.turnState(hero), maneuversUsed: 0 });
+  // the question an empty weapon asks takes Shift as well
+  await SpecialAmmo.changeRounds(weapon, -8);
+  SpecialAmmo._offerReload(weapon);
+  const ask = await until(() => [...foundry.applications.instances.values()].find((app) => app instanceof foundry.applications.api.DialogV2 && app.rendered), "the question");
+  rootOf(ask).querySelector('[data-action="yes"]').dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: true }));
+  await until(() => SpecialAmmo.rounds(weapon).count === 8, "the reload");
+  t.equal(state(), [8, 48, 0, start], "with Shift, from the question");
+  await SpecialAmmo.changeRounds(weapon, -8);
+  await Promise.all([SpecialAmmo._reloadByHand(weapon), SpecialAmmo._reloadByHand(weapon)]);
+  t.equal(state(), [8, 40, 1, start], "two clicks");
+
+  // outside the turn: only with a granted maneuver, which the Undo grants again
+  await SpecialAmmo.changeRounds(weapon, -8);
+  await combat.nextTurn();
+  t.equal(await SpecialAmmo._reloadByHand(weapon), false, "not the hero's turn");
+  await CharacterPilot.grantManeuver(hero);
+  seen = new Set(game.messages.keys());
+  t.equal([await SpecialAmmo._reloadByHand(weapon), CharacterPilot.grantedManeuvers(hero), SpecialAmmo.rounds(weapon).count], [true, 0, 8], "a granted one");
+  await SpecialAmmo.undoReload(await reloadCard(seen));
+  t.equal([CharacterPilot.grantedManeuvers(hero), SpecialAmmo.rounds(weapon).count], [1, 0], "granted again");
+  await combat.delete();
+  t.equal([await SpecialAmmo._reloadByHand(weapon), CharacterPilot.turnState(hero).maneuversUsed], [true, 0], "out of combat nothing is spent");
+});
+
+test("ammo: an undone early reload carries the lost rounds again, of a Mixed Load too", async (t) => {
+  const setup = await launcherFor(t);
+  if (!setup) return;
+  const { SpecialAmmo, hero, weapon } = setup;
+  await weapon.update({ name: "Slug Pistol", "system.itemmodifier": [QUALITY("Limited Ammo", 8)] });
+  const box = await t.owned(hero, "gear", AMMO("Slugs", { quantity: { value: 3 } }));
+  await SpecialAmmo.load(weapon, box.id);
+  const state = () => [SpecialAmmo.rounds(weapon).count, SpecialAmmo.carriedRounds(box, weapon)];
+  const reload = async () => {
+    const seen = new Set(game.messages.keys());
+    const done = SpecialAmmo.reload(weapon);
+    if (SpecialAmmo._lost(weapon) > 0 && !SpecialAmmo.isDry(weapon, box)) await answer("yes");
+    t.equal(await done, true, "reloaded");
+    return reloadCard(seen);
+  };
+  await SpecialAmmo.changeRounds(weapon, -3);
+  let message = await reload();
+  t.equal(state(), [8, 16], "five lost");
+  await SpecialAmmo.undoReload(message);
+  t.equal(state(), [5, 21], "and back");
+  await SpecialAmmo.runDry(weapon);
+  message = await reload();
+  await SpecialAmmo.undoReload(message);
+  t.equal([SpecialAmmo.isDry(weapon, box), SpecialAmmo.carriedRounds(box, weapon)], [true, 21], "dry again");
+  message = await reload();
+  await SpecialAmmo.changeRounds(weapon, -1);
+  await SpecialAmmo.undoReload(message);
+  t.equal([state(), t.notices.at(-1).type], [[7, 15], "warning"], "a round was used since");
+  // Enable Ammo, and a Mixed Load
+  await weapon.update({ "flags.starwarsffg.config.enableAmmo": true, "system.ammo": { max: 8, value: 0 } });
+  message = await reload();
+  t.equal(SpecialAmmo.rounds(weapon).count, 8, "Enable Ammo");
+  await SpecialAmmo.undoReload(message);
+  t.equal(weapon.system.ammo.value, 0, "Enable Ammo undone");
+  await weapon.update({ "flags.starwarsffg.config.enableAmmo": false, "flags.starwarsffg.roundsUsed": 0 });
+  await SpecialAmmo.setMixed(weapon, true);
+  await SpecialAmmo.changeRounds(weapon, -2);
+  const mixed = state();
+  message = await reload();
+  t.equal(state(), [8, mixed[1]], "the mix is full");
+  await SpecialAmmo.undoReload(message);
+  t.equal(state(), mixed, "the mix undone");
+});
+
+test("ammo: Energy Transfer and recharging gear charge only for a reload that happens", async (t) => {
+  const setup = await launcherFor(t);
+  if (!setup) return;
+  const { SpecialAmmo, hero, weapon } = setup;
+  const { default: TalentUpgrades } = await load("helpers/talent-upgrades.js");
+  const { default: GearRules } = await load("helpers/gear-rules.js");
+  await weapon.update({ name: "Slug Pistol", "system.itemmodifier": [QUALITY("Limited Ammo", 8)] });
+  const box = await t.owned(hero, "gear", AMMO("Slugs", { quantity: { value: 1 } }));
+  await SpecialAmmo.load(weapon, box.id);
+  const names = () => SpecialAmmo.reloadable([hero]).map((item) => SpecialAmmo.nameWithRounds(item));
+  let spent = 0;
+  const spend = async () => Boolean((spent += 1));
+  const pilot = { spendManeuver: spend, spendAction: async () => void (spent += 10) };
+  const strain = hero.system.stats.strain.value;
+  await SpecialAmmo.changeRounds(weapon, -8);
+  t.equal([names(), SpecialAmmo.canReload(weapon)], [[], false], "nothing to reload it with");
+  t.equal([await SpecialAmmo.reload(weapon, { pay: spend }), spent], [false, 0], "nothing is paid");
+  await box.update({ "system.quantity.value": 3 });
+  await SpecialAmmo.changeRounds(weapon, 6);
+  const fired = SpecialAmmo.rounds(weapon).count;
+  t.equal(names(), [`Slug Pistol (${fired}/8)`], "one that is not empty");
+  const said = [];
+  const transfer = async (last) => {
+    const run = TalentUpgrades._energyTransfer(hero, null, spend, (line) => said.push(line));
+    await answer("ok");
+    await answer(last);
+    await run;
+  };
+  await transfer("no");
+  t.equal([spent, hero.system.stats.strain.value, said.length], [0, strain, 0], "the magazine was kept");
+  await transfer("yes");
+  t.equal([spent, hero.system.stats.strain.value, said.length, SpecialAmmo.rounds(weapon).count], [1, strain + 1, 1, 8], "recharged");
+  // gear, as an action
+  await SpecialAmmo.changeRounds(weapon, -8);
+  const pack = await t.owned(hero, "gear", { name: "Test Charger", system: { description: "As an action, recharge an item or energy weapon.", quantity: { value: 1 } } });
+  const active = GearRules._active;
+  GearRules._active = () => ({ recharge: { name: pack.name, item: pack, line: "As an action, recharge an item or energy weapon." } });
+  try {
+    await GearRules.run(hero, "gr-recharge", pilot);
+  } finally {
+    GearRules._active = active;
+  }
+  t.equal([spent, SpecialAmmo.rounds(weapon).count], [11, 8], "the action, and a full weapon");
+});
+
+test("ammo: two weapons loaded from one stack do not share its rounds", async (t) => {
+  const setup = await launcherFor(t);
+  if (!setup) return;
+  const { SpecialAmmo, hero, weapon } = setup;
+  await weapon.update({ name: "Left Pistol", "system.itemmodifier": [QUALITY("Limited Ammo", 4)] });
+  const other = await t.owned(hero, "weapon", { name: "Right Pistol", system: { itemmodifier: [QUALITY("Limited Ammo", 4)] }, flags: { [ENHANCEMENTS]: { "special-ammo": { hasSpecialAmmo: true } } } });
+  const box = await t.owned(hero, "gear", AMMO("Slugs", { quantity: { value: 3 } }));
+  await SpecialAmmo.load(weapon, box.id);
+  await SpecialAmmo.load(other, box.id);
+  const state = () => [weapon, other].map((one) => [SpecialAmmo.rounds(one).count, SpecialAmmo._spare(one)]);
+  t.equal(state(), [[4, 4], [4, 4]], "12 carried, 8 of them loaded");
+  await SpecialAmmo.changeRounds(weapon, -4);
+  t.equal(state(), [[0, 4], [4, 4]], "one is empty");
+  await SpecialAmmo.reload(weapon);
+  t.equal(state(), [[4, 0], [4, 0]], "reloaded with the last box");
+  await SpecialAmmo.changeRounds(weapon, -4);
+  t.equal([state(), SpecialAmmo.isSpent(weapon), Boolean(SpecialAmmo.problem(weapon)), SpecialAmmo.problem(other)], [[[0, 0], [4, 0]], false, true, null], "the rest is in the other one");
+});
+
+test("ammo: a split or traded stack leaves the box in use behind", async (t) => {
+  const setup = await launcherFor(t);
+  if (!setup) return;
+  const { SpecialAmmo, hero, weapon } = setup;
+  const { default: StackHelpers } = await load("helpers/stack-helpers.js");
+  const friend = await t.actor("character");
+  await weapon.update({ name: "Pistol", "system.itemmodifier": [QUALITY("Limited Ammo", 8)] });
+  const box = await t.owned(hero, "gear", AMMO("Slugs", { quantity: { value: 4 } }));
+  await SpecialAmmo.load(weapon, box.id);
+  await SpecialAmmo.changeRounds(weapon, -5);
+  const rounds = (actor) => actor.items.filter((item) => item.name === "Slugs").map((item) => SpecialAmmo.carriedRounds(item, weapon)).sort((a, b) => a - b);
+  t.equal(rounds(hero), [27], "4 boxes, 5 used");
+  await StackHelpers.splitStack(hero, box.id, 1);
+  t.equal(rounds(hero), [8, 19], "split");
+  const give = (quantity) => StackHelpers._executeLocal({ sourceActor: hero, itemId: box.id, quantity, targetActor: friend, merge: true });
+  await give(1);
+  t.equal([rounds(hero), rounds(friend)], [[8, 11], [8]], "a full box given away");
+  await give(2);
+  t.equal([rounds(hero), rounds(friend)], [[8], [8, 11]], "the rest, with the box in use: a stack of its own");
+});
+
+test("ammo: a weapon's magazine size can be set, with or without Enable Ammo", async (t) => {
+  const { default: SpecialAmmo } = await load("integrations/special-ammo.js");
+  const { hero, weapon } = await duel(t);
+  t.equal(SpecialAmmo.rounds(weapon), null, "a weapon that counts nothing");
+  await weapon.update({ "flags.starwarsffg.config.magazineSize": "12" });
+  t.equal(SpecialAmmo.rounds(weapon), { count: 12, capacity: 12, max: 12 }, "Magazine Size");
+  await roll(t, () => game.ffg.DiceHelpers.rollItem(weapon.id, hero.id));
+  await until(() => SpecialAmmo.rounds(weapon).count === 11, "the shot");
+  await weapon.update({ "system.itemmodifier": [QUALITY("Limited Ammo", 3)] });
+  t.equal(SpecialAmmo.rounds(weapon).capacity, 12, "over its Limited Ammo");
   await weapon.update({ "flags.starwarsffg.config.enableAmmo": true, "system.ammo": { max: 6, value: 2 } });
   t.equal(SpecialAmmo.rounds(weapon), { count: 2, capacity: 6, max: 6 }, "Enable Ammo");
-  await SpecialAmmo.changeRounds(weapon, -1);
-  t.equal(weapon.system.ammo.value, 1, "Enable Ammo, one less");
+  await SpecialAmmo.changeRounds(weapon, -2);
+  t.ok(SpecialAmmo.isSpent(weapon) && !SpecialAmmo.usable(weapon), "an empty counter fires");
   await SpecialAmmo.reload(weapon);
-  t.equal(weapon.system.ammo.value, 6, "Enable Ammo, reloaded");
-  await weapon.update({ "flags.starwarsffg.config.enableAmmo": false });
-  await SpecialAmmo.setMixed(weapon, true);
-  t.equal([SpecialAmmo.hasMagazine(weapon), SpecialAmmo.rounds(weapon).count], [false, SpecialAmmo.loadState(weapon).count], "Mixed Load");
+  t.equal(weapon.system.ammo.value, 6, "reloaded");
+  if (!SpecialAmmo.enabled) return;
+  // each item of special ammo is one magazine of that size
+  const box = await t.owned(hero, "gear", AMMO("Tracers", { quantity: { value: 2 } }));
+  await weapon.update({ [`flags.${ENHANCEMENTS}.special-ammo`]: { hasSpecialAmmo: true } });
+  await SpecialAmmo.load(weapon, box.id);
+  const state = () => [weapon.system.ammo.value, SpecialAmmo.carriedRounds(box, weapon)];
+  t.equal(state(), [6, 12], "two magazines");
+  await roll(t, () => game.ffg.DiceHelpers.rollItem(weapon.id, hero.id));
+  await until(() => SpecialAmmo.carriedRounds(box, weapon) === 11, "the round off the stack");
+  t.equal(state(), [5, 11], "one shot");
+  const done = SpecialAmmo.reload(weapon);
+  await answer("yes");
+  await done;
+  t.equal(state(), [6, 6], "reloaded early");
+  await SpecialAmmo.changeRounds(weapon, -1);
+  await SpecialAmmo.runDry(weapon);
+  t.equal(state(), [0, 0], "ran dry on the last one");
 });
 
 test("ammo: a ship's Limited Ammo weapon loses a round to its gunner's shot", async (t) => {
@@ -828,7 +1161,7 @@ test("ammo: an extra hit's round comes out of the ammo carried too", async (t) =
   if (!setup) return;
   const { SpecialAmmo, hero, weapon } = setup;
   const { default: SpendResults } = await load("helpers/spend-results.js");
-  await weapon.update({ "system.itemmodifier": [QUALITY("Limited Ammo", 5), QUALITY("Linked", 5)] });
+  await weapon.update({ "system.itemmodifier": [QUALITY("Limited Ammo", 5), QUALITY("Linked", 5)], "flags.starwarsffg.config.loading": "2" });
   const shoot = () => roll(t, () => game.ffg.DiceHelpers.rollItem(weapon.id, hero.id), { pool: { success: 14, advantage: 20 } });
   // counted by the weapon's Limited Ammo, by the round's own, as a magazine, and in a Mixed Load
   for (const [name, system, data, mixed, start] of [

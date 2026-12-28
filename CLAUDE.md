@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `6.0.32`, compatibility minimum 14 /
+(`system.json`: id `starwarsffg`, version `6.0.33`, compatibility minimum 14 /
 verified `"14.371"` — **V14 only**; V13 support was dropped in 5.0.27). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -85,10 +85,17 @@ on purpose — they are not build output to be regenerated.
     through them. Code that asks which qualities a weapon IN HAND has calls `WeaponQualities.fired` / `SpecialAmmo.withAmmo`, not `qualities`
     on the item; a card's copy has the ammo's already. `damage.wielder` holds what the wielder adds, which a round does not bring along. On a roll
     the ammo is laid BEFORE the Attack Boosts.
-    Limited Ammo is a magazine on every weapon (6.0.32, module on or off): `flags.starwarsffg.roundsUsed`, read through `SpecialAmmo.rounds(weapon)`
-    `{count, capacity, max}` (which also answers for Enable Ammo and a Mixed Load). The SYSTEM takes the shot's round off the weapon (`takeRound`, which
-    goes through the GM where it must): any new path that makes an attack without the roll dialog calls it. The module takes the round off the ammo
-    carried. An extra hit from Linked / Auto-fire takes both itself (`extraRound`, undone by `returnRound`). `hasMagazine` leaves grenades out.
+    A weapon holds `SpecialAmmo.magazineSize(weapon)` shots (6.0.32, module on or off): Enable Ammo's maximum, else `config.magazineSize`, else its
+    Limited Ammo; never read `limitedAmmo` for that. The shots fired are `flags.starwarsffg.roundsUsed`, read through `rounds(weapon)` `{count, capacity, max}`
+    (which also answers for Enable Ammo and a Mixed Load). The SYSTEM takes the shot's round off the weapon (`takeRound`, which goes through the GM where
+    it must): any new path that makes an attack without the roll dialog calls it. The module takes the round off the ammo carried, and `carriedRounds`
+    COUNTS the rounds in the weapon. Whatever else uses a round up takes both, through `_take` / `_giveBack` (Linked / Auto-fire's `extraRound`, the
+    sheet's - and + in `changeRounds`), inside `_queue`; nothing in there may call a method that queues itself, or it waits forever.
+    `hasMagazine` leaves grenades out. An early `reload` / `load` loses what is left in a magazine (6.0.33, `_lost`, `loadsByHand`) and asks first.
+    Code that copies a part of an ammo stack resets `ammo-data.spent` in the copy (`StackHelpers._portion`).
+    `reload` is free; what charges for one passes `pay`, called once nothing can stop it (never charge first), and `announce: false` when it posts a card
+    of its own. The Reload buttons go through `_reloadByHand` (`CharacterPilot.payManeuver` / `refundManeuver`). A reload's Undo needs `flags.starwarsffg.reloadId`
+    and an unchanged `_loadRecord`: a new flag that a reload changes belongs in there.
     Mixed Load (6.0.17, `special-ammo.mixed` + `loads`): several kinds in one weapon, capped by its Limited Ammo. Read it through
     `loadout`, never `loads`; `roundsLeft(ammo, weapon)` is then what is IN the weapon and `carriedRounds` what is carried. Loading only
     reserves: the module calls `spendLoaded` BEFORE it takes the round off the stack (after it, the count is already cut to the stack).

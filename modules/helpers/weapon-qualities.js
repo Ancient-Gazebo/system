@@ -312,7 +312,10 @@ export default class WeaponQualities {
     }
     // in combat the timing panel says where the first two stand (helpers/weapon-timing.js)
     for (const key of activeCombat() ? ["limitedammo"] : ["prepare", "slowfiring", "limitedammo"]) {
-      if (qualities[key]) note("fa-solid fa-triangle-exclamation", game.i18n.format(`SWFFG.Qualities.RollDialog.${key}`, { rank: qualities[key].rank }));
+      if (!qualities[key]) continue;
+      // a weapon given another magazine size holds that many (integrations/special-ammo.js)
+      const rank = (key === "limitedammo" && game.ffg?.SpecialAmmo?.magazineSize(item)) || qualities[key].rank;
+      note("fa-solid fa-triangle-exclamation", game.i18n.format(`SWFFG.Qualities.RollDialog.${key}`, { rank }));
     }
     if (qualities.linked) note("fa-solid fa-link", game.i18n.format("SWFFG.Qualities.RollDialog.linked", { rank: qualities.linked.rank }));
 

@@ -24,10 +24,14 @@ export default class WeaponAmmo {
     return this.tracks(item) && this.of(item).value <= 0;
   }
 
+  /** @returns {string} where a weapon keeps the rounds left */
+  static path(item) {
+    return item.type === "shipweapon" ? "flags.starwarsffg.ammo.value" : "system.ammo.value";
+  }
+
   /** Set the rounds left (never below zero). */
   static async set(item, value) {
-    const path = item.type === "shipweapon" ? "flags.starwarsffg.ammo.value" : "system.ammo.value";
-    return item.update({ [path]: Math.max(0, Number(value) || 0) });
+    return item.update({ [this.path(item)]: Math.max(0, Number(value) || 0) });
   }
 
   /** Take one round off, if the weapon counts them. */

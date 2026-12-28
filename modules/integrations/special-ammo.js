@@ -36,7 +36,7 @@
  *
  * How many rounds (table ruling): ammo is unlimited while any of it is carried, unless
  *  - it has a Threshold of its own (`ammoMax`, the module's magazine), or
- *  - the ammo or, failing that, the weapon has Limited Ammo: each item then holds that many shots, the ones
+ *  - the ammo has Limited Ammo or, failing that, the weapon a magazine size: each item then holds that many shots, the ones
  *    fired from the current item counted in `ammo-data.spent` (Limited Ammo 1, a grenade: one item a shot), or
  *  - threat or despair made the weapon run dry: `flags.starwarsffg.outOfAmmo` on the WEAPON, `{period, ammo}`,
  *    with the ids of the ammo it ran out of ("own" for its standard rounds), for the rest of the encounter.
@@ -59,10 +59,21 @@
  * actor sheets (`rowStats`, with the tag's eye button for the stats before ammo) and `fired` all go through them. Code that asks
  * what a weapon in hand can do reads `withAmmo(weapon)` (its qualities) or `fired(weapon)` (its numbers too), never the bare item.
  *
- * Rounds before a reload (6.0.32): every weapon with Limited Ammo holds that many shots. `flags.starwarsffg.roundsUsed` on the weapon
- * counts those fired since it was last loaded, whatever it fires and with the module on or off; `rounds` gives what is left, `spendRound`
- * takes one off (the system does, as the roll is made, never the module), `changeRounds` is the sheet's - and +. A Mixed Load counts in its
- * `loads`, a weapon with Enable Ammo in its own counter, and something used up when it is used (a grenade) in its quantity.
+ * Rounds before a reload (6.0.32): a weapon holds `magazineSize` shots: the maximum of Enable Ammo, else the sheet option Magazine Size
+ * (`config.magazineSize`), else its Limited Ammo. One item of ammo with no Limited Ammo of its own fills it once (`supply`).
+ * `flags.starwarsffg.roundsUsed` on the weapon counts those fired since it was last loaded, whatever it fires and with the module on or
+ * off; `rounds` gives what is left, `spendRound` takes one off (the system does, as the roll is made, never the module). A Mixed Load counts
+ * in its `loads`, a weapon with Enable Ammo in its own counter, and something used up when it is used (a grenade) in its quantity.
+ *
+ * By hand (table ruling, 6.0.33): the - uses a round up as a shot does, out of the weapon AND the ammo carried, and the + takes that back
+ * (`changeRounds`). What is carried counts the rounds in the weapon, so the counter names the SPARE ones (`_countText`). A reload, or loading another
+ * kind, before the magazine is empty loses what is left in it (`_lost`), after a question; a weapon loaded one round at a time (`loadsByHand`:
+ * the sheet option Loading, else by name and by what it fires) and a Mixed Load are only topped up. Ammo nobody counts is never lost.
+ *
+ * What a reload takes (6.0.33): the Reload buttons go through `_reloadByHand`, which in combat pays with a maneuver of the Character Pilot (not with
+ * Shift held). `reload` itself is free, or paid with its `pay`, called once nothing can stop the reload any more: whatever charges for one (Energy
+ * Transfer, recharging gear) passes it instead of charging first. `canReload` says whether it would do anything. Each one is a card in chat
+ * (flag `reload`), whose Undo puts the rounds and the maneuver back while the weapon is as that reload left it (`flags.starwarsffg.reloadId`).
  *
  * Each extra hit bought from Linked or Auto-fire fires one more round (table ruling, 6.0.32): `extraRound`, off the weapon's count and
  * off the ammo carried, given back by `returnRound` when the spend is undone. `extraRoundProblem` says when there is none left for it.
@@ -86,6 +97,8 @@ import { isAntiVehicle, isAntiVehicleRound } from "../helpers/anti-vehicle.js";
 import WeaponAmmo from "../helpers/weapon-ammo.js";
 import TalentUses from "../helpers/talent-uses.js";
 import { applyToTargetActor } from "../helpers/gm-bridge.js";
+import { activeCombat } from "../helpers/combat-turns.js";
+import { rollSpeaker } from "../helpers/roll-speaker.js";
 import { escapeHTML } from "../helpers/html.js";
 import { GuardedDialogV2 as DialogV2 } from "../helpers/dialog-helpers.js";
 
@@ -106,6 +119,12 @@ const OWN = "own";
 /** What is used up by using it, by name, unless the name says it fires something: its Limited Ammo is its quantity, not a magazine. */
 const USED_UP = /\b(grenade|detonator|explosive|mine|charge|bomb|bola|javelin)s?\b/i;
 const FIRES = /\b(launcher|tube|rack|gun|rifle|pistol|mounting|mortar)s?\b/i;
+
+/** What goes in a weapon one at a time, whatever the weapon: an anti-material rifle has a magazine. */
+const SINGLES = new Set(["simple", "microRocket", "flechette", "grenade", "mortar", "missile", "torpedo"]);
+
+/** Weapons loaded one round at a time, by name. */
+const HAND_LOADED = /\b(revolvers?|(pump|lever|bolt|break)[- ]?action|pump|(shot|scatter)guns?|double[- ]barrel(ed|led)?|muskets?|derringers?)\b/i;
 
 /** Marker on a weapon copy once the ammo is on it (see AttackBoosts.applyToItemData). */
 const MARK = "specialAmmoApplied";
@@ -267,9 +286,9 @@ export default class SpecialAmmo {
     return this.uses(weapon) && moduleFlags(weapon)["special-ammo"].mixed === true;
   }
 
-  /** @returns {number} the shots a weapon holds: its Limited Ammo, Infinity without */
+  /** @returns {number} the shots a weapon holds, Infinity when it counts none */
   static capacity(weapon) {
-    return this.limitedAmmo(weapon) || Infinity;
+    return this.magazineSize(weapon) || Infinity;
   }
 
   /**
@@ -367,6 +386,27 @@ export default class SpecialAmmo {
     return this._refilled(weapon).some((entry, index) => entry.count > now[index].count);
   }
 
+  /** @returns {boolean} whether a reload would put anything in a weapon, or end its having run dry */
+  static canReload(weapon) {
+    const { item, missing } = this.selection(weapon);
+    if (!this.isDry(weapon, item)) return this.needsRefill(weapon);
+    const state = this.rounds(weapon);
+    if (state) return state.max > 0;
+    return item ? this.hasRound(item, weapon) : !missing && !this.needsAmmo(weapon);
+  }
+
+  /** The personal weapons of some actors that something else than their Reload button could reload, the empty ones first. */
+  static reloadable(actors) {
+    const weapons = actors.flatMap((actor) => actor.items.filter((item) => item.type === "weapon" && item.isOwner && this.canReload(item)));
+    return weapons.sort((a, b) => Number(Boolean(this.problem(b))) - Number(Boolean(this.problem(a))));
+  }
+
+  /** "Revolver (5/8)", for a list to pick from. */
+  static nameWithRounds(weapon) {
+    const state = this.rounds(weapon);
+    return state ? `${weapon.name} (${state.count}/${state.capacity})` : weapon.name;
+  }
+
   /** The Mixed Load box of a weapon's sheet. Switched on for the first time, what was loaded goes in, as much as fits. */
   static async setMixed(weapon, mixed, options = {}) {
     const loaded = mixed ? this.selection(weapon).item : null;
@@ -389,12 +429,63 @@ export default class SpecialAmmo {
   /*  Rounds before a reload                      */
   /* -------------------------------------------- */
 
-  /** @returns {boolean} whether a weapon counts the shots of its Limited Ammo itself (see the header) */
+  /** @returns {number} the shots a weapon holds before a reload (see the header); 0 when it counts none */
+  static magazineSize(weapon) {
+    if (!WEAPON_TYPES.includes(weapon?.type)) return 0;
+    const counter = WeaponAmmo.tracks(weapon) ? int(WeaponAmmo.of(weapon).max) : 0;
+    return Math.max(0, counter) || Math.max(0, int(weapon.flags?.starwarsffg?.config?.magazineSize)) || this.limitedAmmo(weapon);
+  }
+
+  /** @returns {boolean} whether a weapon counts in Enable Ammo's counter; a Mixed Load counts in its own list */
+  static _tracks(weapon) {
+    return WeaponAmmo.tracks(weapon) && !this.isMixed(weapon);
+  }
+
+  /** @returns {boolean} whether a weapon counts the shots of its magazine itself (see the header) */
   static hasMagazine(weapon) {
     if (!WEAPON_TYPES.includes(weapon?.type) || WeaponAmmo.tracks(weapon) || this.isMixed(weapon)) return false;
-    const rank = this.limitedAmmo(weapon);
-    if (rank <= 0 || this.isAmmo(weapon)) return false;
-    return rank > 1 || this.uses(weapon) || FIRES.test(weapon.name) || !USED_UP.test(weapon.name);
+    const size = this.magazineSize(weapon);
+    if (size <= 0 || this.isAmmo(weapon)) return false;
+    return size > 1 || this.uses(weapon) || FIRES.test(weapon.name) || !USED_UP.test(weapon.name);
+  }
+
+  /**
+   * Whether a weapon is loaded one round at a time, so that reloading it early loses nothing.
+   * @param {Item} weapon
+   * @param {?Item} [ammo]  what is in it
+   */
+  static loadsByHand(weapon, ammo = null) {
+    const choice = int(weapon?.flags?.starwarsffg?.config?.loading);
+    if (choice) return choice === 2;
+    if (HAND_LOADED.test(weapon?.name ?? "")) return true;
+    // an arrow, a grenade, a missile, a canister: put in one by one, or an item each
+    return Boolean(ammo) && (SINGLES.has(moduleFlags(ammo)?.["ammo-data"]?.type) || this.limitedAmmo(ammo) === 1);
+  }
+
+  /** The shots in a weapon that counts them, run dry or not, before what is carried is looked at. */
+  static _held(weapon) {
+    if (this._tracks(weapon)) return Math.max(0, WeaponAmmo.of(weapon).value);
+    return this.hasMagazine(weapon) ? Math.max(0, this.magazineSize(weapon) - Math.max(0, int(weapon.flags?.starwarsffg?.roundsUsed))) : 0;
+  }
+
+  /** The rounds in a weapon's magazine that a reload, or other ammo, would lose. A magazine nothing was fired from is kept. */
+  static _lost(weapon) {
+    if (this.isMixed(weapon)) return 0;
+    const { item } = this.selection(weapon);
+    if (!this._isCounted(item, weapon) || this.loadsByHand(weapon, item)) return 0;
+    const held = this._held(weapon);
+    return held < this.magazineSize(weapon) || this.isDry(weapon, item) ? Math.min(held, this.carriedRounds(item, weapon)) : 0;
+  }
+
+  /** The rounds of some ammo that the other weapons of its holder have in them. */
+  static _elsewhere(ammo, weapon) {
+    let count = 0;
+    for (const other of this._actor(weapon)?.items ?? []) {
+      if (other.id === weapon.id || !this.uses(other)) continue;
+      if (this.loadState(other)) count += this.loadout(other).find((entry) => entry.item === ammo)?.count ?? 0;
+      else if (this.countsShots(other) && this.selection(other).item === ammo) count += this._held(other);
+    }
+    return count;
   }
 
   /**
@@ -404,58 +495,69 @@ export default class SpecialAmmo {
    *   null for a weapon that counts nothing
    */
   static rounds(weapon) {
-    if (WeaponAmmo.tracks(weapon)) {
-      const { value, max } = WeaponAmmo.of(weapon);
-      return max > 0 ? { count: value, capacity: max, max } : null;
-    }
     const mix = this.loadState(weapon);
     if (mix) return { ...mix, max: this._refilled(weapon).reduce((sum, entry) => sum + entry.count, 0) };
-    if (!this.hasMagazine(weapon)) return null;
-    const capacity = this.limitedAmmo(weapon);
+    const capacity = this.magazineSize(weapon);
+    if (capacity <= 0 || !this.countsShots(weapon)) return null;
     const { item, missing } = this.selection(weapon);
     const carried = item ? this.carriedRounds(item, weapon) : missing || this.needsAmmo(weapon) ? 0 : Infinity;
-    const max = Math.min(capacity, carried);
-    const left = this.isDry(weapon, item) ? 0 : capacity - Math.max(0, int(weapon.flags?.starwarsffg?.roundsUsed));
-    return { count: Math.max(0, Math.min(left, max)), capacity, max };
+    const left = this.isDry(weapon, item) ? 0 : this._held(weapon);
+    const count = Math.min(left, carried);
+    // what is in another weapon does not go in this one
+    const free = carried === Infinity ? carried : Math.max(count - this._lost(weapon), carried - this._lost(weapon) - this._elsewhere(item, weapon));
+    return { count, capacity, max: Math.min(capacity, free) };
   }
 
   /** @returns {boolean} whether a weapon has fired all it holds, with more there to reload it with */
   static isSpent(weapon) {
-    if (!this.hasMagazine(weapon)) return false;
-    const { count, max } = this.rounds(weapon);
-    return count <= 0 && max > 0;
+    const state = this.countsShots(weapon) ? this.rounds(weapon) : null;
+    return Boolean(state) && state.count <= 0 && state.max > 0;
   }
 
   /** Changes to the rounds in a weapon wait for each other: each counts from what the one before it left. */
   static _counting = Promise.resolve();
 
-  /**
-   * Put rounds in a weapon by hand, or take them out: a reload before it was empty, a round lost or found.
-   * @param {Item} weapon
-   * @param {number} delta
-   * @returns {Promise<void>}
-   */
-  static changeRounds(weapon, delta) {
-    const change = async () => {
-      const state = this.rounds(weapon);
-      if (!state || this.isMixed(weapon)) return;
-      const count = Math.max(0, Math.min(state.count + int(delta), state.max));
-      if (count === state.count) return;
-      if (WeaponAmmo.tracks(weapon)) return void (await WeaponAmmo.set(weapon, count));
-      await weapon.update({
-        "flags.starwarsffg.roundsUsed": state.capacity - count,
-        // a round put in a weapon that ran dry is there to be fired
-        ...(count > state.count && weapon.flags?.starwarsffg?.outOfAmmo ? { "flags.starwarsffg.outOfAmmo": { period: "", ammo: [] } } : {}),
-      });
-    };
+  static _queue(change) {
     const result = this._counting.then(change);
     this._counting = result.catch(() => {});
     return result;
   }
 
+  /** @returns {boolean} whether the - was used, or a shot fired, since a weapon was loaded: what the + takes back */
+  static canReturn(weapon) {
+    const { item, missing } = this.selection(weapon);
+    if (missing || (!item && this.needsAmmo(weapon)) || this.isDry(weapon, item)) return false;
+    const mix = this.loadState(weapon);
+    if (mix) return mix.count < mix.capacity && this.loadout(weapon).some((entry) => entry.item === item && entry.count < entry.set);
+    return this.countsShots(weapon) && this._held(weapon) < this.magazineSize(weapon);
+  }
+
+  /**
+   * The - and + of a weapon's row: rounds used up without an attack, or that taken back.
+   * @param {Item} weapon
+   * @param {number} delta
+   * @returns {Promise<void>}
+   */
+  static changeRounds(weapon, delta) {
+    return this._queue(async () => {
+      for (let step = Math.abs(int(delta)); step > 0; step -= 1) {
+        const ammo = this.selection(weapon).item;
+        if (delta < 0) {
+          // of a Mixed Load, the kind picked to fire
+          const left = this.loadState(weapon) ? (ammo ? this.roundsLeft(ammo, weapon) : 0) : this.rounds(weapon)?.count ?? 0;
+          if (left <= 0) return;
+          await this._take(weapon, ammo);
+        } else {
+          if (!this.canReturn(weapon)) return;
+          await this._giveBack(weapon, ammo, { inWeapon: true, carried: this._isCounted(ammo, weapon) });
+        }
+      }
+    });
+  }
+
   /** @returns {boolean} whether a shot takes a round off the weapon itself (a Mixed Load's is the module's to take) */
   static countsShots(weapon) {
-    return WeaponAmmo.tracks(weapon) || this.hasMagazine(weapon);
+    return this._tracks(weapon) || this.hasMagazine(weapon);
   }
 
   /**
@@ -463,15 +565,42 @@ export default class SpecialAmmo {
    * which is cut to the ammo carried: the module takes the same shot off that, before this or after it.
    */
   static spendRound(weapon, shots = 1) {
-    const spend = async () => {
-      if (WeaponAmmo.tracks(weapon)) return void (await WeaponAmmo.set(weapon, WeaponAmmo.of(weapon).value - shots));
-      if (!this.hasMagazine(weapon)) return;
-      const used = Math.max(0, int(weapon.flags?.starwarsffg?.roundsUsed));
-      await weapon.update({ "flags.starwarsffg.roundsUsed": Math.max(0, Math.min(used + shots, this.limitedAmmo(weapon))) });
-    };
-    const result = this._counting.then(spend);
-    this._counting = result.catch(() => {});
-    return result;
+    return this._queue(() => this._spend(weapon, shots));
+  }
+
+  static async _spend(weapon, shots = 1) {
+    if (this._tracks(weapon)) {
+      const { value } = WeaponAmmo.of(weapon);
+      // one put back does not go over its size: it was reloaded since
+      return void (await WeaponAmmo.set(weapon, shots < 0 ? Math.max(value, Math.min(value - shots, this.magazineSize(weapon) || Infinity)) : value - shots));
+    }
+    if (!this.hasMagazine(weapon)) return;
+    const used = Math.max(0, int(weapon.flags?.starwarsffg?.roundsUsed));
+    await weapon.update({ "flags.starwarsffg.roundsUsed": Math.max(0, Math.min(used + shots, this.magazineSize(weapon))) });
+  }
+
+  /**
+   * One round used up: out of the weapon, and off the ammo carried.
+   * @returns {Promise<{inWeapon: boolean, carried: boolean}>} what there was to take
+   */
+  static async _take(weapon, ammo) {
+    const mixed = Boolean(ammo) && this.loadState(weapon) !== null;
+    const inWeapon = mixed ? this.roundsLeft(ammo, weapon) > 0 : this.countsShots(weapon) && this._inWeapon(weapon) > 0;
+    const carried = this._isCounted(ammo, weapon) && this.carriedRounds(ammo, weapon) > 0;
+    // a Mixed Load first: its count is cut to what is carried
+    if (inWeapon && mixed) await this.spendLoaded(weapon, ammo);
+    else if (inWeapon) await this._spend(weapon);
+    if (carried) await this._changeCarried(ammo, weapon, -1);
+    return { inWeapon, carried };
+  }
+
+  /** Give back what _take took. */
+  static async _giveBack(weapon, ammo, { inWeapon, carried }) {
+    if (carried && ammo) await this._changeCarried(ammo, weapon, 1);
+    if (!inWeapon) return;
+    if (this.isMixed(weapon)) {
+      if (ammo && this.loadState(weapon)) await this.setLoadout(weapon, this.loadout(weapon).map((entry) => ({ ...entry, count: entry.count + (entry.item === ammo ? 1 : 0) })));
+    } else await this._spend(weapon, -1);
   }
 
   /* -------------------------------------------- */
@@ -517,8 +646,7 @@ export default class SpecialAmmo {
 
   /** The rounds a weapon that counts its own shots has in it. */
   static _inWeapon(weapon) {
-    if (WeaponAmmo.tracks(weapon)) return WeaponAmmo.of(weapon).value;
-    return this.rounds(weapon)?.count ?? 0;
+    return this.rounds(weapon)?.count ?? (this._tracks(weapon) ? WeaponAmmo.of(weapon).value : 0);
   }
 
   /**
@@ -532,14 +660,8 @@ export default class SpecialAmmo {
     const shot = this._shotOf(roll, which);
     if (!shot?.weapon.isOwner) return null;
     const { weapon, ammo } = shot;
-    const mixed = Boolean(ammo) && this.loadState(weapon) !== null;
-    const inWeapon = mixed ? this.roundsLeft(ammo, weapon) > 0 : this.countsShots(weapon) && this._inWeapon(weapon) > 0;
-    const carried = this._isCounted(ammo, weapon) && this.carriedRounds(ammo, weapon) > 0;
+    const { inWeapon, carried } = await this._queue(() => this._take(weapon, ammo));
     if (!inWeapon && !carried) return null;
-    // a Mixed Load first: its count is cut to what is carried
-    if (inWeapon && mixed) await this.spendLoaded(weapon, ammo);
-    else if (inWeapon) await this.spendRound(weapon);
-    if (carried) await this._changeCarried(ammo, weapon, -1);
     return { weaponUuid: weapon.uuid, ammoId: ammo?.id ?? null, inWeapon, carried, name: weapon.name };
   }
 
@@ -548,11 +670,7 @@ export default class SpecialAmmo {
     const weapon = taken?.weaponUuid ? await fromUuid(taken.weaponUuid).catch(() => null) : null;
     if (!weapon?.isOwner) return;
     const ammo = taken.ammoId ? this._actor(weapon)?.items.get(taken.ammoId) ?? null : null;
-    if (taken.carried && ammo) await this._changeCarried(ammo, weapon, 1);
-    if (!taken.inWeapon) return;
-    if (this.isMixed(weapon)) {
-      if (ammo && this.loadState(weapon)) await this.setLoadout(weapon, this.loadout(weapon).map((entry) => ({ ...entry, count: entry.count + (entry.item === ammo ? 1 : 0) })));
-    } else await this.spendRound(weapon, -1);
+    await this._queue(() => this._giveBack(weapon, ammo, taken));
   }
 
   /** Add to or take from the rounds of some ammo that are carried, however it counts them. */
@@ -687,15 +805,16 @@ export default class SpecialAmmo {
             action: "refill",
             icon: "fa-solid fa-rotate",
             label: t("Mix.Same"),
-            callback: () => ({ refill: true }),
+            type: "button", // a submit button's event knows no Shift
+            callback: (event) => ({ refill: true, shiftKey: event?.shiftKey }),
           }] : []),
           { action: "cancel", icon: "fa-solid fa-xmark", label: game.i18n.localize("SWFFG.Cancel") },
         ],
         rejectClose: false,
       });
       if (!answer || typeof answer !== "object") return false;
-      if (answer.refill) await this.reload(weapon);
-      else await this.setLoadout(weapon, rows.map(({ item }, index) => ({ item, count: answer.counts[index] })));
+      if (answer.refill) return await this._reloadByHand(weapon, answer);
+      await this.setLoadout(weapon, rows.map(({ item }, index) => ({ item, count: answer.counts[index] })));
       return true;
     } finally {
       this._loading.delete(weapon.uuid);
@@ -722,7 +841,7 @@ export default class SpecialAmmo {
     if (data.unlimited === true) return { kind: "unlimited", per: Infinity };
     const max = Number(data.ammoMax) || 0;
     if (max > 0) return { kind: "magazine", per: max };
-    const rank = this.limitedAmmo(ammo) || this.limitedAmmo(weapon);
+    const rank = this.limitedAmmo(ammo) || this.magazineSize(weapon);
     return rank > 0 ? { kind: "limited", per: rank } : { kind: "unlimited", per: Infinity };
   }
 
@@ -818,8 +937,13 @@ export default class SpecialAmmo {
    */
   static async runDry(weapon, firedId = undefined) {
     if (!(weapon instanceof Item) || !WEAPON_TYPES.includes(weapon.type) || !weapon.isOwner) return false;
-    if (WeaponAmmo.tracks(weapon)) {
+    if (this._tracks(weapon)) {
+      const { item } = this.selection(weapon);
+      const held = Math.min(this._held(weapon), item ? this.carriedRounds(item, weapon) : 0);
       await WeaponAmmo.set(weapon, 0);
+      // the counter does not tell a magazine that ran out from one that was fired: the rest of it goes now
+      const rest = held > 0 && this._isCounted(item, weapon) && !this.loadsByHand(weapon, item) && (firedId === undefined || firedId === item.id);
+      if (rest) await this._changeCarried(item, weapon, -held);
       return true;
     }
     if (String(weapon.system?.range?.value ?? "").toLowerCase() === "engaged") return false;
@@ -833,19 +957,176 @@ export default class SpecialAmmo {
     return true;
   }
 
-  /** Reload a weapon that ran dry or fired its rounds, or fill a Mixed Load up again (an Extra Reload, a maneuver: the table's to judge). */
-  static async reload(weapon) {
-    if (!weapon?.isOwner) return;
-    if (this.loadState(weapon)) await this.setLoadout(weapon, this._refilled(weapon));
-    else {
-      await weapon.update({ "flags.starwarsffg.outOfAmmo": { period: "", ammo: [] }, ...this._filled(weapon) });
-      if (WeaponAmmo.tracks(weapon)) await WeaponAmmo.set(weapon, Math.max(WeaponAmmo.of(weapon).max, WeaponAmmo.of(weapon).value));
+  /**
+   * Reload a weapon that ran dry or fired its rounds, or fill a Mixed Load up again.
+   * What is left in a magazine is lost with it (see the header), once the user says so.
+   * @param {Item} weapon
+   * @param {object} [options]
+   * @param {?function(): Promise<*>} [options.pay]  charges for it, once the reload is sure to happen; nothing truthy calls it off
+   * @param {boolean} [options.announce]  post its card (left out by whatever posts a card of its own)
+   * @returns {Promise<boolean>} whether it was reloaded
+   */
+  static async reload(weapon, { pay = null, announce = true } = {}) {
+    // a second click while the first one is still being paid for
+    if (!weapon?.isOwner || this._reloading.has(weapon.uuid)) return false;
+    this._reloading.add(weapon.uuid);
+    try {
+      if (!this.canReload(weapon)) {
+        const state = this.rounds(weapon);
+        const short = this.isDry(weapon, this.selection(weapon).item) || (state && state.count < state.capacity);
+        ui.notifications.warn(t(short ? "Rounds.NoSpare" : "Rounds.Full", { weapon: weapon.name }));
+        return false;
+      }
+      if (!(await this._mayLose(weapon, "Reload"))) return false;
+      const paid = pay ? await pay() : null;
+      if (pay && !paid) return false;
+      const id = foundry.utils.randomID();
+      const ammo = this.selection(weapon).item;
+      const before = this._loadRecord(weapon);
+      let lost = 0;
+      if (this.loadState(weapon)) {
+        await this.setLoadout(weapon, this._refilled(weapon));
+        await weapon.update({ "flags.starwarsffg.reloadId": id });
+      } else lost = await this._dropMagazine(weapon, { "flags.starwarsffg.outOfAmmo": { period: "", ammo: [] }, "flags.starwarsffg.reloadId": id });
+      if (announce) await this._announceReload(weapon, { id, before, after: this._loadRecord(weapon), ammoId: ammo?.id ?? null, ammo: this.isMixed(weapon) ? null : ammo?.name ?? null, lost, paid: paid === true ? null : paid });
+      return true;
+    } finally {
+      this._reloading.delete(weapon.uuid);
     }
-    ui.notifications.info(t("Reloaded", { weapon: weapon.name }));
   }
 
-  /** The part of an update that fills a weapon's Limited Ammo up again. */
+  /** The weapons being reloaded, or having that undone, on this client. */
+  static _reloading = new Set();
+
+  /** A Reload button: in combat it takes a maneuver, unless Shift is held. */
+  static async _reloadByHand(weapon, event = null) {
+    return this.reload(weapon, { pay: event?.shiftKey ? null : await this._maneuver(weapon) });
+  }
+
+  /** What pays for a reload in combat; null where nobody counts maneuvers (the Pilot off, a vehicle, someone who is not in the fight). */
+  static async _maneuver(weapon) {
+    const actor = this._actor(weapon);
+    if (!actor || actor.type === "vehicle" || !activeCombat()?.combatants.some((entry) => entry.actor?.uuid === actor.uuid)) return null;
+    const { default: CharacterPilot } = await import("../apps/character-pilot.js");
+    return CharacterPilot.enabled && CharacterPilot.canPilot(actor) ? () => CharacterPilot.payManeuver(actor) : null;
+  }
+
+  /** Everything on a weapon that a reload changes, as pairs: a flag's keys may not hold dots. */
+  static _loadRecord(weapon) {
+    const setup = `flags.${MODULE_ID}.special-ammo`;
+    const paths = this.isMixed(weapon)
+      ? [[`${setup}.loads`, []], [`${setup}.selectedAmmo`, ""], [`${setup}.selectedName`, ""]]
+      : [this._tracks(weapon) ? [WeaponAmmo.path(weapon), 0] : ["flags.starwarsffg.roundsUsed", 0]];
+    return [...paths, ["flags.starwarsffg.outOfAmmo", { period: "", ammo: [] }]].map(([path, empty]) => ({ path, value: foundry.utils.deepClone(foundry.utils.getProperty(weapon, path) ?? empty) }));
+  }
+
+  /** The card of a reload, with its Undo. The reload of a hidden token is the GM's to see. */
+  static async _announceReload(weapon, record) {
+    const actor = this._actor(weapon);
+    const speaker = rollSpeaker(actor);
+    const token = game.scenes?.get(speaker.scene)?.tokens.get(speaker.token);
+    const { strain = 0, wounds = 0 } = record.paid ?? {};
+    const lines = [t(record.ammo ? "Card.DoneWith" : "Card.Done", { name: speaker.alias ?? actor?.name ?? "", weapon: weapon.name, ammo: record.ammo })];
+    if (record.lost > 0) lines.push(t("Card.Lost", { count: record.lost, ammo: record.ammo }));
+    if (record.paid) lines.push(t(strain ? "Card.PaidStrain" : wounds ? "Card.PaidWounds" : "Card.Paid", { count: strain || wounds }));
+    await ChatMessage.create({
+      speaker,
+      ...(token?.hidden ? { whisper: ChatMessage.getWhisperRecipients("GM").map((user) => user.id) } : {}),
+      content: this._reloadCard(lines),
+      flags: { starwarsffg: { reload: { ...record, weaponUuid: weapon.uuid, lines } } },
+    });
+  }
+
+  static _reloadCard(lines, undone = false) {
+    const row = (line, icon = "fa-rotate") => `<div class="ffg-spend-card-auto"><i class="fa-solid ${icon}"></i> ${line}</div>`;
+    return `<div class="ffg-spend-card">${lines.map((line) => row(undone ? `<s>${escapeHTML(line)}</s>` : escapeHTML(line))).join("")}${undone
+      ? row(escapeHTML(t("Card.Undone")), "fa-rotate-left")
+      : `<button type="button" class="ffg-reload-undo"><i class="fa-solid fa-rotate-left"></i> ${escapeHTML(t("Card.Undo"))}</button>`}</div>`;
+  }
+
+  /** The Undo of a reload's card is for whoever may use it. */
+  static bindChatMessage(message, html) {
+    const record = message?.flags?.starwarsffg?.reload;
+    const button = record ? (html?.[0] ?? html)?.querySelector?.(".ffg-reload-undo") : null;
+    if (button) button.hidden = !message.isOwner || !this._reloaded(record)?.isOwner;
+  }
+
+  /** The weapon of a reload's card. */
+  static _reloaded(record) {
+    try {
+      return fromUuidSync(record.weaponUuid);
+    } catch (err) {
+      return null;
+    }
+  }
+
+  /** Undo a reload: the rounds as they were, those of the lost magazine carried again, and the maneuver back. */
+  static async undoReload(message) {
+    const record = message?.flags?.starwarsffg?.reload;
+    const weapon = record ? this._reloaded(record) : null;
+    if (!record || record.undone || !message.isOwner || this._reloading.has(record.weaponUuid)) return;
+    if (!weapon?.isOwner) return void ui.notifications.warn(t("Card.TooLate"));
+    this._reloading.add(weapon.uuid);
+    try {
+      const undone = await this._queue(async () => {
+        const ammo = record.lost > 0 ? this._actor(weapon)?.items.get(record.ammoId) : null;
+        const same = weapon.flags?.starwarsffg?.reloadId === record.id && foundry.utils.equals(this._loadRecord(weapon), record.after);
+        if (!same || (record.lost > 0 && !ammo)) return false;
+        await weapon.update({ ...Object.fromEntries(record.before.map(({ path, value }) => [path, value])), "flags.starwarsffg.reloadId": "" });
+        if (ammo) await this._changeCarried(ammo, weapon, record.lost);
+        return true;
+      });
+      if (!undone) return void ui.notifications.warn(t("Card.TooLate"));
+      if (record.paid) {
+        const { default: CharacterPilot } = await import("../apps/character-pilot.js");
+        await CharacterPilot.refundManeuver(this._actor(weapon), record.paid);
+      }
+      await message.update({ content: this._reloadCard(record.lines, true), "flags.starwarsffg.reload.undone": true });
+    } finally {
+      this._reloading.delete(record.weaponUuid);
+    }
+  }
+
+  /** Ask before the rounds left in a magazine are lost. Nothing is asked when none are, or it ran dry. */
+  static async _mayLose(weapon, action) {
+    const { item } = this.selection(weapon);
+    const count = this._lost(weapon);
+    if (count <= 0 || this.isDry(weapon, item)) return true;
+    if (this._loading.has(weapon.uuid)) return false;
+    this._loading.add(weapon.uuid);
+    try {
+      const answer = await DialogV2.confirm({
+        window: { title: weapon.name, icon: "fa-solid fa-rotate" },
+        content: `<p>${escapeHTML(t("Rounds.Lose", { weapon: weapon.name, ammo: item.name, count }))}</p>`,
+        classes: ["dialog", "starwarsffg"],
+        yes: { label: t(action), icon: "fa-solid fa-rotate" },
+        no: { label: game.i18n.localize("SWFFG.Cancel") },
+        rejectClose: false,
+      });
+      return answer === true;
+    } finally {
+      this._loading.delete(weapon.uuid);
+    }
+  }
+
+  /**
+   * A full weapon, with what was left in its magazine gone. `changes`: the rest of the weapon's update. Other ammo ends the last reload's Undo.
+   * @returns {Promise<number>} the rounds lost
+   */
+  static _dropMagazine(weapon, changes, options = {}) {
+    return this._queue(async () => {
+      const { item } = this.selection(weapon);
+      const lost = this._lost(weapon);
+      await weapon.update({ ...(weapon.flags?.starwarsffg?.reloadId ? { "flags.starwarsffg.reloadId": "" } : {}), ...changes, ...this._filled(weapon) }, options);
+      // counted from the weapon: the ammo can be out of it by now
+      if (lost > 0) await this._changeCarried(item, weapon, -lost);
+      return lost;
+    });
+  }
+
+  /** The part of an update that fills a weapon up again. */
   static _filled(weapon) {
+    if (this._tracks(weapon)) return { [WeaponAmmo.path(weapon)]: Math.max(this.magazineSize(weapon), WeaponAmmo.of(weapon).value) };
     return int(weapon.flags?.starwarsffg?.roundsUsed) ? { "flags.starwarsffg.roundsUsed": 0 } : {};
   }
 
@@ -858,7 +1139,7 @@ export default class SpecialAmmo {
    */
   static problem(weapon, { sharedWith = null } = {}) {
     if (!WEAPON_TYPES.includes(weapon?.type)) return null;
-    if (WeaponAmmo.isEmpty(weapon)) return game.i18n.localize("SWFFG.Pilot.Errors.NoAmmo");
+    if (this._isStuck(weapon)) return game.i18n.localize("SWFFG.Pilot.Errors.NoAmmo");
     const { item, missing } = this.selection(weapon);
     if (missing) return t("Problem.Missing", { weapon: weapon.name, ammo: missing });
     if (!item && this.needsAmmo(weapon)) {
@@ -870,17 +1151,24 @@ export default class SpecialAmmo {
     if (this.isDry(weapon, item)) {
       return this.uses(weapon) ? t("Problem.Dry", { weapon: weapon.name, ammo: item?.name ?? t("Standard") }) : t("Problem.DryPlain", { weapon: weapon.name });
     }
-    if (this.isSpent(weapon)) return t("Problem.Spent", { weapon: weapon.name, count: this.limitedAmmo(weapon) });
+    if (this.isSpent(weapon)) return t("Problem.Spent", { weapon: weapon.name, count: this.magazineSize(weapon) });
+    // all there is of it is in another weapon
+    if (item && this.countsShots(weapon) && this.rounds(weapon)?.count <= 0) return t("Problem.Empty", { weapon: weapon.name, ammo: item.name });
     return null;
+  }
+
+  /** @returns {boolean} whether an empty weapon counts its rounds with no maximum to reload it to */
+  static _isStuck(weapon) {
+    return this._tracks(weapon) && WeaponAmmo.isEmpty(weapon) && this.magazineSize(weapon) <= 0;
   }
 
   /** @returns {boolean} whether a weapon can fire something: what is loaded, or other ammo the user can pick */
   static usable(weapon) {
     if (!this.problem(weapon)) return true;
-    if (WeaponAmmo.isEmpty(weapon) || !this.uses(weapon) || !weapon.isOwner) return false;
+    if (this._isStuck(weapon) || !this.uses(weapon) || !weapon.isOwner) return false;
     // other ammo goes in as a full load; what is in a weapon that fired all it holds has to be reloaded first
     const { item, missing } = this.selection(weapon);
-    const spent = this.isSpent(weapon);
+    const spent = this.countsShots(weapon) && this.rounds(weapon)?.count <= 0;
     if (!this.needsAmmo(weapon) && !this.isDry(weapon) && (item || missing || !spent)) return true;
     return this.choices(weapon).some((ammo) => this.hasRound(ammo, weapon) && !this.isDry(weapon, ammo) && !(spent && ammo === item));
   }
@@ -897,7 +1185,7 @@ export default class SpecialAmmo {
       return true;
     }
     ui.notifications.warn(this.problem(weapon));
-    if (this.isMixed(weapon) && !WeaponAmmo.isEmpty(weapon) && this.candidates(weapon).some((ammo) => this.available(ammo, weapon) > 0)) this.openLoader(weapon);
+    if (this.isMixed(weapon) && this.candidates(weapon).some((ammo) => this.available(ammo, weapon) > 0)) this.openLoader(weapon);
     return true;
   }
 
@@ -910,11 +1198,11 @@ export default class SpecialAmmo {
         window: { title: t("Reload"), icon: "fa-solid fa-rotate" },
         content: `<p>${escapeHTML(this.problem(weapon) ?? "")}</p><p>${escapeHTML(t("Rounds.Ask"))}</p>`,
         classes: ["dialog", "starwarsffg"],
-        yes: { label: t("Reload"), icon: "fa-solid fa-rotate" },
+        yes: { label: t("Reload"), icon: "fa-solid fa-rotate", type: "button", callback: (event) => ({ shiftKey: event?.shiftKey }) }, // a submit button's event knows no Shift
         no: { label: game.i18n.localize("SWFFG.Cancel") },
         rejectClose: false,
       });
-      if (answer === true) await this.reload(weapon);
+      if (answer && typeof answer === "object") await this._reloadByHand(weapon, answer);
     } finally {
       this._loading.delete(weapon.uuid);
     }
@@ -940,14 +1228,22 @@ export default class SpecialAmmo {
 
   /**
    * Load ammo in a weapon ("" or null: its standard rounds). The name is kept to find another stack by. Another kind
-   * than what was in it is a full load.
+   * than what was in it is a full load, and loses a magazine that was begun, as a reload does.
+   * @returns {Promise<boolean>} false when the user would rather keep that
    */
   static async load(weapon, ammoId, options = {}) {
     const ammo = ammoId ? this._actor(weapon)?.items?.get(ammoId) : null;
-    await weapon.update({
-      [`flags.${MODULE_ID}.special-ammo`]: { hasSpecialAmmo: true, selectedAmmo: ammo?.id ?? "", selectedName: ammo?.name ?? "" },
-      ...(this._isOther(weapon, ammo) ? this._filled(weapon) : {}),
-    }, options);
+    const change = { [`flags.${MODULE_ID}.special-ammo`]: { hasSpecialAmmo: true, selectedAmmo: ammo?.id ?? "", selectedName: ammo?.name ?? "" } };
+    if (this.isMixed(weapon) || !this._isOther(weapon, ammo)) await weapon.update(change, options);
+    else {
+      if (!(await this._mayLose(weapon, "Swap"))) {
+        // the module's dropdown on the item sheet shows the other ammo by now
+        if (weapon.sheet?.rendered) weapon.sheet.render();
+        return false;
+      }
+      await this._dropMagazine(weapon, change, options);
+    }
+    return true;
   }
 
   /** @returns {boolean} whether some ammo (null: standard rounds) is not what a weapon holds now */
@@ -994,7 +1290,11 @@ export default class SpecialAmmo {
     // a Mixed Load asks how many go in
     const mixed = Boolean(actor) && setup.mixed === true;
     if (actor && !mixed) Object.assign(change, { selectedAmmo: source.id, selectedName: source.name });
-    await weapon.update({ [`flags.${MODULE_ID}.special-ammo`]: change, ...(change.selectedAmmo && this._isOther(weapon, source) ? this._filled(weapon) : {}) });
+    const update = { [`flags.${MODULE_ID}.special-ammo`]: change };
+    if (change.selectedAmmo && this._isOther(weapon, source)) {
+      if (!(await this._mayLose(weapon, "Swap"))) return false;
+      await this._dropMagazine(weapon, update);
+    } else await weapon.update(update);
     if (mixed) return this.openLoader(weapon, { add: source });
     ui.notifications.info(t(actor ? "Drop.Loaded" : "Drop.Accepts", { ammo: source.name, weapon: weapon.name }));
     return true;
@@ -1017,10 +1317,25 @@ export default class SpecialAmmo {
   /*  The picker                                  */
   /* -------------------------------------------- */
 
-  /** "AP Slugs (12)", "AP Slugs (∞)" */
+  /** "AP Slugs (12)", "AP Slugs (∞)"; for what is in a weapon that counts its shots, those not in it: "AP Slugs (4 spare)" */
   static label(ammo, weapon) {
+    const spare = this.selection(weapon).item === ammo ? this._spare(weapon) : null;
+    if (spare !== null) return `${ammo.name} (${t("Rounds.Spare", { count: spare })})`;
     const left = this.roundsLeft(ammo, weapon);
     return `${ammo.name} (${left === Infinity ? "∞" : left})`;
+  }
+
+  /** @returns {?number} the rounds carried of what is in a weapon that are not in it; null when either is not counted */
+  static _spare(weapon) {
+    const { item } = this.selection(weapon);
+    if (!this.countsShots(weapon) || !this._isCounted(item, weapon)) return null;
+    return Math.max(0, this.carriedRounds(item, weapon) - this._held(weapon) - this._elsewhere(item, weapon));
+  }
+
+  /** "6/8 · 12 spare", for a weapon's counter. */
+  static _countText(weapon, rounds) {
+    const spare = this._spare(weapon);
+    return `${rounds.count}/${rounds.capacity}${spare === null ? "" : ` \u00b7 ${escapeHTML(t("Rounds.Spare", { count: spare }))}`}`;
   }
 
   /** The <option>s of a weapon's ammo dropdown. Empty ammo can be seen but not picked. */
@@ -1035,7 +1350,7 @@ export default class SpecialAmmo {
     return [
       missing ? option("?", t("Gone", { ammo: missing }), { selected: true, disabled: true }) : "",
       option("", this.needsAmmo(weapon) ? t(nothing) : `${t("Standard")}${dry(null)}`, { selected: !item && !missing }),
-      ...list.map((ammo) => option(ammo.id, `${this.label(ammo, weapon)}${dry(ammo)}`, {
+      ...list.map((ammo) => option(ammo.id, `${ammo === item && this._spare(weapon) !== null ? ammo.name : this.label(ammo, weapon)}${dry(ammo)}`, {
         selected: ammo === item,
         disabled: ammo !== item && (!this.hasRound(ammo, weapon) || this.isDry(weapon, ammo)),
       })),
@@ -1079,7 +1394,7 @@ export default class SpecialAmmo {
       if (!weapon) return;
       const before = this.loaded(weapon)?.id ?? null;
       if (ammoLoad) await this.openLoader(weapon);
-      else await this.reload(weapon);
+      else await this._reloadByHand(weapon, event);
       if (!app.element?.isConnected) return;
       // what is fired can have changed with what is in the weapon, and its dice with it
       if ((this.loaded(weapon)?.id ?? null) !== before) await this._rebuild(app, weapon);
@@ -1105,7 +1420,7 @@ export default class SpecialAmmo {
           ? `<button type="button" class="ffg-ammo-reload" data-ammo-load="${escapeHTML(weapon.id)}" data-tooltip="${escapeHTML(t("Mix.ButtonHint"))}"><i class="fa-solid fa-layer-group"></i>${state ? ` ${state.count}/${state.capacity}` : ""}</button>`
           : "";
         const rounds = this.isMixed(weapon) ? null : this.rounds(weapon);
-        const count = rounds ? `<span class="ffg-ammo-rounds" data-tooltip="${escapeHTML(t("Rounds.Hint"))}"><i class="fa-solid fa-layer-group"></i> ${rounds.count}/${rounds.capacity}</span>` : "";
+        const count = rounds ? `<span class="ffg-ammo-rounds" data-tooltip="${escapeHTML(t("Rounds.Hint"))}"><i class="fa-solid fa-layer-group"></i> ${this._countText(weapon, rounds)}</span>` : "";
         rows.push(`<div class="ffg-ammo-choice"><label class="ffg-two-weapon-choice"><i class="fa-solid fa-box-open"></i> ${escapeHTML(label)} ${choice}</label>${load}${count}</div>`);
         const wrong = problem ? null : this.mismatch(weapon);
         if (wrong) {
@@ -1117,7 +1432,7 @@ export default class SpecialAmmo {
       }
       if (problem) {
         const reload = weapon.isOwner && (this.isDry(weapon, this.selection(weapon).item) || ((this._canPick(app, weapon) || !this.isMixed(weapon)) && this.needsRefill(weapon)))
-          ? ` <button type="button" class="ffg-ammo-reload" data-ammo-reload="${escapeHTML(weapon.id)}"><i class="fa-solid fa-rotate"></i> ${escapeHTML(t("Reload"))}</button>`
+          ? ` <button type="button" class="ffg-ammo-reload" data-ammo-reload="${escapeHTML(weapon.id)}" data-tooltip="${escapeHTML(t("Rounds.ReloadHint"))}"><i class="fa-solid fa-rotate"></i> ${escapeHTML(t("Reload"))}</button>`
           : "";
         rows.push(`<div class="ffg-quality-line ffg-ammo-problem"><i class="fa-solid fa-triangle-exclamation"></i><span>${escapeHTML(problem)}</span>${reload}</div>`);
       }
@@ -1159,8 +1474,7 @@ export default class SpecialAmmo {
     const [primary, second] = this._weapons(app);
     const weapon = [primary, second].find((entry) => entry?.id === weaponId);
     if (!weapon) return;
-    await this.load(weapon, ammoId);
-    await this._rebuild(app, weapon);
+    if (await this.load(weapon, ammoId)) await this._rebuild(app, weapon);
     this.paint(app);
   }
 
@@ -1195,11 +1509,11 @@ export default class SpecialAmmo {
       const { item } = this.selection(weapon);
       const dry = this.isDry(weapon, item);
       const mixed = this.isMixed(weapon);
-      const rounds = mixed ? null : this.rounds(weapon);
+      const rounds = this.rounds(weapon);
       if (!uses && !dry && !rounds) continue;
       const problem = this.problem(weapon);
       const editable = weapon.isOwner && app.isEditable !== false;
-      const state = this.loadState(weapon);
+      const empty = mixed ? !item || this.roundsLeft(item, weapon) <= 0 : rounds?.count <= 0;
       const reload = dry || this.needsRefill(weapon);
       const loaded = this.loaded(weapon);
       const before = loaded && !this.showsAmmo(weapon);
@@ -1213,14 +1527,18 @@ export default class SpecialAmmo {
       const name = uses || dry ? `<span>${escapeHTML(dry ? `${text} - ${t("Out")}` : text)}</span>` : "";
       tag.innerHTML = `<i class="fa-solid ${problem ? "fa-triangle-exclamation" : "fa-box-open"}"></i>
         ${uses && editable ? `<select aria-label="${escapeHTML(t("Label"))}">${this._options(weapon)}</select>` : name}
-        ${rounds ? `<span class="ffg-ammo-rounds">${step(-1, "fa-minus", "Rounds.Less", rounds.count <= 0)}<span data-tooltip="${escapeHTML(t("Rounds.Hint"))}"><i class="fa-solid fa-layer-group"></i> ${rounds.count}/${rounds.capacity}</span>${step(1, "fa-plus", "Rounds.More", rounds.count >= rounds.max)}</span>` : ""}
-        ${mixed ? `<a class="ffg-ammo-load" ${editable ? `data-tooltip="${escapeHTML(t("Mix.ButtonHint"))}"` : ""}><i class="fa-solid fa-layer-group"></i>${state ? ` ${state.count}/${state.capacity}` : ""}</a>` : ""}
-        ${reload && editable ? `<a class="ffg-ammo-reload" data-tooltip="${escapeHTML(t(dry ? "ReloadHint" : mixed ? "Mix.ReloadHint" : "Rounds.ReloadHint"))}"><i class="fa-solid fa-rotate"></i></a>` : ""}
+        ${rounds || mixed ? `<span class="ffg-ammo-rounds">${rounds ? step(-1, "fa-minus", "Rounds.Less", empty) : ""}${mixed
+          ? `<a class="ffg-ammo-load" ${editable ? `data-tooltip="${escapeHTML(t("Mix.ButtonHint"))}"` : ""}><i class="fa-solid fa-layer-group"></i>${rounds ? ` ${rounds.count}/${rounds.capacity}` : ""}</a>`
+          : `<span data-tooltip="${escapeHTML(t("Rounds.Hint"))}"><i class="fa-solid fa-layer-group"></i> ${this._countText(weapon, rounds)}</span>`}${rounds ? step(1, "fa-plus", "Rounds.More", !this.canReturn(weapon)) : ""}</span>` : ""}
+        ${reload && editable ? `<a class="ffg-ammo-reload" data-tooltip="${escapeHTML(t(dry ? "ReloadHint" : mixed ? "Mix.ReloadHint" : this._lost(weapon) > 0 ? "Rounds.EarlyHint" : "Rounds.ReloadHint"))}"><i class="fa-solid fa-rotate"></i></a>` : ""}
         ${loaded ? `<a class="ffg-ammo-stats${before ? " ffg-ammo-stats-before" : ""}" role="button" tabindex="0" aria-pressed="${before}" aria-label="${escapeHTML(stats)}" data-tooltip="${escapeHTML(stats)}"><i class="fa-solid ${before ? "fa-eye-slash" : "fa-eye"}"></i></a>` : ""}`;
       // the row opens its details on a click, and the sheet submits on a change: neither is meant here
       for (const type of ["click", "mousedown", "change", "contextmenu"]) tag.addEventListener(type, (event) => event.stopPropagation());
-      tag.querySelector("select")?.addEventListener("change", (event) => this.load(weapon, event.currentTarget.value));
-      tag.querySelector(".ffg-ammo-reload")?.addEventListener("click", () => this.reload(weapon));
+      tag.querySelector("select")?.addEventListener("change", async (event) => {
+        const select = event.currentTarget;
+        if (!(await this.load(weapon, select.value))) select.value = this.selection(weapon).item?.id ?? "";
+      });
+      tag.querySelector(".ffg-ammo-reload")?.addEventListener("click", (event) => this._reloadByHand(weapon, event));
       if (editable) tag.querySelector(".ffg-ammo-load")?.addEventListener("click", () => this.openLoader(weapon));
       const press = (element, run) => {
         element?.addEventListener("click", run);

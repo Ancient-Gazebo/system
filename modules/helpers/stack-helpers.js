@@ -106,6 +106,29 @@ export default class StackHelpers {
   }
 
   /**
+   * The data of `quantity` out of a stack. Special ammo counts the rounds used from the item in use (integrations/special-ammo.js):
+   * that one stays behind when only a part goes, or both stacks would be missing them.
+   */
+  static _portion(item, quantity, data = item.toObject()) {
+    const ammo = item.flags?.["ffg-star-wars-enhancements"]?.["ammo-data"];
+    if (!ammo) return data;
+    const part = quantity < this.getQuantity(item);
+    const max = Number(ammo.ammoMax) || 0;
+    foundry.utils.mergeObject(data, { flags: { "ffg-star-wars-enhancements": { "ammo-data": {
+      spent: part ? 0 : Number(ammo.spent) || 0,
+      ...(max > 0 ? { ammoCurrent: part ? max : Number(ammo.ammoCurrent) || 0 } : {}),
+    } } } });
+    return data;
+  }
+
+  /** @returns {boolean} whether rounds of the item in use are gone: merged into another stack, they would be back */
+  static _isBegun(data) {
+    const ammo = data?.flags?.["ffg-star-wars-enhancements"]?.["ammo-data"];
+    const max = Number(ammo?.ammoMax) || 0;
+    return Number(ammo?.spent) > 0 || (max > 0 && (Number(ammo.ammoCurrent) || 0) < max);
+  }
+
+  /**
    * Find an existing stack on `actor` that the incoming item can safely merge into.
    * Conservative on purpose: only plain gear merges. Weapons/armour and any item carrying
    * attachments, modifiers, or an equipped state are kept as distinct rows so unique pieces
@@ -116,7 +139,7 @@ export default class StackHelpers {
     const hasCustom = (data) =>
       (data?.system?.itemattachment?.length || 0) > 0 ||
       (data?.system?.itemmodifier?.length || 0) > 0;
-    if (hasCustom(itemData)) return null;
+    if (hasCustom(itemData) || this._isBegun(itemData)) return null;
     // Carried state is part of the stack's identity. Merging across it would silently move items
     // between "on my person" and "left at home" - fold five stimpacks into the stack stashed on the
     // ship and they stop counting toward encumbrance without anything on screen saying so.
@@ -142,7 +165,7 @@ export default class StackHelpers {
     const item = sourceActor.items.get(itemId);
     if (!item) throw new Error("Source item no longer exists");
     quantity = this.clampInt(quantity, 1, this.getQuantity(item));
-    await this.addStack(targetActor, item.toObject(), quantity, merge);
+    await this.addStack(targetActor, this._portion(item, quantity), quantity, merge);
     await this.reduceStack(sourceActor, itemId, quantity);
     return quantity;
   }
@@ -168,7 +191,7 @@ export default class StackHelpers {
 
     if (actor.isOwner) {
       // The sibling is intentionally a separate stack, so do not merge it back in.
-      const data = item.toObject();
+      const data = this._portion(item, amount);
       delete data._id;
       delete data.ownership;
       delete data.folder;
@@ -414,7 +437,7 @@ export default class StackHelpers {
       return;
     }
     const quantity = this.clampInt(payload.quantity, 1, this.getQuantity(offered));
-    await this.addStack(targetActor, payload.itemData, quantity, true);
+    await this.addStack(targetActor, this._portion(offered, quantity, payload.itemData), quantity, true);
     game.socket.emit(this.SOCKET, {
       event: "stackTradeAccepted",
       requesterId: payload.requesterId,

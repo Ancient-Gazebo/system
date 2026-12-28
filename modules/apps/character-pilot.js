@@ -471,6 +471,51 @@ export default class CharacterPilot extends ApplicationV2 {
     for (let i = 0; i < count; i++) await this._maneuverTaken(actor);
   }
 
+  /**
+   * One maneuver for something done outside this panel (a reload): the turn's own, a granted one, or one more for strain once the user says so.
+   * @returns {Promise<?object>} null when there is none, or the user would rather keep it; else what was paid, for {@link refundManeuver}
+   */
+  static async payManeuver(actor) {
+    if (!this.canManeuver(actor)) return null;
+    let plan = this.planManeuvers(actor, 1);
+    if (plan?.strain) {
+      const answer = await DialogV2.confirm({
+        window: { title: actor.name, icon: "fa-solid fa-forward" },
+        content: `<p>${escapeHTML(game.i18n.format(`SWFFG.Pilot.Turn.${strainTrack(actor, true) === "wounds" ? "BuyWounds" : "Buy"}`, { name: actor.name, cost: plan.strain }))}</p>`,
+        classes: ["dialog", "starwarsffg"],
+        rejectClose: false,
+      });
+      if (answer !== true) return null;
+      plan = this.planManeuvers(actor, 1);
+    }
+    if (!plan) {
+      ui.notifications.warn(game.i18n.localize("SWFFG.Pilot.Errors.NoManeuver"));
+      return null;
+    }
+    const suffered = () => ["strain", "wounds"].map((track) => Number(actor.system.stats?.[track]?.value) || 0);
+    const [strain, wounds] = suffered();
+    const paid = { granted: plan.granted > 0, key: plan.state?.key ?? this._grantKey(), bought: plan.state ? plan.state.extraManeuvers - this.turnState(actor).extraManeuvers : 0 };
+    await this.takeManeuvers(actor, 1);
+    // with what the maneuver cost on top (_maneuverTaken)
+    const now = suffered();
+    return { ...paid, strain: Math.max(0, now[0] - strain), wounds: Math.max(0, now[1] - wounds) };
+  }
+
+  /** Give back what {@link payManeuver} took. The maneuver itself is gone with its turn, or its round. */
+  static async refundManeuver(actor, { granted, key, bought = 0, strain = 0, wounds = 0 }) {
+    const update = {};
+    if (granted) {
+      if (key === this._grantKey()) update[`flags.starwarsffg.${FLAG}.granted`] = { key, count: this.grantedManeuvers(actor) + 1 };
+    } else {
+      const state = this.turnState(actor);
+      if (state.key === key) update[`flags.starwarsffg.${FLAG}.turn`] = { ...state, maneuversUsed: Math.max(0, state.maneuversUsed - 1), extraManeuvers: Math.max(0, state.extraManeuvers - bought) };
+    }
+    for (const [track, count] of Object.entries({ strain, wounds })) {
+      if (count > 0) update[`system.stats.${track}.value`] = Math.max(0, (Number(actor.system.stats?.[track]?.value) || 0) - count);
+    }
+    if (!foundry.utils.isEmpty(update)) await actor.update(update, { ffgOutcomeUndo: true });
+  }
+
   /** What a maneuver costs on top: Reach For the Sky and Strength of the Ancients, 1 strain each. */
   static async _maneuverTaken(actor) {
     // helpers/talent-tactics.js

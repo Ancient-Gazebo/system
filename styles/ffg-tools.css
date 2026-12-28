@@ -495,8 +495,10 @@
 .ffg-ammo-tag {
   flex: 0 0 100%;
   display: flex;
+  /* the ammo's name and its spare rounds are read, the counter goes under them where there is no room beside them */
+  flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
+  gap: 2px 4px;
   min-width: 0;
   max-width: 100%;
   font-size: 0.8em;
@@ -506,7 +508,7 @@
 .ffg-ammo-tag select {
   flex: 0 1 auto;
   min-width: 0;
-  max-width: 100%;
+  max-width: calc(100% - 20px);
   height: 20px;
   padding: 0 2px;
   font-size: inherit;
@@ -705,6 +707,20 @@
   padding: 0 7px;
   font-size: 0.8em;
   line-height: 18px;
+}
+
+/* A reload's card (integrations/special-ammo.js) */
+.ffg-spend-card .ffg-reload-undo {
+  width: auto;
+  height: auto;
+  min-height: 22px;
+  margin: 4px 0 0;
+  padding: 0 8px;
+  font-size: 0.85em;
+  line-height: 20px;
+}
+.ffg-spend-card .ffg-reload-undo[hidden] {
+  display: none !important;
 }
 
 /* Spending in the roll card (helpers/spend-panel.js) */

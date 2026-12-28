@@ -32,6 +32,32 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.33`
+* **Reloading uses up ammo**
+  * The - on a weapon's row uses a round up as a shot does: out of the weapon and out of the special ammo carried. The + takes that back. A Mixed
+    Load has both buttons as well, for the kind picked to fire.
+  * Reloading a magazine before it is empty loses the rounds left in it, after a question. So does loading another kind of ammo, unless nothing
+    was fired from the magazine. One that ran out on a despair loses the rest too.
+  * Weapons loaded one round at a time are only topped up: revolvers, shotguns, pump, lever, bolt and break actions by their name, and anything that
+    fires arrows, darts, grenades, missiles or canisters. The sheet option Loading decides otherwise. A Mixed Load is topped up too.
+  * The counter names the rounds that are not in the weapon ("7/8 · 16 spare"), so a reload shows. The number behind the loaded ammo included
+    those in the weapon.
+* **Magazine Size**, a sheet option on every weapon: how many rounds it holds, in place of its Limited Ammo or without one. With Enable Ammo on,
+  its maximum is the magazine size. One item of special ammo is one magazine of that size, unless the ammo has Limited Ammo of its own. **Special
+  ammo fired from a weapon with Enable Ammo was unlimited before, and is now counted.**
+* Two weapons loaded from the same stack no longer count each other's rounds as spare, or reload with them.
+* Splitting a stack of special ammo, or giving part of it away, copied the rounds already used to both stacks. Merging a stack that was begun
+  into another gave them back.
+* **A reload takes a maneuver**
+  * In combat, the Reload buttons spend one of the Character Pilot's maneuvers. With none left they offer another for strain, and outside the
+    character's turn they need a granted one. Hold Shift to reload without one. Vehicles, characters who are not in the fight and tables with the
+    Pilot switched off are not charged. Loading another kind of ammo takes no maneuver.
+  * Every reload is a card in chat: what was reloaded, the rounds lost and what it took. Its Undo puts the rounds and the maneuver back,
+    as long as the weapon was not used since. A hidden token's reload is whispered to the GM.
+* Energy Transfer and gear that recharges a weapon took the maneuver and the strain before they knew whether the weapon could be reloaded. They also
+  list weapons that are not empty now, with their rounds. Gear that recharges "as an action" took the action and then did nothing.
+* An empty weapon with Enable Ammo asks whether to reload it, like any other.
+
 `6.0.32`
 * **Limited Ammo is counted**
   * Every weapon with Limited Ammo shows the rounds left before a reload under its name in the inventory (5/8), with a - and a + to correct

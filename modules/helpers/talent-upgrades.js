@@ -368,20 +368,24 @@ export default class TalentUpgrades {
     return chosen.length ? chosen : null;
   }
 
-  /** Energy Transfer: a weapon that ran dry, the character's own or an engaged ally's, is loaded again. */
+  /** Energy Transfer: a weapon that ran dry or is not full, the character's own or an engaged ally's, is loaded again. */
   static async _energyTransfer(actor, own, spendManeuver, say) {
     const { default: SpecialAmmo } = await import("../integrations/special-ammo.js");
     const holders = [actor, ...(own ? tokensNear(own, { side: "ally", band: "engaged" }).map((token) => token.actor) : [])].filter((holder) => holder.isOwner);
-    const weapons = holders.flatMap((holder) => holder.items.filter((item) => item.type === "weapon" && item.isOwner && SpecialAmmo.problem(item)));
+    const weapons = SpecialAmmo.reloadable(holders);
     let weapon = null;
     if (weapons.length) {
-      const picked = await askChoices({ title: "Energy Transfer", hint: t("Ask.energyTransfer"), one: true, choices: [...weapons.map((item, index) => ({ value: item.uuid, label: `${item.parent.name}: ${item.name}`, checked: !index })), { value: "device", label: t("Ask.energyDevice") }] });
+      const picked = await askChoices({ title: "Energy Transfer", hint: t("Ask.energyTransfer"), one: true, choices: [...weapons.map((item, index) => ({ value: item.uuid, label: `${item.parent.name}: ${SpecialAmmo.nameWithRounds(item)}`, checked: !index })), { value: "device", label: t("Ask.energyDevice") }] });
       if (!picked?.values?.length) return;
       weapon = weapons.find((item) => item.uuid === picked.values[0]) ?? null;
     }
-    if (!(await spendManeuver())) return;
-    await chargeStrain(actor, 1);
-    if (weapon) await SpecialAmmo.reload(weapon);
+    const pay = async () => {
+      if (!(await spendManeuver())) return false;
+      await chargeStrain(actor, 1);
+      return true;
+    };
+    // paid for once the weapon is sure to be reloaded
+    if (!(await (weapon ? SpecialAmmo.reload(weapon, { pay, announce: false }) : pay()))) return;
     return say(t(weapon ? "Done.energyTransfer" : "Done.energyDevice", { name: nameOf(actor), weapon: weapon?.name ?? "" }), "fa-solid fa-bolt");
   }
 

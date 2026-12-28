@@ -798,51 +798,50 @@
   height: 100%;
   min-height: 0;
 }
-.ffg-spend-dialog .ffg-spend-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.ffg-spend-dialog .ffg-spend-badges {
-  display: flex;
-  gap: 6px;
-  font-size: 1.15em;
-}
-.ffg-spend-dialog .ffg-spend-tabs {
-  display: flex;
-  gap: 4px;
-}
-.ffg-spend-dialog .ffg-spend-tab {
-  width: auto;
-  height: 26px;
-  line-height: 24px;
-  padding: 0 10px;
-  opacity: 0.6;
-}
-.ffg-spend-dialog .ffg-spend-tab.active {
-  opacity: 1;
-  font-weight: 700;
-  box-shadow: 0 0 0 1px currentColor inset;
-}
 .ffg-spend-dialog .notes {
   margin: 0;
-  font-size: 0.85em;
 }
-.ffg-spend-dialog .ffg-spend-options {
+.ffg-spend-dialog .ffg-spend-panel {
   flex: 1;
   min-height: 0;
+  margin: 0;
+  font-size: 1em;
+}
+.ffg-spend-dialog .ffg-spend-panel > .ffg-spend-badges {
+  font-size: 1.15em;
+}
+.ffg-spend-dialog .ffg-spend-list {
+  flex: 1;
+  min-height: 120px;
+  max-height: none;
+}
+.ffg-spend-dialog :is(.ffg-spend-picks, .ffg-spend-bought) {
+  flex: 0 1 auto;
+  max-height: 24%;
   overflow-y: auto;
-  padding-right: 4px;
+  scrollbar-width: thin;
 }
-.ffg-spend-dialog .ffg-spend-options h3 {
-  margin: 8px 0 4px;
-  font-size: 0.95em;
-  border-bottom: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+.ffg-spend-bought {
+  padding: 4px 6px 0;
+  border-top: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+  font-size: 0.92em;
 }
-.ffg-spend-dialog .ffg-spend-options h3:first-child {
-  margin-top: 0;
+.ffg-spend-bought-title {
+  font-weight: 700;
+}
+.ffg-spend-had {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 0;
+}
+.ffg-spend-had-text {
+  flex: 1;
+  min-width: 0;
+}
+.ffg-spend-had .ffg-spend-undo {
+  flex: 0 0 auto;
+  padding: 1px 8px;
 }
 :is(.ffg-spend-dialog, .ffg-spend-panel) .ffg-spend-option {
   display: flex;
@@ -905,13 +904,13 @@
 }
 
 /* a chat card is narrow: the prices go under each other there */
-.ffg-spend-panel .ffg-spend-option {
+.ffg-spend-strip + .ffg-spend-panel .ffg-spend-option {
   padding: 4px;
 }
-.ffg-spend-panel .ffg-spend-option-pay {
+.ffg-spend-strip + .ffg-spend-panel .ffg-spend-option-pay {
   flex-direction: column;
 }
-.ffg-spend-panel .ffg-spend-pay {
+.ffg-spend-strip + .ffg-spend-panel .ffg-spend-pay {
   min-width: 40px;
   height: 24px;
   padding: 0 6px;
@@ -4539,170 +4538,6 @@ li.attribute .ffg-conditional-toggle:hover {
 li.attribute .ffg-conditional-toggle.active {
   color: #f2a93b;
   opacity: 1;
-}
-
-/* The neon roll card (helpers/roll-card.js). No filters or shadows: a full chat log holds hundreds of these dice. */
-.ffg-neon-dice .dice-rolls {
-  display: flex !important;
-  flex-wrap: wrap;
-  gap: 3px;
-  margin: 4px 0 !important;
-}
-.ffg-neon-dice .dice-rolls .roll {
-  flex: 0 0 auto !important;
-  width: 34px !important;
-  height: 34px !important;
-  margin: 0 !important;
-  background: none !important;
-}
-.ffg-neon-die {
-  --die: #57d96b;
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-}
-.ffg-neon-die.proficiency { --die: #ffe34d; }
-.ffg-neon-die.boost { --die: #74d4ff; }
-.ffg-neon-die.difficulty { --die: #b27bff; }
-.ffg-neon-die.challenge { --die: #ff5a55; }
-.ffg-neon-die.setback { --die: #a9b3bf; }
-.ffg-neon-die.force { --die: #f4f7fb; }
-.ffg-neon-die > * {
-  grid-area: 1 / 1;
-}
-.ffg-neon-die svg {
-  width: 100%;
-  height: 100%;
-}
-.ffg-neon-die polygon {
-  fill: color-mix(in srgb, var(--die) 16%, #0a0e17);
-  stroke: var(--die);
-  stroke-width: 5;
-  stroke-opacity: 0.28;
-  stroke-linejoin: round;
-}
-.ffg-neon-die polygon + polygon {
-  fill: none;
-  stroke-width: 1.8;
-  stroke-opacity: 1;
-}
-.ffg-neon-die.blank {
-  opacity: 0.5;
-}
-.ffg-neon-die .face {
-  z-index: 1;
-  display: flex;
-  font-size: 15px;
-  font-weight: 400;
-  line-height: 1;
-}
-.ffg-neon-die.two .face {
-  font-size: 11.5px;
-}
-.ffg-neon-die span.dietype {
-  margin: 0 !important;
-  color: color-mix(in srgb, var(--die) 55%, #fff) !important;
-  font-size: inherit !important;
-  line-height: 1;
-}
-.ffg-neon-die.force.dark span.dietype {
-  color: #8d97a6 !important;
-}
-.ffg-neon-line {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 9px;
-  margin: 3px 0;
-  padding: 4px 7px;
-  border-radius: 5px;
-  background: #0a0e17;
-}
-.ffg-neon-line > span {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 2px;
-}
-.ffg-neon-line > span + span {
-  padding-left: 9px;
-  border-left: 1px solid rgb(255 255 255 / 22%);
-}
-.ffg-neon-line i {
-  --symbol: #6fe08a;
-  font-style: normal;
-  line-height: 1;
-}
-.ffg-neon-line :is(i.success, i.triumph),
-.ffg-neon-net:is(.success, .triumph) { --symbol: #6fe08a; }
-.ffg-neon-line i.triumph,
-.ffg-neon-net.triumph { --symbol: #ffe34d; }
-.ffg-neon-line i.advantage,
-.ffg-neon-net.advantage { --symbol: #74d4ff; }
-.ffg-neon-line i.failure,
-.ffg-neon-net.failure { --symbol: #c79bff; }
-.ffg-neon-line i.threat,
-.ffg-neon-net.threat { --symbol: #ff9f6b; }
-.ffg-neon-line i.despair,
-.ffg-neon-net.despair { --symbol: #ff6b66; }
-.ffg-neon-line i.light,
-.ffg-neon-net.light { --symbol: #ffffff; }
-.ffg-neon-line i.dark,
-.ffg-neon-net.dark { --symbol: #8d97a6; }
-.ffg-neon-line span.dietype,
-.ffg-neon-net span.dietype {
-  margin: 0 !important;
-  color: var(--symbol) !important;
-  font-size: 15px !important;
-  line-height: 1;
-}
-.ffg-neon-line i.cancelled {
-  position: relative;
-  opacity: 0.32;
-}
-.ffg-neon-line i.cancelled::after {
-  content: "";
-  position: absolute;
-  inset: 50% 0 auto;
-  border-top: 1.5px solid #fff;
-}
-.ffg-neon-added {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 9px;
-}
-ul.ffg-neon-verdict {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-  margin: 4px 0;
-  padding: 0;
-  list-style: none;
-}
-ul.ffg-neon-verdict > li {
-  margin: 0;
-  padding: 0;
-  list-style: none !important;
-}
-ul.ffg-neon-verdict > li::before,
-ul.ffg-neon-verdict > li::marker {
-  content: none;
-}
-ul.ffg-neon-verdict > :is(.roll-success, .roll-failure) {
-  flex: 1 1 100%;
-}
-ul.ffg-neon-verdict > li.ffg-neon-net {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  border: 1px solid color-mix(in srgb, var(--symbol) 55%, transparent);
-  border-radius: 12px;
-  color: #fff !important;
-  font-weight: 700;
-  line-height: 1.2;
-  background: #0a0e17;
 }
 
 /* The roll dialog: odds and dice (templates/dice/roll-options-ffg.html) */

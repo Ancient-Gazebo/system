@@ -35,7 +35,6 @@ import DestinyTracker from "./ffg-destiny-tracker.js";
 import { defaultSkillList } from "./config/ffg-skillslist.js";
 import { skillModifierTypes } from "./config/ffg-modifiers.js";
 import SettingsHelpers from "./settings/settings-helpers.js";
-import RollCard from "./helpers/roll-card.js";
 import ConditionalEffects from "./helpers/conditional-effects.js";
 import {register_crew} from "./helpers/crew.js";
 import { registerChatTimestampGuard } from "./helpers/chat-timestamp-guard.js";
@@ -541,7 +540,6 @@ Hooks.once("init", async function () {
   registerDefenseSkillSettings();
   NpcRefit.register();
   SpendResults.registerSettings();
-  RollCard.registerSettings();
   DestinySession.registerSettings();
   FlynsEcho.registerSettings();
   BondInvocation.registerSettings();

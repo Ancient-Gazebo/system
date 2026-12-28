@@ -32,6 +32,12 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.26`
+* **Spend opens a window again**, now with everything the list in the roll card has: pick several results, see what is left, swap what
+  a pick is paid with, and Apply them together. Below the options it lists what was already bought from the roll, with an
+  **Undo** on each line that can be taken back. The list under the card is still there: Configure Settings, Spend Results In.
+* The neon roll card is gone, and its setting with it.
+
 `6.0.25`
 * **Character Creator** laid out anew: nine steps along the top (background, obligation and motivations are new), species and careers
   as cards to choose from with their numbers and skills on them, and the character as it stands on the right.

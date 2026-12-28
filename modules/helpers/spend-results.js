@@ -22,9 +22,9 @@
  * carried out by one client that can do all of it - the active GM when there is one, otherwise the
  * spender, limited to what they own. Requests travel over the system socket.
  *
- * Two ways to spend, by each user's own setting (`spendLayout`): in the roll card itself, where several
- * options are picked and applied together (helpers/spend-panel.js), or in a window, one at a time. Both send
- * the same request: `process` carries the picks out in order, checking each against what the one before left.
+ * The Spend button opens one list, in a window or in the roll card itself, by each user's own setting
+ * (`spendLayout`). Several options are picked in it and applied together (helpers/spend-panel.js): `process`
+ * carries the picks out in order, checking each against what the one before left.
  *
  * What was bought is one report card (`flags.starwarsffg.spendReport`), with an Undo on each line that can be
  * taken back: `_automate` returns `undo`, the record `_revert` works from. A spend without one (a Critical, a
@@ -706,7 +706,7 @@ export default class SpendResults {
 
   /** Whether this user spends in the card itself rather than in a window. */
   static get inCard() {
-    return game.settings.get("starwarsffg", LAYOUT_SETTING) !== "window";
+    return game.settings.get("starwarsffg", LAYOUT_SETTING) === "card";
   }
 
   /* -------------------------------------------- */
@@ -765,7 +765,6 @@ export default class SpendResults {
 
   /** An answer came back: the buttons may be used again. */
   static _settle(messageId, done) {
-    SpendResultsDialog.settle();
     SpendPanel.settle(messageId, done);
   }
 
@@ -894,6 +893,19 @@ export default class SpendResults {
   /* -------------------------------------------- */
   /*  Undo                                        */
   /* -------------------------------------------- */
+
+  /** What a report card says was bought, null for any other message. */
+  static reportOf(message) {
+    return message?.flags?.starwarsffg?.[REPORT_FLAG] ?? null;
+  }
+
+  /** The card a spend was reported on, where this user can see it. */
+  static reportCard(messageId, lineId) {
+    return game.messages.find((card) => {
+      const report = this.reportOf(card);
+      return report?.source === messageId && card.visible && report.lines?.some((line) => line.id === lineId);
+    }) ?? null;
+  }
 
   /** Whether a user may take back a line of a report card. */
   static canUndo(user, card, line) {
@@ -1266,9 +1278,9 @@ export default class SpendResults {
       hint: "SWFFG.Spend.Layout.Hint",
       scope: "client",
       config: this.enabled,
-      default: "card",
+      default: "window",
       type: String,
-      choices: { card: "SWFFG.Spend.Layout.Card", window: "SWFFG.Spend.Layout.Window" },
+      choices: { window: "SWFFG.Spend.Layout.Window", card: "SWFFG.Spend.Layout.Card" },
       onChange: () => SpendPanel.redraw(),
     });
     game.settings.register("starwarsffg", CUSTOM_SETTING, {
@@ -1302,11 +1314,7 @@ export default class SpendResults {
     Hooks.on("updateChatMessage", (message) => SpendResultsDialog.refresh(message.id));
     Hooks.on("deleteChatMessage", (message) => SpendResultsDialog.instances.get(message.id)?.close());
     SpendPanel.register();
-    Hooks.on("targetToken", () => SpendResultsDialog.refresh());
-    Hooks.on("updateCombat", (combat) => {
-      this._resolvePending(combat);
-      SpendResultsDialog.refresh();
-    });
+    Hooks.on("updateCombat", (combat) => this._resolvePending(combat));
   }
 }
 
@@ -1315,16 +1323,13 @@ export default class SpendResults {
 /* -------------------------------------------- */
 
 /**
- * The spend dialog for one roll. It stays open across spends and redraws from the message, so what
- * it offers is always what is actually left.
+ * The window for one roll's results. What is in it is drawn and answered by helpers/spend-panel.js, the same as under
+ * the card. It stays open across spends and is drawn again from the message, so what it offers is what is left.
  */
 export class SpendResultsDialog extends ApplicationV2 {
   constructor(options = {}) {
     super(options);
     this.messageId = options.messageId;
-    this.context = SpendResults.defaultContext();
-    /** True between sending a spend and hearing how it went; the pay buttons are held meanwhile. */
-    this.pending = false;
   }
 
   /** message id -> open dialog */
@@ -1340,7 +1345,7 @@ export class SpendResultsDialog extends ApplicationV2 {
     },
     position: {
       width: 560,
-      height: 620,
+      height: 660,
     },
   };
 
@@ -1357,23 +1362,8 @@ export class SpendResultsDialog extends ApplicationV2 {
   /** Redraw one dialog, or all of them. */
   static refresh(messageId = null) {
     for (const [id, dialog] of this.instances) {
-      if (messageId && id !== messageId) continue;
-      if (messageId) dialog.pending = false;
-      if (dialog.rendered) dialog.render();
+      if ((!messageId || id === messageId) && dialog.rendered) dialog.render();
     }
-  }
-
-  /** A spend this client asked for has been answered (either way): release the buttons. */
-  static settle() {
-    for (const dialog of this.instances.values()) {
-      if (!dialog.pending) continue;
-      dialog.pending = false;
-      if (dialog.rendered) dialog.render();
-    }
-  }
-
-  get message() {
-    return game.messages.get(this.messageId) ?? null;
   }
 
   /** @override */
@@ -1386,131 +1376,23 @@ export class SpendResultsDialog extends ApplicationV2 {
   async _renderHTML(_context, _options) {
     const root = document.createElement("div");
     root.className = "ffg-spend-body";
-    const message = this.message;
-    if (!message) {
-      root.innerHTML = `<p class="notes">${loc("SWFFG.Spend.Errors.MessageGone")}</p>`;
-      return root;
-    }
-
-    const rolled = SpendResults.rolled(message);
-    const remaining = SpendResults.remaining(message);
-    const state = SpendResults.state(message);
-    const allowed = SpendResults.symbolsFor(game.user);
-    const options = SpendResults.options(message, this.context);
-
-    const header = SYMBOLS.filter((symbol) => rolled[symbol] > 0)
-      .map((symbol) => `<span class="ffg-spend-badge${remaining[symbol] ? "" : " spent"}">${symbolIcon(symbol)}<b>${remaining[symbol]}</b><small>/ ${rolled[symbol]}</small></span>`)
-      .join("");
-
-    const tabs = ["combat", "general"]
-      .map((context) => `<button type="button" class="ffg-spend-tab${context === this.context ? " active" : ""}" data-context="${context}">${loc(`SWFFG.Spend.Context.${context}`)}</button>`)
-      .join("");
-
-    const row = (option) => {
-      const used = state.history.filter((entry) => entry.option === option.id).length;
-      const limit = SpendResults.limitUse(message, option);
-      const exhausted = (!!option.max && used >= option.max) || (!!limit && limit.used >= limit.max);
-      const blocked = SpendResults.unavailableReason(message, option);
-      const targetOk = !blocked && SpendResults.targetAvailable(option, message);
-      const buttons = Object.entries(option.costs)
-        .filter(([symbol]) => allowed.includes(symbol))
-        .map(([symbol, cost]) => {
-          const disabled = this.pending || exhausted || !targetOk || remaining[symbol] < cost;
-          return `<button type="button" class="ffg-spend-pay" data-option="${escapeHTML(option.id)}" data-symbol="${symbol}" ${disabled ? "disabled" : ""}>${symbolIcon(symbol)}<b>${cost}</b></button>`;
-        })
-        .join("");
-      if (!buttons) return "";
-      const count = option.max
-        ? ` <span class="ffg-spend-count">${used}/${option.max}</span>`
-        : limit
-          ? ` <span class="ffg-spend-count" data-tooltip="${loc("SWFFG.Spend.BoostCapTooltip", { max: limit.max })}">${limit.used}/${limit.max}</span>`
-          : used ? ` <span class="ffg-spend-count">×${used}</span>` : "";
-      return `
-        <div class="ffg-spend-option${exhausted ? " exhausted" : ""}">
-          <div class="ffg-spend-option-text">
-            <div class="ffg-spend-option-title">${escapeHTML(option.title)}${count}</div>
-            ${option.description ? `<div class="ffg-spend-option-desc">${richText(option.description)}</div>` : ""}
-            ${blocked ? `<div class="ffg-spend-target missing">${escapeHTML(blocked)}</div>` : SpendResults.targetControl(option, message)}
-          </div>
-          <div class="ffg-spend-option-pay">${buttons}</div>
-        </div>`;
-    };
-
-    const section = (group, positive) => {
-      const rows = options
-        .filter((option) => option.group === group)
-        .filter((option) => positive === null || positive === PLAYER_SYMBOLS.some((symbol) => symbol in option.costs))
-        .map(row)
-        .join("");
-      return rows;
-    };
-
-    const blocks = [];
-    const weapon = section("weapon", null);
-    if (weapon) blocks.push(`<h3>${loc("SWFFG.Spend.Groups.Weapon")}</h3>${weapon}`);
-    const positive = section("table", true);
-    if (positive) blocks.push(`<h3>${loc("SWFFG.Spend.Groups.Positive")}</h3>${positive}`);
-    const negative = section("table", false);
-    if (negative) blocks.push(`<h3>${loc("SWFFG.Spend.Groups.Negative")}</h3>${negative}`);
-    const talent = section("talent", null);
-    if (talent) blocks.push(`<h3>${loc("SWFFG.Spend.Groups.Talent")}</h3>${talent}`);
-    const itemRules = section("item", null);
-    if (itemRules) blocks.push(`<h3>${loc("SWFFG.Spend.Groups.Item")}</h3>${itemRules}`);
-    const custom = section("custom", null);
-    if (custom) blocks.push(`<h3>${loc("SWFFG.Spend.Groups.Custom")}</h3>${custom}`);
-
-    root.innerHTML = `
-      <header class="ffg-spend-header">
-        <div class="ffg-spend-badges">${header}</div>
-        <div class="ffg-spend-tabs">${tabs}</div>
-      </header>
-      ${game.user.isGM ? "" : `<p class="notes">${loc("SWFFG.Spend.Dialog.PlayerNote")}</p>`}
-      <div class="ffg-spend-options">${blocks.join("") || `<p class="notes">${loc("SWFFG.Spend.Dialog.Nothing")}</p>`}</div>`;
+    // how the panel's page-wide listener knows which roll this is
+    root.dataset.spendMessage = this.messageId;
+    const message = game.messages.get(this.messageId);
+    if (message) root.append(SpendPanel.forWindow(message));
+    else root.innerHTML = `<p class="notes">${loc("SWFFG.Spend.Errors.MessageGone")}</p>`;
     return root;
   }
 
   /** @override */
   _replaceHTML(result, content, _options) {
-    const scroll = content.querySelector(".ffg-spend-options")?.scrollTop ?? 0;
+    const lists = [".ffg-spend-list", ".ffg-spend-picks", ".ffg-spend-bought"];
+    const scrolls = lists.map((list) => content.querySelector(list)?.scrollTop ?? 0);
     content.replaceChildren(result);
-    const list = content.querySelector(".ffg-spend-options");
-    if (list) list.scrollTop = scroll;
-  }
-
-  /** @override */
-  async _onRender(context, options) {
-    await super._onRender(context, options);
-    const root = this.element;
-    for (const tab of root.querySelectorAll(".ffg-spend-tab")) {
-      tab.addEventListener("click", () => {
-        this.context = tab.dataset.context;
-        this.render();
-      });
-    }
-    for (const button of root.querySelectorAll(".ffg-spend-pay")) {
-      button.addEventListener("click", async (event) => {
-        event.preventDefault();
-        if (this.pending) return;
-        const rowElement = button.closest(".ffg-spend-option");
-        this.pending = true;
-        for (const other of root.querySelectorAll(".ffg-spend-pay")) other.disabled = true;
-        // If the answer never comes (the GM dropped mid-request), do not hold the dialog forever.
-        setTimeout(() => {
-          if (!this.pending) return;
-          this.pending = false;
-          if (this.rendered) this.render();
-        }, 5000);
-        await SpendResults.request({
-          messageId: this.messageId,
-          context: this.context,
-          picks: [{
-            optionId: button.dataset.option,
-            symbol: button.dataset.symbol,
-            targetUuid: rowElement?.querySelector("[data-target]")?.value ?? null,
-          }],
-        });
-      });
-    }
+    lists.forEach((list, index) => {
+      const element = content.querySelector(list);
+      if (element) element.scrollTop = scrolls[index];
+    });
   }
 }
 

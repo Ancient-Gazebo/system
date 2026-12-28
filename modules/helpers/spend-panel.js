@@ -1,10 +1,11 @@
 /**
- * Spending results in the roll card itself.
+ * The list a roll's results are spent from. The Spend button of a roll card opens it in a window (SpendResultsDialog) or
+ * under the card, by each user's own setting (`SpendResults.inCard`). It is the same list, built here, in both.
  *
- * The Spend button of a roll card opens a list under it with everything the window has: the same groups, and every
- * option with its description, how often it was used, who it lands on and a button per price. A press on a price picks
- * the option; several picks are carried out together with Apply. A pick is paid with the symbol that was pressed until
- * its price is clicked in the list of picks, where there is another way to pay.
+ * Every option has its description, how often it was used, who it lands on and a button per price. A press on a price
+ * picks the option; several picks are carried out together with Apply. A pick is paid with the symbol that was pressed
+ * until its price is clicked in the list of picks, where there is another way to pay. The window also shows what was
+ * bought already, with an Undo on each line that can be taken back; under the card that is on the report card.
  *
  * Nothing is decided here. The options, who they land on and why one is not to be had come from SpendResults, which
  * checks every pick again when it carries the request out (helpers/spend-results.js).
@@ -66,7 +67,7 @@ export function payFor(picks, remaining) {
 }
 
 export default class SpendPanel {
-  /** message id -> `{open, context, closed: Set, picks: [{optionId, symbol, target}], targets: {optionId: uuid}, pending}` */
+  /** message id -> `{open (under the card), context, closed: Set, picks: [{optionId, symbol, target}], targets: {optionId: uuid}, pending}` */
   static _states = new Map();
 
   /** The page, and every window the chat log may have been moved into. */
@@ -83,7 +84,13 @@ export default class SpendPanel {
       if (win?.document) listen(win.document);
     });
     Hooks.on("closeDetachedWindow", (_id, win) => this._documents.delete(win?.document));
-    Hooks.on("deleteChatMessage", (message) => this._states.delete(message.id));
+    // the Undo buttons of the window come from the report cards
+    const reported = (message) => SpendResults.reportOf(message)?.source;
+    Hooks.on("createChatMessage", (message) => reported(message) && this.redraw(reported(message)));
+    Hooks.on("deleteChatMessage", (message) => {
+      this._states.delete(message.id);
+      if (reported(message)) this.redraw(reported(message));
+    });
     // who can be aimed at, and what is on offer, follow the targets and the fight
     for (const hook of ["targetToken", "updateCombat", "createCombat", "deleteCombat"]) Hooks.on(hook, () => this.redraw());
   }
@@ -109,8 +116,24 @@ export default class SpendPanel {
     panel.querySelector(".ffg-spend-list").scrollTop = scroll;
   }
 
+  /** The list for the window. */
+  static forWindow(message) {
+    return this._build(message, this._state(message), { bought: true });
+  }
+
+  /** What this client has picked and folded away for a message. */
+  static _state(message) {
+    let state = this._states.get(message.id);
+    if (!state) {
+      state = { open: false, context: SpendResults.defaultContext(), closed: new Set(), picks: [], targets: {}, pending: false };
+      this._states.set(message.id, state);
+    }
+    return state;
+  }
+
   /** Draw the open lists again: one message's, or all of them. */
   static redraw(messageId = null) {
+    SpendResultsDialog.refresh(messageId);
     for (const [id] of messageId ? [[messageId]] : [...this._states]) {
       const message = game.messages.get(id);
       if (!message) continue;
@@ -167,7 +190,7 @@ export default class SpendPanel {
     return null;
   }
 
-  static _build(message, state) {
+  static _build(message, state, { bought = false } = {}) {
     const read = this._read(message, state);
     const rolled = SpendResults.rolled(message);
     const allowed = SpendResults.symbolsFor(game.user);
@@ -193,6 +216,7 @@ export default class SpendPanel {
       <div class="ffg-spend-switch">${tabs}</div>
       ${game.user.isGM ? "" : `<p class="ffg-spend-none">${loc("SWFFG.Spend.Dialog.PlayerNote")}</p>`}
       <div class="ffg-spend-list">${groups || `<p class="ffg-spend-none">${loc("SWFFG.Spend.Dialog.Nothing")}</p>`}</div>
+      ${bought ? this._bought(message) : ""}
       ${count ? `
       <div class="ffg-spend-picks">${picks}</div>
       <div class="ffg-spend-end">
@@ -200,6 +224,26 @@ export default class SpendPanel {
         <button type="button" class="ffg-spend-apply" data-spend="apply"${state.pending ? " disabled" : ""}><i class="fa-solid ${state.pending ? "fa-spinner fa-spin" : "fa-check"}" inert></i> ${loc("SWFFG.Spend.Panel.Apply", { count })}</button>
       </div>` : ""}`;
     return panel;
+  }
+
+  /** What was bought from this roll, the latest first. */
+  static _bought(message) {
+    const { history } = SpendResults.state(message);
+    if (!history.length) return "";
+    const rows = [...history].reverse().map((entry) => {
+      const card = entry.id ? SpendResults.reportCard(message.id, entry.id) : null;
+      const line = SpendResults.reportOf(card)?.lines.find((other) => other.id === entry.id);
+      const undo = SpendResults.canUndo(game.user, card, line)
+        ? `<button type="button" class="ffg-spend-undo" data-card="${card.id}" data-tooltip="${loc("SWFFG.Spend.Undo.Tooltip")}"><i class="fa-solid fa-rotate-left" inert></i> ${loc("SWFFG.Spend.Undo.Button")}</button>`
+        : "";
+      return `
+        <div class="ffg-spend-had" data-line="${escapeHTML(entry.id ?? "")}">
+          <span class="ffg-spend-badge">${symbolIcon(entry.symbol)}<b>${entry.cost}</b></span>
+          <span class="ffg-spend-had-text"><b>${escapeHTML(entry.title ?? "")}</b>${line?.summary ? ` <small>${escapeHTML(line.summary)}</small>` : ""}</span>
+          ${undo}
+        </div>`;
+    });
+    return `<div class="ffg-spend-bought"><div class="ffg-spend-bought-title">${loc("SWFFG.Spend.Panel.Bought")}</div>${rows.join("")}</div>`;
   }
 
   static _group(message, state, read, key, title, options) {
@@ -263,7 +307,8 @@ export default class SpendPanel {
   /* -------------------------------------------- */
 
   static _messageOf(element) {
-    return game.messages?.get(element.closest("[data-message-id]")?.dataset.messageId) ?? null;
+    const holder = element.closest("[data-spend-message], [data-message-id]");
+    return game.messages?.get(holder?.dataset.spendMessage ?? holder?.dataset.messageId) ?? null;
   }
 
   static _onClick(event) {
@@ -283,7 +328,7 @@ export default class SpendPanel {
       button.disabled = true;
       // a refusal leaves the card as it is
       setTimeout(() => (button.disabled = false), 3000);
-      return SpendResults.requestUndo(message.id, button.closest("[data-line]")?.dataset.line);
+      return SpendResults.requestUndo(button.dataset.card ?? message.id, button.closest("[data-line]")?.dataset.line);
     }
     const control = event.target.closest("[data-spend]");
     const state = this._states.get(message.id);
@@ -305,15 +350,12 @@ export default class SpendPanel {
 
   static _toggle(message, button) {
     if (!SpendResults.inCard || button.closest("#chat-notifications")) return SpendResultsDialog.open(message.id);
-    let state = this._states.get(message.id);
-    if (state) state.open = !state.open;
-    else {
-      state = { open: true, context: SpendResults.defaultContext(), closed: new Set(), picks: [], targets: {}, pending: false };
-      // a GM opening a player's roll is there for its threat and despair
-      const remaining = SpendResults.remaining(message);
-      if (game.user.isGM && !message.isAuthor && (remaining.threat || remaining.despair)) for (const group of ["weapon", "plus"]) state.closed.add(group);
-      this._states.set(message.id, state);
-    }
+    const first = !this._states.has(message.id);
+    const state = this._state(message);
+    state.open = !state.open;
+    // there is little room: a GM opening a player's roll is there for its threat and despair
+    const remaining = first ? SpendResults.remaining(message) : {};
+    if (game.user.isGM && !message.isAuthor && (remaining.threat || remaining.despair)) for (const group of ["weapon", "plus"]) state.closed.add(group);
     this.redraw(message.id);
     const panel = button.closest(".ffg-spend-strip")?.nextElementSibling;
     if (state.open && panel?.classList.contains("ffg-spend-panel")) panel.scrollIntoView({ block: "nearest" });

@@ -472,13 +472,12 @@ on purpose — they are not build output to be regenerated.
     droid brains, chases, jumps, Tables 7-6 / 7-7; markers "talent-crew-..." on the vehicle), `helpers/ship-defense.js` (defense
     zones), `helpers/opposed-check.js`, `helpers/competitive-check.js` (card flag `contestCard`; each roll carries `contest`)
     and `helpers/attachment-fit.js` (what an attachment is made for, flag `fits`; asks, never refuses).
-    Since 6.0.24: `helpers/spend-panel.js` (Spend Results in the roll card; per user, `spendLayout`: "card" / "window"; both show the same options and texts, so a change to one goes into the other. It only picks:
+    Since 6.0.24: `helpers/spend-panel.js` (the Spend Results list, drawn and answered here for both places it opens in, per user, `spendLayout`: "window" (default, `SpendResultsDialog`) / "card". It only picks:
     options, targets and checks are SpendResults', whose `process` carries a request's `picks` out in order. The report card's flag
     `spendReport` holds the lines; what `_automate` returns as `undo` is what `_revert` takes back, so a new automation that can be
     reversed returns one) and `helpers/conditional-effects.js` (Only Sometimes: effect flags `conditional` / `conditionalWhen`; the
     dice are left out by `ActiveEffectFFG#shouldApplyChange`, so code that reads dice off an effect's CHANGES must ask
-    `effect.isConditionalChange(change)`) and `helpers/roll-card.js` (the neon roll card, per user, `rollCardLook`, "pictures" by default since 6.0.25; its line of symbols is worked
-    out from the dice faces and `roll.ffg`, so a stored roll that is rewritten keeps adding up) and `helpers/xp-purchase.js` (what an
+    `effect.isConditionalChange(change)`) and `helpers/xp-purchase.js` (what an
     advance costs, buying and refunding it, for the sheet and the creator alike; talents and upgrades inside a tree are bought in item-sheet-ffg.js)
     and `apps/character-creator.js` (works on the REAL actor, no draft; `flags.starwarsffg.creation` holds the step, the free ranks,
     the money given and what was bought. The free ranks are ONE effect flagged `creationRanks`, rebuilt by `_syncRanks`; never edit

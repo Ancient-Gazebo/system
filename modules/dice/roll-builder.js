@@ -616,15 +616,8 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       try {
         if (WeaponAmmo.TYPES.includes(this?.roll?.item?.type)) {
           const item = await foundry.utils.fromUuid(this.roll.item.uuid);
-          if (item) {
-            const ammoEnabled = WeaponAmmo.tracks(item);
-            // an NPC's weapon fired by a player it was sent to, or a ship the gunner does not own: the GM takes the round off
-            if (ammoEnabled && !item.isOwner && item.parent instanceof Actor) {
-              await applyToTargetActor(item.parent, { type: "roll-costs", ammoItemId: item.id });
-            } else if (ammoEnabled) {
-              await WeaponAmmo.spend(item);
-            }
-          }
+          // Enable Ammo's counter, or the shots of a Limited Ammo weapon (integrations/special-ammo.js)
+          if (item) await SpecialAmmo.takeRound(item);
         }
       } catch (error) {
         CONFIG.logger.warn(`Caught ammo error in roller: ${error}`);

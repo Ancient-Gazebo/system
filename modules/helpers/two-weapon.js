@@ -57,7 +57,6 @@ import ImprovisedWeapons from "./improvised-weapons.js";
 import { attackerActor } from "./attack-target.js";
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
 import SpecialAmmo from "../integrations/special-ammo.js";
-import WeaponAmmo from "./weapon-ammo.js";
 import { workingAttachments } from "./working-attachments.js";
 import MartialProwess, { MARTIAL_PROWESS } from "./martial-prowess.js";
 import ItemRules from "./item-rules.js";
@@ -495,12 +494,7 @@ export default class TwoWeapon {
         await ChatMessage.create(data);
       }
     }
-    const second = await fromUuid(pair.uuid);
-    if (WeaponAmmo.tracks(second)) {
-      // an NPC's weapon fired by a player it was sent to: the GM takes the round off
-      if (!second.isOwner && second.parent instanceof Actor) await applyToTargetActor(second.parent, { type: "roll-costs", ammoItemId: second.id });
-      else if (second.isOwner) await WeaponAmmo.spend(second);
-    }
+    await SpecialAmmo.takeRound(await fromUuid(pair.uuid));
   }
 
   /* -------------------------------------------- */

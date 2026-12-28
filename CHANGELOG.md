@@ -32,6 +32,18 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.32`
+* **Limited Ammo is counted**
+  * Every weapon with Limited Ammo shows the rounds left before a reload under its name in the inventory (5/8), with a - and a + to correct
+    them by hand and a Reload button. It needs no module. Weapons with Enable Ammo show their own counter there.
+  * Each attack takes a round off, the second weapon's and Overpowered's free attack included. An empty weapon cannot be fired: attacking with it
+    asks whether to reload it. **This counts for NPCs and vehicles too.**
+  * Loading another kind of ammo fills the weapon. It never holds more than is carried.
+  * Each extra hit from Linked or Auto-fire uses one more round, of the ammo carried as well. Undoing the spend gives it back, and there is
+    no extra hit without a round.
+  * Grenades and other things used up at once have no counter: they go by their quantity.
+* A round that takes range away does not bring its weapon under Short.
+
 `6.0.31`
 * **Weapons show what they are loaded with** (needs FFG Star Wars Enhancements' Special Ammo)
   * A weapon's damage, range and Critical rating in the inventory, and the qualities in its details, are those of the ammo in it.

@@ -515,6 +515,21 @@
   flex: 0 0 auto;
   white-space: nowrap;
 }
+.ffg-ammo-rounds {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.ffg-ammo-tag .ffg-ammo-step {
+  padding: 0 2px;
+  cursor: pointer;
+}
+.ffg-ammo-tag .ffg-ammo-step[aria-disabled="true"] {
+  opacity: 0.35;
+  cursor: default;
+}
 .ffg-ammo-tag .ffg-ammo-stats {
   flex: 0 0 auto;
   cursor: pointer;

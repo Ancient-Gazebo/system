@@ -420,8 +420,9 @@ test("combat: setback against small targets only", async (t) => {
   const before = setback();
   await weapon.update({ "flags.starwarsffg.config.smallTargetSetback": "3" });
   t.equal(setback() - before, 3, "against silhouette 1");
-  await other.update({ width: 2, height: 2 });
-  await until(() => other.width === 2, "the token to grow"); // V14 animates its size
+  // V14 animates the size, and the animation stalls on a slow page
+  await other.update({ width: 2, height: 2 }, { animate: false });
+  await until(() => other.width === 2, "the token to grow");
   t.equal(setback() - before, 0, "against silhouette 2");
 });
 
@@ -693,6 +694,195 @@ test("ammo: a weapon sent to chat reads as its row does", async (t) => {
   rootOf(hero.sheet).querySelector(`li.item[data-item-id="${weapon.id}"] .ffg-ammo-stats`).click();
   await sleep(200);
   t.equal(await sent(), [["10", "2", "Medium"], false], "before ammo");
+});
+
+/** The rounds a row on an open sheet shows, and its tag. */
+const tagOf = (root, weapon) => root.querySelector(`li.item[data-item-id="${weapon.id}"] .ffg-ammo-tag`);
+const countOf = (root, weapon) => /\d+\/\d+/.exec(tagOf(root, weapon)?.querySelector(".ffg-ammo-rounds")?.textContent ?? "")?.[0] ?? null;
+
+test("ammo: a Limited Ammo weapon counts its shots, with special ammo or without", async (t) => {
+  const { default: SpecialAmmo } = await load("integrations/special-ammo.js");
+  const { hero, weapon } = await duel(t);
+  const plain = await t.owned(hero, "weapon", { name: "Plain Pistol" });
+  const grenade = await t.owned(hero, "weapon", { name: "Frag Grenade", system: { itemmodifier: [QUALITY("Limited Ammo", 1)] } });
+  const tube = await t.owned(hero, "weapon", { name: "Missile Tube", system: { itemmodifier: [QUALITY("Limited Ammo", 1)] } });
+  await weapon.update({ "system.itemmodifier": [QUALITY("Limited Ammo", 3)] });
+  let root = await openSheet(hero);
+  t.equal([countOf(root, weapon), countOf(root, tube), tagOf(root, plain), tagOf(root, grenade)], ["3/3", "1/1", null, null], "full weapons");
+  t.ok(!tagOf(root, weapon).querySelector(".ffg-ammo-reload"), "a full weapon offers a reload");
+  const fire = () => rootOf(hero.sheet).querySelector(`.item[data-item-id="${weapon.id}"] .roll-button`).click();
+  const shows = (text) => until(() => countOf(rootOf(hero.sheet), weapon) === text, `${text} on the sheet (it shows ${countOf(rootOf(hero.sheet), weapon)})`);
+  const step = (delta) => tagOf(rootOf(hero.sheet), weapon).querySelector(`[data-step="${delta}"]`).click();
+  await roll(t, fire);
+  await shows("2/3");
+  // corrected by hand: two quick clicks both count, and it stays within what the weapon holds
+  step(-1);
+  step(-1);
+  await shows("0/3");
+  t.ok(SpecialAmmo.problem(weapon) && !SpecialAmmo.usable(weapon), "an empty weapon can be fired");
+  // firing it asks for a reload instead of opening the roll window
+  fire();
+  const ask = await until(() => [...foundry.applications.instances.values()].find((app) => app instanceof foundry.applications.api.DialogV2 && app.rendered), "the reload question");
+  t.ok(!foundry.applications.instances.get("roll-builder"), "the roll window opened");
+  rootOf(ask).querySelector('[data-action="yes"]').click();
+  await shows("3/3");
+  step(1);
+  await sleep(150);
+  t.equal(SpecialAmmo.rounds(weapon).count, 3, "more than it holds");
+  step(-1);
+  await shows("2/3");
+  tagOf(rootOf(hero.sheet), weapon).querySelector(".ffg-ammo-reload").click();
+  await shows("3/3");
+  // running dry empties it, and a round put in by hand can be fired
+  await SpecialAmmo.runDry(weapon);
+  await shows("0/3");
+  await SpecialAmmo.changeRounds(weapon, 1);
+  await shows("1/3");
+  t.equal(SpecialAmmo.problem(weapon), null, "after a round was put in");
+  root = rootOf(hero.sheet);
+  t.equal([countOf(root, tube), tagOf(root, plain)], ["1/1", null], "the other weapons");
+});
+
+test("ammo: special rounds count in the weapon and in the inventory", async (t) => {
+  const setup = await launcherFor(t);
+  if (!setup) return;
+  const { SpecialAmmo, hero, weapon } = setup;
+  await weapon.update({ "system.itemmodifier": [QUALITY("Limited Ammo", 4)] });
+  const box = await t.owned(hero, "gear", { ...AMMO("Hollow Points", { quantity: { value: 1 }, attributes: { ...STAT("damage", 1), ...STAT("critical", -1) } }) });
+  const other = await t.owned(hero, "gear", AMMO("Ion Shots", { quantity: { value: 2 } }));
+  await SpecialAmmo.changeRounds(weapon, -3);
+  await SpecialAmmo.load(weapon, box.id);
+  const state = () => [SpecialAmmo.rounds(weapon).count, SpecialAmmo.carriedRounds(box, weapon)];
+  t.equal(state(), [4, 4], "another kind goes in as a full load");
+  const root = await openSheet(hero);
+  t.equal([countOf(root, weapon), Boolean(tagOf(root, weapon).querySelector("select"))], ["4/4", true], "its tag");
+  await roll(t, () => root.querySelector(`.item[data-item-id="${weapon.id}"] .roll-button`).click());
+  await until(() => SpecialAmmo.carriedRounds(box, weapon) === 3, "the round off the stack");
+  t.equal(state(), [3, 3], "one shot, once from each");
+  // a reload cannot put in more than is carried
+  t.equal([SpecialAmmo.rounds(weapon).max, SpecialAmmo.needsRefill(weapon)], [3, false], "nothing to fill it up with");
+  await SpecialAmmo.changeRounds(weapon, -3);
+  t.equal([state(), SpecialAmmo.isSpent(weapon), SpecialAmmo.usable(weapon)], [[0, 3], true, true], "spent: other ammo can still be picked");
+  t.ok(SpecialAmmo.problem(weapon), "it can be fired as it is");
+  await SpecialAmmo.load(weapon, other.id);
+  t.equal([SpecialAmmo.rounds(weapon).count, SpecialAmmo.problem(weapon)], [4, null], "the other kind");
+  // Enable Ammo keeps its own counter, a Mixed Load its own list
+  await weapon.update({ "flags.starwarsffg.config.enableAmmo": true, "system.ammo": { max: 6, value: 2 } });
+  t.equal(SpecialAmmo.rounds(weapon), { count: 2, capacity: 6, max: 6 }, "Enable Ammo");
+  await SpecialAmmo.changeRounds(weapon, -1);
+  t.equal(weapon.system.ammo.value, 1, "Enable Ammo, one less");
+  await SpecialAmmo.reload(weapon);
+  t.equal(weapon.system.ammo.value, 6, "Enable Ammo, reloaded");
+  await weapon.update({ "flags.starwarsffg.config.enableAmmo": false });
+  await SpecialAmmo.setMixed(weapon, true);
+  t.equal([SpecialAmmo.hasMagazine(weapon), SpecialAmmo.rounds(weapon).count], [false, SpecialAmmo.loadState(weapon).count], "Mixed Load");
+});
+
+test("ammo: a ship's Limited Ammo weapon loses a round to its gunner's shot", async (t) => {
+  const { default: SpecialAmmo } = await load("integrations/special-ammo.js");
+  const { gun, root } = await gunship(t);
+  await gun.update({ "system.itemmodifier": [QUALITY("Limited Ammo", 2)] });
+  await until(() => countOf(root, gun) === "2/2", "the ship's counter");
+  await roll(t, () => root.querySelector(".roll-button-weapon").click());
+  await until(() => SpecialAmmo.rounds(gun).count === 1, "the round off the ship's gun");
+});
+
+/** Buy options on Spend Results. @returns {Promise<?ChatMessage>} the card that reports them, if anything was bought */
+async function buy(t, message, ...ids) {
+  const { default: SpendResults } = await load("helpers/spend-results.js");
+  const before = new Set(game.messages.keys());
+  await SpendResults.process({ messageId: message.id, picks: ids.map((optionId) => ({ optionId, symbol: "advantage" })), userId: game.user.id });
+  await sleep(100);
+  const card = game.messages.find((one) => !before.has(one.id) && SpendResults.reportOf(one));
+  return card ? t.track(card) : null;
+}
+
+test("ammo: each Linked or Auto-fire hit takes a round, and gives it back when undone", async (t) => {
+  const { default: SpecialAmmo } = await load("integrations/special-ammo.js");
+  const { default: SpendResults } = await load("helpers/spend-results.js");
+  const { hero, weapon } = await duel(t);
+  await weapon.update({ "system.itemmodifier": [QUALITY("Limited Ammo", 4), QUALITY("Linked", 3), QUALITY("Auto-fire", null)] });
+  const left = () => SpecialAmmo.rounds(weapon).count;
+  const hits = (message) => SpendResults.state(message).extraHits;
+  const shoot = () => roll(t, () => game.ffg.DiceHelpers.rollItem(weapon.id, hero.id), { pool: { success: 14, advantage: 20 }, look: (app) => { app._autoFire = true; } });
+  let message = await shoot();
+  t.equal(left(), 3, "after the shot");
+  const report = await buy(t, message, "quality-linked", "quality-autofire");
+  t.equal([left(), hits(message)], [1, 2], "one Linked, one Auto-fire");
+  t.ok(/one more round/.test(report.content), "the card does not say so");
+  await SpendResults.undo({ cardId: report.id, lineId: SpendResults.reportOf(report).lines[0].id, userId: game.user.id });
+  t.equal([left(), hits(message)], [2, 1], "one taken back");
+  // three more are asked for, and two rounds are there
+  await buy(t, message, "quality-linked", "quality-linked", "quality-autofire");
+  t.equal([left(), hits(message)], [0, 3], "no hit without a round");
+  t.ok(SpendResults.unavailableReason(message, SpendResults.options(message).find((option) => option.id === "quality-linked")), "Linked is still offered");
+  // a weapon that counts nothing is as it was
+  await weapon.update({ "system.itemmodifier": [QUALITY("Linked", 1)] });
+  message = await shoot();
+  await buy(t, message, "quality-linked");
+  t.equal([SpecialAmmo.rounds(weapon), hits(message)], [null, 1], "without Limited Ammo");
+});
+
+test("ammo: an extra hit's round comes out of the ammo carried too", async (t) => {
+  const setup = await launcherFor(t);
+  if (!setup) return;
+  const { SpecialAmmo, hero, weapon } = setup;
+  const { default: SpendResults } = await load("helpers/spend-results.js");
+  await weapon.update({ "system.itemmodifier": [QUALITY("Limited Ammo", 5), QUALITY("Linked", 5)] });
+  const shoot = () => roll(t, () => game.ffg.DiceHelpers.rollItem(weapon.id, hero.id), { pool: { success: 14, advantage: 20 } });
+  // counted by the weapon's Limited Ammo, by the round's own, as a magazine, and in a Mixed Load
+  for (const [name, system, data, mixed, start] of [
+    ["Box", { quantity: { value: 2 } }, {}, false, 10],
+    ["Loose", { quantity: { value: 3 }, itemmodifier: [QUALITY("Limited Ammo", 1)] }, {}, false, 3],
+    ["Clip", { quantity: { value: 1 } }, { ammoMax: 4, ammoCurrent: 4 }, false, 4],
+    ["Mixed", { quantity: { value: 3 }, itemmodifier: [QUALITY("Limited Ammo", 1)] }, {}, true, 3],
+  ]) {
+    const ammo = await t.owned(hero, "gear", { name, system, flags: { [ENHANCEMENTS]: { "ammo-data": { canBeUsedAsAmmo: true, ...data } } } });
+    await SpecialAmmo.load(weapon, ammo.id);
+    if (mixed) await SpecialAmmo.setMixed(weapon, true);
+    const full = Math.min(5, start);
+    const state = () => [SpecialAmmo.rounds(weapon).count, SpecialAmmo.carriedRounds(ammo, weapon)];
+    t.equal(state(), [full, start], `${name}: loaded`);
+    const message = await shoot();
+    await until(() => SpecialAmmo.carriedRounds(ammo, weapon) === start - 1, `${name}: the shot's round`);
+    await sleep(100);
+    t.equal(state(), [full - 1, start - 1], `${name}: the shot`);
+    const report = await buy(t, message, "quality-linked", "quality-linked");
+    t.equal(state(), [full - 3, start - 3], `${name}: two Linked hits`);
+    for (const line of SpendResults.reportOf(report).lines) await SpendResults.undo({ cardId: report.id, lineId: line.id, userId: game.user.id });
+    t.equal(state(), [full - 1, start - 1], `${name}: both taken back`);
+    await SpecialAmmo.reload(weapon);
+  }
+});
+
+test("ammo: a round with less range never brings its weapon under Short", async (t) => {
+  const setup = await launcherFor(t);
+  if (!setup) return;
+  const { SpecialAmmo, hero, weapon } = setup;
+  const slow = await t.owned(hero, "gear", AMMO("Low-Velocity Shots", { attributes: STAT("range", -1) }));
+  await SpecialAmmo.load(weapon, slow.id);
+  t.equal(SpecialAmmo.fired(weapon).system.range.adjusted, "Short", "Medium, one band less");
+  await weapon.update({ "system.range.value": "Short" });
+  t.equal(SpecialAmmo.fired(weapon).system.range.adjusted, "Short", "Short stays Short");
+});
+
+test("ammo: Overpowered's free attack fires a round, and needs one", async (t) => {
+  const { default: SpecialAmmo } = await load("integrations/special-ammo.js");
+  const { hero, weapon } = await duel(t);
+  await weapon.update({ "system.itemmodifier": [QUALITY("Limited Ammo", 2)] });
+  const attack = await roll(t, () => game.ffg.DiceHelpers.rollItem(weapon.id, hero.id));
+  const offer = await t.make(ChatMessage.implementation, { content: `<button type="button" data-crit-auto="free-attack" data-index="0">Free</button>`, flags: { starwarsffg: { critAutomation: { actorUuid: hero.uuid, sourceMessageId: attack.id, buttons: [{ action: "free-attack", actorUuid: null }] } } } });
+  const press = async () => {
+    const before = new Set(game.messages.keys());
+    const html = await offer.renderHTML();
+    html.querySelector("[data-crit-auto]").click();
+    await sleep(700);
+    const fired = game.messages.filter((one) => !before.has(one.id));
+    fired.forEach((one) => t.track(one));
+    return fired.length;
+  };
+  t.equal([await press(), SpecialAmmo.rounds(weapon).count], [1, 0], "the free attack");
+  t.equal([await press(), SpecialAmmo.rounds(weapon).count], [0, 0], "with nothing left");
 });
 
 test("weapons: a Critical modifier on the weapon itself counts", async (t) => {

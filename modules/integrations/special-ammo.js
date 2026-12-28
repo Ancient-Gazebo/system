@@ -59,6 +59,14 @@
  * actor sheets (`rowStats`, with the tag's eye button for the stats before ammo) and `fired` all go through them. Code that asks
  * what a weapon in hand can do reads `withAmmo(weapon)` (its qualities) or `fired(weapon)` (its numbers too), never the bare item.
  *
+ * Rounds before a reload (6.0.32): every weapon with Limited Ammo holds that many shots. `flags.starwarsffg.roundsUsed` on the weapon
+ * counts those fired since it was last loaded, whatever it fires and with the module on or off; `rounds` gives what is left, `spendRound`
+ * takes one off (the system does, as the roll is made, never the module), `changeRounds` is the sheet's - and +. A Mixed Load counts in its
+ * `loads`, a weapon with Enable Ammo in its own counter, and something used up when it is used (a grenade) in its quantity.
+ *
+ * Each extra hit bought from Linked or Auto-fire fires one more round (table ruling, 6.0.32): `extraRound`, off the weapon's count and
+ * off the ammo carried, given back by `returnRound` when the spend is undone. `extraRoundProblem` says when there is none left for it.
+ *
  * An empty weapon cannot be fired: `problem` says why, `refuse` stops the roll dialog opening when there is no
  * other ammo to pick in it, `refuseRoll` stops the Roll button. A weapon whose types are all ordnance (NO_STANDARD:
  * a grenade launcher, an anti-material rifle) has no standard rounds, so it needs ammo loaded.
@@ -77,6 +85,7 @@ import { workingAttachments } from "../helpers/working-attachments.js";
 import { isAntiVehicle, isAntiVehicleRound } from "../helpers/anti-vehicle.js";
 import WeaponAmmo from "../helpers/weapon-ammo.js";
 import TalentUses from "../helpers/talent-uses.js";
+import { applyToTargetActor } from "../helpers/gm-bridge.js";
 import { escapeHTML } from "../helpers/html.js";
 import { GuardedDialogV2 as DialogV2 } from "../helpers/dialog-helpers.js";
 
@@ -93,6 +102,10 @@ const NO_STANDARD = new Set(["am", "microRocket", "flechette", "grenade", "morta
 
 /** The key a weapon's standard rounds run dry under. */
 const OWN = "own";
+
+/** What is used up by using it, by name, unless the name says it fires something: its Limited Ammo is its quantity, not a magazine. */
+const USED_UP = /\b(grenade|detonator|explosive|mine|charge|bomb|bola|javelin)s?\b/i;
+const FIRES = /\b(launcher|tube|rack|gun|rifle|pistol|mounting|mortar)s?\b/i;
 
 /** Marker on a weapon copy once the ammo is on it (see AttackBoosts.applyToItemData). */
 const MARK = "specialAmmoApplied";
@@ -344,9 +357,12 @@ export default class SpecialAmmo {
     });
   }
 
-  /** @returns {boolean} whether a Mixed Load holds less than was put in, with ammo there to fill it up */
+  /** @returns {boolean} whether a weapon holds less than it could (a Mixed Load: than was put in), with ammo there to fill it up */
   static needsRefill(weapon) {
-    if (!this.loadState(weapon)) return false;
+    if (!this.loadState(weapon)) {
+      const state = this.rounds(weapon);
+      return Boolean(state) && state.count < state.max;
+    }
     const now = this.loadout(weapon);
     return this._refilled(weapon).some((entry, index) => entry.count > now[index].count);
   }
@@ -367,6 +383,209 @@ export default class SpecialAmmo {
     if (!this.loadState(weapon)) return;
     const loads = this.loadout(weapon).map(({ item, count, set }) => ({ id: item.id, name: item.name, count: item.id === ammo.id ? Math.max(0, count - 1) : count, set }));
     await weapon.update({ [`flags.${MODULE_ID}.special-ammo.loads`]: loads });
+  }
+
+  /* -------------------------------------------- */
+  /*  Rounds before a reload                      */
+  /* -------------------------------------------- */
+
+  /** @returns {boolean} whether a weapon counts the shots of its Limited Ammo itself (see the header) */
+  static hasMagazine(weapon) {
+    if (!WEAPON_TYPES.includes(weapon?.type) || WeaponAmmo.tracks(weapon) || this.isMixed(weapon)) return false;
+    const rank = this.limitedAmmo(weapon);
+    if (rank <= 0 || this.isAmmo(weapon)) return false;
+    return rank > 1 || this.uses(weapon) || FIRES.test(weapon.name) || !USED_UP.test(weapon.name);
+  }
+
+  /**
+   * The shots left in a weapon before it has to be reloaded.
+   * @param {Item} weapon
+   * @returns {?{count: number, capacity: number, max: number}} `max`: what a reload fills it to, with what is carried;
+   *   null for a weapon that counts nothing
+   */
+  static rounds(weapon) {
+    if (WeaponAmmo.tracks(weapon)) {
+      const { value, max } = WeaponAmmo.of(weapon);
+      return max > 0 ? { count: value, capacity: max, max } : null;
+    }
+    const mix = this.loadState(weapon);
+    if (mix) return { ...mix, max: this._refilled(weapon).reduce((sum, entry) => sum + entry.count, 0) };
+    if (!this.hasMagazine(weapon)) return null;
+    const capacity = this.limitedAmmo(weapon);
+    const { item, missing } = this.selection(weapon);
+    const carried = item ? this.carriedRounds(item, weapon) : missing || this.needsAmmo(weapon) ? 0 : Infinity;
+    const max = Math.min(capacity, carried);
+    const left = this.isDry(weapon, item) ? 0 : capacity - Math.max(0, int(weapon.flags?.starwarsffg?.roundsUsed));
+    return { count: Math.max(0, Math.min(left, max)), capacity, max };
+  }
+
+  /** @returns {boolean} whether a weapon has fired all it holds, with more there to reload it with */
+  static isSpent(weapon) {
+    if (!this.hasMagazine(weapon)) return false;
+    const { count, max } = this.rounds(weapon);
+    return count <= 0 && max > 0;
+  }
+
+  /** Changes to the rounds in a weapon wait for each other: each counts from what the one before it left. */
+  static _counting = Promise.resolve();
+
+  /**
+   * Put rounds in a weapon by hand, or take them out: a reload before it was empty, a round lost or found.
+   * @param {Item} weapon
+   * @param {number} delta
+   * @returns {Promise<void>}
+   */
+  static changeRounds(weapon, delta) {
+    const change = async () => {
+      const state = this.rounds(weapon);
+      if (!state || this.isMixed(weapon)) return;
+      const count = Math.max(0, Math.min(state.count + int(delta), state.max));
+      if (count === state.count) return;
+      if (WeaponAmmo.tracks(weapon)) return void (await WeaponAmmo.set(weapon, count));
+      await weapon.update({
+        "flags.starwarsffg.roundsUsed": state.capacity - count,
+        // a round put in a weapon that ran dry is there to be fired
+        ...(count > state.count && weapon.flags?.starwarsffg?.outOfAmmo ? { "flags.starwarsffg.outOfAmmo": { period: "", ammo: [] } } : {}),
+      });
+    };
+    const result = this._counting.then(change);
+    this._counting = result.catch(() => {});
+    return result;
+  }
+
+  /** @returns {boolean} whether a shot takes a round off the weapon itself (a Mixed Load's is the module's to take) */
+  static countsShots(weapon) {
+    return WeaponAmmo.tracks(weapon) || this.hasMagazine(weapon);
+  }
+
+  /**
+   * A shot was fired: one round less in the weapon (-1: one put back). Counted from the shots fired and not from what is shown,
+   * which is cut to the ammo carried: the module takes the same shot off that, before this or after it.
+   */
+  static spendRound(weapon, shots = 1) {
+    const spend = async () => {
+      if (WeaponAmmo.tracks(weapon)) return void (await WeaponAmmo.set(weapon, WeaponAmmo.of(weapon).value - shots));
+      if (!this.hasMagazine(weapon)) return;
+      const used = Math.max(0, int(weapon.flags?.starwarsffg?.roundsUsed));
+      await weapon.update({ "flags.starwarsffg.roundsUsed": Math.max(0, Math.min(used + shots, this.limitedAmmo(weapon))) });
+    };
+    const result = this._counting.then(spend);
+    this._counting = result.catch(() => {});
+    return result;
+  }
+
+  /* -------------------------------------------- */
+  /*  Extra hits: Linked and Auto-fire            */
+  /* -------------------------------------------- */
+
+  /**
+   * The live weapon and ammo behind an attack's card.
+   * @param {RollFFG} roll
+   * @param {"primary"|"second"} [which]  of a two-weapon attack
+   * @returns {?{weapon: Item, ammo: ?Item, gone: boolean}} `gone`: it fired ammo that is not there any more
+   */
+  static _shotOf(roll, which = "primary") {
+    const pair = which === "second" ? roll?.twoWeapon : null;
+    const flags = roll?.data?.flags?.starwarsffg;
+    const uuid = which === "second" ? pair?.uuid : flags?.uuid ?? flags?.ffgUuid;
+    let weapon = null;
+    try {
+      weapon = uuid ? fromUuidSync(uuid) : null;
+    } catch (err) {
+      weapon = null;
+    }
+    if (!(weapon instanceof Item) || !WEAPON_TYPES.includes(weapon.type) || !this._actor(weapon)) return null;
+    const ammoId = (which === "second" ? pair : roll)?.specialAmmo?.ammoId ?? null;
+    const ammo = ammoId ? this._actor(weapon).items.get(ammoId) ?? null : null;
+    return { weapon, ammo, gone: Boolean(ammoId) && !ammo };
+  }
+
+  /** @returns {boolean} whether some ammo, fired from a weapon, is counted at all */
+  static _isCounted(ammo, weapon) {
+    return Boolean(ammo) && this.supply(ammo, weapon).kind !== "unlimited";
+  }
+
+  /** Why an attack has no round for one more hit of its weapon, or null. A weapon that ran dry after the shot has had its despair. */
+  static extraRoundProblem(roll, which = "primary") {
+    const shot = this._shotOf(roll, which);
+    if (!shot) return null;
+    const { weapon, ammo, gone } = shot;
+    const empty = this.isDry(weapon, ammo) ? false : this.countsShots(weapon) ? this._inWeapon(weapon) < 1 : this.isMixed(weapon) && ammo ? this.roundsLeft(ammo, weapon) < 1 : false;
+    if (!empty && !gone && !(this._isCounted(ammo, weapon) && this.carriedRounds(ammo, weapon) < 1)) return null;
+    return t("Rounds.NoExtra", { weapon: weapon.name });
+  }
+
+  /** The rounds a weapon that counts its own shots has in it. */
+  static _inWeapon(weapon) {
+    if (WeaponAmmo.tracks(weapon)) return WeaponAmmo.of(weapon).value;
+    return this.rounds(weapon)?.count ?? 0;
+  }
+
+  /**
+   * One more round, for an extra hit.
+   * @param {RollFFG} roll
+   * @param {"primary"|"second"} [which]
+   * @returns {Promise<?{weaponUuid: string, ammoId: ?string, inWeapon: boolean, carried: boolean, name: string}>} what was taken,
+   *   for returnRound; null when nothing is counted
+   */
+  static async extraRound(roll, which = "primary") {
+    const shot = this._shotOf(roll, which);
+    if (!shot?.weapon.isOwner) return null;
+    const { weapon, ammo } = shot;
+    const mixed = Boolean(ammo) && this.loadState(weapon) !== null;
+    const inWeapon = mixed ? this.roundsLeft(ammo, weapon) > 0 : this.countsShots(weapon) && this._inWeapon(weapon) > 0;
+    const carried = this._isCounted(ammo, weapon) && this.carriedRounds(ammo, weapon) > 0;
+    if (!inWeapon && !carried) return null;
+    // a Mixed Load first: its count is cut to what is carried
+    if (inWeapon && mixed) await this.spendLoaded(weapon, ammo);
+    else if (inWeapon) await this.spendRound(weapon);
+    if (carried) await this._changeCarried(ammo, weapon, -1);
+    return { weaponUuid: weapon.uuid, ammoId: ammo?.id ?? null, inWeapon, carried, name: weapon.name };
+  }
+
+  /** Give back what extraRound took. */
+  static async returnRound(taken) {
+    const weapon = taken?.weaponUuid ? await fromUuid(taken.weaponUuid).catch(() => null) : null;
+    if (!weapon?.isOwner) return;
+    const ammo = taken.ammoId ? this._actor(weapon)?.items.get(taken.ammoId) ?? null : null;
+    if (taken.carried && ammo) await this._changeCarried(ammo, weapon, 1);
+    if (!taken.inWeapon) return;
+    if (this.isMixed(weapon)) {
+      if (ammo && this.loadState(weapon)) await this.setLoadout(weapon, this.loadout(weapon).map((entry) => ({ ...entry, count: entry.count + (entry.item === ammo ? 1 : 0) })));
+    } else await this.spendRound(weapon, -1);
+  }
+
+  /** Add to or take from the rounds of some ammo that are carried, however it counts them. */
+  static async _changeCarried(ammo, weapon, delta) {
+    const { kind, per } = this.supply(ammo, weapon);
+    if (kind === "unlimited") return;
+    const path = `flags.${MODULE_ID}.ammo-data`;
+    const total = Math.max(0, this.carriedRounds(ammo, weapon) + delta);
+    // a magazine that is not refilled from the quantity is only itself
+    if (kind === "magazine" && !this._autoDeplete) return void (await ammo.update({ [`${path}.ammoCurrent`]: Math.min(per, total) }));
+    const quantity = Math.ceil(total / per);
+    const missing = quantity * per - total;
+    await ammo.update({
+      ...(quantity !== this.quantity(ammo) ? { "system.quantity.value": quantity } : {}),
+      ...(kind === "magazine" ? { [`${path}.ammoCurrent`]: quantity ? per - missing : 0 } : { [`${path}.spent`]: missing }),
+    });
+  }
+
+  /** The module's Automatically Deplete: an empty magazine is refilled from the quantity. */
+  static get _autoDeplete() {
+    try {
+      return Boolean(game.settings.get(MODULE_ID, "special-ammo-auto-deplete"));
+    } catch (err) {
+      return false;
+    }
+  }
+
+  /** The round of an attack that was made, taken by the GM off a weapon the user does not own. */
+  static async takeRound(weapon) {
+    if (!(weapon instanceof Item) || !this.countsShots(weapon)) return;
+    // an NPC's weapon fired by a player it was sent to, or a ship the gunner does not own
+    if (weapon.isOwner) await this.spendRound(weapon);
+    else if (weapon.parent instanceof Actor) await applyToTargetActor(weapon.parent, { type: "roll-costs", ammoItemId: weapon.id });
   }
 
   /** The weapons whose loading window is open on this client. */
@@ -535,13 +754,7 @@ export default class SpecialAmmo {
     const { kind, per } = this.supply(ammo, weapon);
     if (kind === "magazine") {
       const current = Math.max(0, Number(data.ammoCurrent) || 0);
-      let deplete = false;
-      try {
-        deplete = Boolean(game.settings.get(MODULE_ID, "special-ammo-auto-deplete"));
-      } catch (err) {
-        deplete = false;
-      }
-      if (!deplete || quantity <= 0) return current;
+      if (!this._autoDeplete || quantity <= 0) return current;
       return (current > 0 ? current : per) + (quantity - 1) * per;
     }
     if (quantity <= 0) return 0;
@@ -620,12 +833,20 @@ export default class SpecialAmmo {
     return true;
   }
 
-  /** Reload a weapon that ran dry, or fill a Mixed Load up again (an Extra Reload, a maneuver: the table's to judge). */
+  /** Reload a weapon that ran dry or fired its rounds, or fill a Mixed Load up again (an Extra Reload, a maneuver: the table's to judge). */
   static async reload(weapon) {
     if (!weapon?.isOwner) return;
     if (this.loadState(weapon)) await this.setLoadout(weapon, this._refilled(weapon));
-    else await weapon.update({ "flags.starwarsffg.outOfAmmo": { period: "", ammo: [] } });
+    else {
+      await weapon.update({ "flags.starwarsffg.outOfAmmo": { period: "", ammo: [] }, ...this._filled(weapon) });
+      if (WeaponAmmo.tracks(weapon)) await WeaponAmmo.set(weapon, Math.max(WeaponAmmo.of(weapon).max, WeaponAmmo.of(weapon).value));
+    }
     ui.notifications.info(t("Reloaded", { weapon: weapon.name }));
+  }
+
+  /** The part of an update that fills a weapon's Limited Ammo up again. */
+  static _filled(weapon) {
+    return int(weapon.flags?.starwarsffg?.roundsUsed) ? { "flags.starwarsffg.roundsUsed": 0 } : {};
   }
 
   /**
@@ -649,6 +870,7 @@ export default class SpecialAmmo {
     if (this.isDry(weapon, item)) {
       return this.uses(weapon) ? t("Problem.Dry", { weapon: weapon.name, ammo: item?.name ?? t("Standard") }) : t("Problem.DryPlain", { weapon: weapon.name });
     }
+    if (this.isSpent(weapon)) return t("Problem.Spent", { weapon: weapon.name, count: this.limitedAmmo(weapon) });
     return null;
   }
 
@@ -656,20 +878,46 @@ export default class SpecialAmmo {
   static usable(weapon) {
     if (!this.problem(weapon)) return true;
     if (WeaponAmmo.isEmpty(weapon) || !this.uses(weapon) || !weapon.isOwner) return false;
-    if (!this.needsAmmo(weapon) && !this.isDry(weapon)) return true;
-    return this.choices(weapon).some((ammo) => this.hasRound(ammo, weapon) && !this.isDry(weapon, ammo));
+    // other ammo goes in as a full load; what is in a weapon that fired all it holds has to be reloaded first
+    const { item, missing } = this.selection(weapon);
+    const spent = this.isSpent(weapon);
+    if (!this.needsAmmo(weapon) && !this.isDry(weapon) && (item || missing || !spent)) return true;
+    return this.choices(weapon).some((ammo) => this.hasRound(ammo, weapon) && !this.isDry(weapon, ammo) && !(spent && ammo === item));
   }
 
   /**
    * Before a roll dialog opens: refuse a weapon that has nothing to fire, saying why. An empty Mixed Load opens
-   * its loading window.
+   * its loading window, and a weapon that fired all it holds asks whether to reload it.
    * @returns {boolean} true when the roll must not go on
    */
   static refuse(weapon) {
     if (this.usable(weapon)) return false;
+    if (weapon.isOwner && this.isSpent(weapon) && !this.isDry(weapon, this.selection(weapon).item)) {
+      this._offerReload(weapon);
+      return true;
+    }
     ui.notifications.warn(this.problem(weapon));
     if (this.isMixed(weapon) && !WeaponAmmo.isEmpty(weapon) && this.candidates(weapon).some((ammo) => this.available(ammo, weapon) > 0)) this.openLoader(weapon);
     return true;
+  }
+
+  /** Ask whether to reload a weapon that fired all it holds. The attack is made again by whoever wanted it. */
+  static async _offerReload(weapon) {
+    if (this._loading.has(weapon.uuid)) return;
+    this._loading.add(weapon.uuid);
+    try {
+      const answer = await DialogV2.confirm({
+        window: { title: t("Reload"), icon: "fa-solid fa-rotate" },
+        content: `<p>${escapeHTML(this.problem(weapon) ?? "")}</p><p>${escapeHTML(t("Rounds.Ask"))}</p>`,
+        classes: ["dialog", "starwarsffg"],
+        yes: { label: t("Reload"), icon: "fa-solid fa-rotate" },
+        no: { label: game.i18n.localize("SWFFG.Cancel") },
+        rejectClose: false,
+      });
+      if (answer === true) await this.reload(weapon);
+    } finally {
+      this._loading.delete(weapon.uuid);
+    }
   }
 
   /**
@@ -690,12 +938,22 @@ export default class SpecialAmmo {
   /*  Loading                                     */
   /* -------------------------------------------- */
 
-  /** Load ammo in a weapon ("" or null: its standard rounds). The name is kept to find another stack by. */
+  /**
+   * Load ammo in a weapon ("" or null: its standard rounds). The name is kept to find another stack by. Another kind
+   * than what was in it is a full load.
+   */
   static async load(weapon, ammoId, options = {}) {
     const ammo = ammoId ? this._actor(weapon)?.items?.get(ammoId) : null;
     await weapon.update({
       [`flags.${MODULE_ID}.special-ammo`]: { hasSpecialAmmo: true, selectedAmmo: ammo?.id ?? "", selectedName: ammo?.name ?? "" },
+      ...(this._isOther(weapon, ammo) ? this._filled(weapon) : {}),
     }, options);
+  }
+
+  /** @returns {boolean} whether some ammo (null: standard rounds) is not what a weapon holds now */
+  static _isOther(weapon, ammo) {
+    const { item, missing } = this.selection(weapon);
+    return Boolean(missing) || (item?.id ?? null) !== (ammo?.id ?? null);
   }
 
   /**
@@ -736,7 +994,7 @@ export default class SpecialAmmo {
     // a Mixed Load asks how many go in
     const mixed = Boolean(actor) && setup.mixed === true;
     if (actor && !mixed) Object.assign(change, { selectedAmmo: source.id, selectedName: source.name });
-    await weapon.update({ [`flags.${MODULE_ID}.special-ammo`]: change });
+    await weapon.update({ [`flags.${MODULE_ID}.special-ammo`]: change, ...(change.selectedAmmo && this._isOther(weapon, source) ? this._filled(weapon) : {}) });
     if (mixed) return this.openLoader(weapon, { add: source });
     ui.notifications.info(t(actor ? "Drop.Loaded" : "Drop.Accepts", { ammo: source.name, weapon: weapon.name }));
     return true;
@@ -846,7 +1104,9 @@ export default class SpecialAmmo {
         const load = this.isMixed(weapon) && this._canPick(app, weapon)
           ? `<button type="button" class="ffg-ammo-reload" data-ammo-load="${escapeHTML(weapon.id)}" data-tooltip="${escapeHTML(t("Mix.ButtonHint"))}"><i class="fa-solid fa-layer-group"></i>${state ? ` ${state.count}/${state.capacity}` : ""}</button>`
           : "";
-        rows.push(`<div class="ffg-ammo-choice"><label class="ffg-two-weapon-choice"><i class="fa-solid fa-box-open"></i> ${escapeHTML(label)} ${choice}</label>${load}</div>`);
+        const rounds = this.isMixed(weapon) ? null : this.rounds(weapon);
+        const count = rounds ? `<span class="ffg-ammo-rounds" data-tooltip="${escapeHTML(t("Rounds.Hint"))}"><i class="fa-solid fa-layer-group"></i> ${rounds.count}/${rounds.capacity}</span>` : "";
+        rows.push(`<div class="ffg-ammo-choice"><label class="ffg-two-weapon-choice"><i class="fa-solid fa-box-open"></i> ${escapeHTML(label)} ${choice}</label>${load}${count}</div>`);
         const wrong = problem ? null : this.mismatch(weapon);
         if (wrong) {
           const swap = this._canPick(app, weapon)
@@ -856,7 +1116,7 @@ export default class SpecialAmmo {
         }
       }
       if (problem) {
-        const reload = weapon.isOwner && (this.isDry(weapon, this.selection(weapon).item) || (this._canPick(app, weapon) && this.needsRefill(weapon)))
+        const reload = weapon.isOwner && (this.isDry(weapon, this.selection(weapon).item) || ((this._canPick(app, weapon) || !this.isMixed(weapon)) && this.needsRefill(weapon)))
           ? ` <button type="button" class="ffg-ammo-reload" data-ammo-reload="${escapeHTML(weapon.id)}"><i class="fa-solid fa-rotate"></i> ${escapeHTML(t("Reload"))}</button>`
           : "";
         rows.push(`<div class="ffg-quality-line ffg-ammo-problem"><i class="fa-solid fa-triangle-exclamation"></i><span>${escapeHTML(problem)}</span>${reload}</div>`);
@@ -918,8 +1178,8 @@ export default class SpecialAmmo {
   }
 
   /**
-   * The tag under a weapon on an actor's sheet: what is loaded, as a dropdown that changes it, and a Reload
-   * button on a weapon that ran dry. Drawn here for every sheet, so the row templates need not know about it.
+   * The tag under a weapon on an actor's sheet: what is loaded, as a dropdown that changes it, the rounds left before
+   * a reload with a - and a + to correct them, and a Reload button on a weapon that is not full or ran dry. Drawn here for every sheet, so the row templates need not know about it.
    * @param {ActorSheetFFG} app
    * @param {HTMLElement} root
    */
@@ -934,10 +1194,11 @@ export default class SpecialAmmo {
       const uses = this.uses(weapon);
       const { item } = this.selection(weapon);
       const dry = this.isDry(weapon, item);
-      if (!uses && !dry) continue;
+      const mixed = this.isMixed(weapon);
+      const rounds = mixed ? null : this.rounds(weapon);
+      if (!uses && !dry && !rounds) continue;
       const problem = this.problem(weapon);
       const editable = weapon.isOwner && app.isEditable !== false;
-      const mixed = this.isMixed(weapon);
       const state = this.loadState(weapon);
       const reload = dry || this.needsRefill(weapon);
       const loaded = this.loaded(weapon);
@@ -945,29 +1206,35 @@ export default class SpecialAmmo {
       const stats = loaded ? t(before ? "Stats.Before" : "Stats.With", { weapon: weapon.name, ammo: loaded.name }) : "";
       const tag = document.createElement("div");
       tag.className = `ffg-ammo-tag${problem ? " ffg-ammo-empty" : ""}`;
-      tag.dataset.tooltip = problem ?? t("TagHint");
+      if (problem || uses) tag.dataset.tooltip = problem ?? t("TagHint");
       const text = item ? this.label(item, weapon) : t(this.needsAmmo(weapon) ? "Nothing" : "Standard");
+      const step = (delta, icon, label, off) => (editable ? `<a class="ffg-ammo-step" data-step="${delta}" role="button" tabindex="0" aria-disabled="${off}" aria-label="${escapeHTML(t(label))}" data-tooltip="${escapeHTML(t(label))}"><i class="fa-solid ${icon}"></i></a>` : "");
+      // a weapon that takes no special ammo has nothing to name here, only its count
+      const name = uses || dry ? `<span>${escapeHTML(dry ? `${text} - ${t("Out")}` : text)}</span>` : "";
       tag.innerHTML = `<i class="fa-solid ${problem ? "fa-triangle-exclamation" : "fa-box-open"}"></i>
-        ${uses && editable ? `<select aria-label="${escapeHTML(t("Label"))}">${this._options(weapon)}</select>` : `<span>${escapeHTML(dry ? `${text} - ${t("Out")}` : text)}</span>`}
+        ${uses && editable ? `<select aria-label="${escapeHTML(t("Label"))}">${this._options(weapon)}</select>` : name}
+        ${rounds ? `<span class="ffg-ammo-rounds">${step(-1, "fa-minus", "Rounds.Less", rounds.count <= 0)}<span data-tooltip="${escapeHTML(t("Rounds.Hint"))}"><i class="fa-solid fa-layer-group"></i> ${rounds.count}/${rounds.capacity}</span>${step(1, "fa-plus", "Rounds.More", rounds.count >= rounds.max)}</span>` : ""}
         ${mixed ? `<a class="ffg-ammo-load" ${editable ? `data-tooltip="${escapeHTML(t("Mix.ButtonHint"))}"` : ""}><i class="fa-solid fa-layer-group"></i>${state ? ` ${state.count}/${state.capacity}` : ""}</a>` : ""}
-        ${reload && editable ? `<a class="ffg-ammo-reload" data-tooltip="${escapeHTML(t(dry ? "ReloadHint" : "Mix.ReloadHint"))}"><i class="fa-solid fa-rotate"></i></a>` : ""}
+        ${reload && editable ? `<a class="ffg-ammo-reload" data-tooltip="${escapeHTML(t(dry ? "ReloadHint" : mixed ? "Mix.ReloadHint" : "Rounds.ReloadHint"))}"><i class="fa-solid fa-rotate"></i></a>` : ""}
         ${loaded ? `<a class="ffg-ammo-stats${before ? " ffg-ammo-stats-before" : ""}" role="button" tabindex="0" aria-pressed="${before}" aria-label="${escapeHTML(stats)}" data-tooltip="${escapeHTML(stats)}"><i class="fa-solid ${before ? "fa-eye-slash" : "fa-eye"}"></i></a>` : ""}`;
       // the row opens its details on a click, and the sheet submits on a change: neither is meant here
       for (const type of ["click", "mousedown", "change", "contextmenu"]) tag.addEventListener(type, (event) => event.stopPropagation());
       tag.querySelector("select")?.addEventListener("change", (event) => this.load(weapon, event.currentTarget.value));
       tag.querySelector(".ffg-ammo-reload")?.addEventListener("click", () => this.reload(weapon));
       if (editable) tag.querySelector(".ffg-ammo-load")?.addEventListener("click", () => this.openLoader(weapon));
-      const eye = tag.querySelector(".ffg-ammo-stats");
-      const flip = () => {
+      const press = (element, run) => {
+        element?.addEventListener("click", run);
+        element?.addEventListener("keydown", (event) => {
+          if (!["Enter", " "].includes(event.key)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          run();
+        });
+      };
+      for (const button of tag.querySelectorAll(".ffg-ammo-step")) press(button, () => this.changeRounds(weapon, Number(button.dataset.step)));
+      press(tag.querySelector(".ffg-ammo-stats"), () => {
         if (!this._beforeAmmo.delete(weapon.uuid)) this._beforeAmmo.add(weapon.uuid);
         app.render();
-      };
-      eye?.addEventListener("click", flip);
-      eye?.addEventListener("keydown", (event) => {
-        if (!["Enter", " "].includes(event.key)) return;
-        event.preventDefault();
-        event.stopPropagation();
-        flip();
       });
       place.append(tag);
       place.classList.add("ffg-has-ammo-tag");
@@ -1269,14 +1536,14 @@ export default class SpecialAmmo {
     return data;
   }
 
-  /** A weapon's range some bands further off or nearer, within the ladder of its kind. */
+  /** A weapon's range some bands further off or nearer, within the ladder of its kind. A round never brings a ranged weapon under Short. */
   static _movedRange(data, steps) {
     const range = data.system?.range ?? {};
     const ship = data.type === "shipweapon";
     const bands = Object.values(ship ? CONFIG.FFG.vehicle_ranges : CONFIG.FFG.ranges).map((band) => band.value);
     const index = bands.indexOf(range.adjusted || range.value);
     if (index < 0) return range;
-    const band = bands[Math.min(Math.max(index + steps, 0), bands.length - 1)];
+    const band = bands[Math.min(Math.max(index + steps, ship ? 0 : Math.min(index, 1)), bands.length - 1)];
     return { ...range, adjusted: band, label: `SWFFG.${ship ? "VehicleRange" : "WeaponRange"}${band.charAt(0).toUpperCase()}${band.slice(1)}` };
   }
 

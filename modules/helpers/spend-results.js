@@ -587,6 +587,8 @@ export default class SpendResults {
     const automation = option?.automation;
     // once per encounter (helpers/two-weapon.js)
     if (automation?.type === "gunsBlazingImproved") return TwoWeapon.gunsBlazingImprovedBlocked(this.rollerActor(message));
+    // an extra hit fires a round, which has to be there (integrations/special-ammo.js)
+    if (automation?.type === "quality" && ["autofire", "linked"].includes(automation.quality)) return SpecialAmmo.extraRoundProblem(this.roll(message), automation.weapon);
     // a vehicle the attack does not damage cannot be Sundered (helpers/sunder.js). With several targets the option
     // stays open while any of them can be; Sunder.strike refuses the one that cannot, uncharged
     if (automation?.type === "quality" && automation.quality === "sunder") {
@@ -882,7 +884,7 @@ export default class SpendResults {
     // the story's to tell: nothing was written but the price
     if (!option.automation) return { type: "none" };
     if (option.automation.type === "quality") {
-      if (["autofire", "linked"].includes(option.automation.quality)) return { type: "none", extraHits: result?.extraHits ?? 0, secondHits: result?.secondHits ?? 0 };
+      if (["autofire", "linked"].includes(option.automation.quality)) return { type: "none", extraHits: result?.extraHits ?? 0, secondHits: result?.secondHits ?? 0, ...(result?.rounds ? { rounds: result.rounds } : {}) };
       return null;
     }
     // these come back empty-handed when there was nothing to automate
@@ -957,6 +959,8 @@ export default class SpendResults {
 
   /** Reverse what a spend did. @returns {Promise<boolean>} false when it has been used up or changed since */
   static async _revert(undo) {
+    // the round an extra hit fired
+    if (undo.rounds) await SpecialAmmo.returnRound(undo.rounds);
     if (undo.type === "none") return true;
     if (undo.type === "passed") return (await PassedDice.takeBack(undo.id)) > 0;
     if (undo.type === "pending") {

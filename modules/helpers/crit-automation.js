@@ -776,7 +776,8 @@ async function freeAttack(sourceMessageId) {
   const live = async (uuid) => (uuid ? await fromUuid(uuid).catch(() => null) : null);
   const weapon = await live(weaponUuid);
   // an empty weapon cannot fire the free attack either
-  const empty = weapon ? SpecialAmmo.problem(weapon) : null;
+  const other = await live(secondUuid);
+  const empty = (weapon ? SpecialAmmo.problem(weapon) : null) ?? (other ? SpecialAmmo.problem(other) : null);
   if (empty) {
     ui.notifications.warn(empty);
     return false;
@@ -787,7 +788,7 @@ async function freeAttack(sourceMessageId) {
       if (ammo) attack.specialAmmo = ammo;
       else delete attack.specialAmmo;
     }
-    const second = await live(secondUuid);
+    const second = other;
     if (second) {
       // a copy: the pair is shared with the original roll
       attack.twoWeapon = { ...original.twoWeapon };
@@ -796,6 +797,9 @@ async function freeAttack(sourceMessageId) {
       else delete attack.twoWeapon.specialAmmo;
     }
   }
+  // it fires a round of each weapon's Limited Ammo or Enable Ammo as well
+  await SpecialAmmo.takeRound(weapon);
+  await SpecialAmmo.takeRound(other);
   await attack.toMessage(
     // against the same target, with the same Auto-fire, Called Shot and talents (dice/reroll.js)
     { user: game.user.id, speaker: source.speaker, flavor: source.flavor ? `${source.flavor} (${tag})` : tag, flags: { starwarsffg: carriedFlags(source) } },

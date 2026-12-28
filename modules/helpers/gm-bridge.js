@@ -18,7 +18,6 @@
 import { destroyShip, killMinion } from "./minions.js";
 import { applyNextCheckLocal, applyStatusLocal, removeStatusLocal } from "./status-effects.js";
 import { chargeActionStrain } from "./crit-automation.js";
-import WeaponAmmo from "./weapon-ammo.js";
 import CheckOutcome from "../dice/check-outcome.js";
 
 const FFG_SOCKET = "system.starwarsffg";
@@ -61,7 +60,10 @@ async function spendRollCosts(actor, op) {
   const ids = [...(op.onceEffects ? onceEffectIds(actor) : []), ...(op.forcePowerEffects ? forcePowerEffectIds(actor) : [])];
   if (ids.length) await actor.deleteEmbeddedDocuments("ActiveEffect", ids);
   const item = op.ammoItemId ? actor.items.get(op.ammoItemId) : null;
-  if (item) await WeaponAmmo.spend(item);
+  if (item) {
+    const { default: SpecialAmmo } = await import("../integrations/special-ammo.js");
+    if (SpecialAmmo.countsShots(item)) await SpecialAmmo.spendRound(item);
+  }
 }
 const APPLY_EVENT = "ffgApplyToTarget";
 

@@ -491,7 +491,12 @@ export default class WeaponQualities {
     const summary = (suffix = "Summary") => game.i18n.format(`SWFFG.Spend.Quality.${key}.${suffix}`, data);
 
     // an extra hit of the weapon that has the quality (two-weapon attacks count the second weapon's apart)
-    if (key === "autofire" || key === "linked") return context.weapon === "second" ? { summary: summary(), secondHits: 1 } : { summary: summary(), extraHits: 1 };
+    // and fires one more round (integrations/special-ammo.js, table ruling)
+    if (key === "autofire" || key === "linked") {
+      const rounds = (await game.ffg?.SpecialAmmo?.extraRound(message.rolls.find((r) => r?.ffg), context.weapon)) ?? null;
+      const text = rounds ? `${summary()} ${game.i18n.format("SWFFG.SpecialAmmo.Rounds.Extra", { weapon: rounds.name })}` : summary();
+      return { summary: text, rounds, ...(context.weapon === "second" ? { secondHits: 1 } : { extraHits: 1 }) };
+    }
     // Blast's damage is dealt from the card's Apply Blast button (helpers/blast.js)
     if (key === "blast") return { summary: summary(context.hit ? "Summary" : "SummaryMiss") };
     if (key === "guided") {

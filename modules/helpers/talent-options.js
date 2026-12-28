@@ -582,12 +582,6 @@ export default class TalentOptions {
       .filter(Boolean);
   }
 
-  /** For a pool sent to a player: what to put in the message. */
-  static sendable(app) {
-    const list = this.chosen(app);
-    return list.length ? JSON.parse(JSON.stringify(list)) : null;
-  }
-
   /** On the receiving side of a sent pool. */
   static fromSent(list) {
     return Array.isArray(list) && list.length ? list.filter((entry) => entry && typeof entry === "object" && entry.talent) : null;

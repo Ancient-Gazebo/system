@@ -107,7 +107,7 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
     /**
      * For a tool that opens the dialog and needs the result back (the Improvised Detonation builder):
      * extra `flags.starwarsffg` keys for the rolled message, and a callback given that message once it
-     * exists. Neither applies to a pool sent to another player instead of rolled.
+     * exists.
      */
     this.messageFlags = rollOptions?.messageFlags ?? null;
     this.onRolled = rollOptions?.onRolled ?? null;
@@ -365,8 +365,6 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
 
   /** @override */
   async _prepareContext(_options) {
-    //get all possible sounds
-    let sounds = [];
     const diceSymbols = {
       advantage: await foundry.applications.ux.TextEditor.implementation.enrichHTML("[AD]"),
       success: await foundry.applications.ux.TextEditor.implementation.enrichHTML("[SU]"),
@@ -378,47 +376,6 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       light: await foundry.applications.ux.TextEditor.implementation.enrichHTML("[LI]"),
       dark: await foundry.applications.ux.TextEditor.implementation.enrichHTML("[DA]"),
     };
-
-    let canUserAddAudio = await game.settings.get("starwarsffg", "allowUsersAddRollAudio");
-
-    if (game.user.isGM) {
-      game.playlists.contents.forEach((playlist) => {
-        playlist.sounds.forEach((sound) => {
-          let selected = false;
-          const s = this.roll?.sound ?? this.roll?.item?.flags?.starwarsffg?.ffgsound;
-          if (s === sound.path) {
-            selected = true;
-          }
-          sounds.push({ name: sound.name, path: sound.path, selected });
-        });
-      });
-    } else if (canUserAddAudio) {
-      const playlistId = await game.settings.get("starwarsffg", "allowUsersAddRollAudioPlaylist");
-      const playlist = await game.playlists.get(playlistId);
-
-      if (playlist) {
-        playlist.sounds.forEach((sound) => {
-          let selected = false;
-          const s = this.roll?.sound ?? this.roll?.item?.flags?.starwarsffg?.ffgsound;
-          if (s === sound.path) {
-            selected = true;
-          }
-          sounds.push({ name: sound.name, path: sound.path, selected });
-        });
-      } else {
-        CONFIG.logger.warn(`Playlist for players does not exist, disabling audio`);
-        canUserAddAudio = false;
-      }
-    }
-
-    let users = [{ name: "Send To All", id: "all" }];
-    if (game.user.isGM) {
-      game.users.contents.forEach((user) => {
-        if (user.visible && user.id !== game.user.id) {
-          users.push({ name: user.name, id: user.id });
-        }
-      });
-    }
 
     const enableForceDie = game.settings.get("starwarsffg", "enableForceDie");
     const labels = {
@@ -433,11 +390,6 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
     }
 
     return {
-      sounds,
-      isGM: game.user.isGM,
-      canUserAddAudio,
-      flavor: this.roll.flavor,
-      users,
       enableForceDie,
       labels,
       diceSymbols,
@@ -545,13 +497,12 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       if (SpecialAmmo.refuseRoll(this)) return;
       this._rolling = true;
       try {
-        // a weapon still cooling down or not set up asks whether to go on (helpers/weapon-timing.js); a sent pool asks its roller
-        if (!html.find(".user-selection")?.[0]?.value && !(await WeaponTiming.ready(this))) return;
+        // a weapon still cooling down or not set up asks whether to go on (helpers/weapon-timing.js)
+        if (!(await WeaponTiming.ready(this))) return;
         // the maneuvers taken there may have left no room for the aims
         if (!AimManeuver.ready(this)) return;
-        // the targets' Dodge and the like, asked for each attack; a pool sent to players asks when one of them rolls it
-        const sentTo = html.find(".user-selection")?.[0]?.value;
-        if (!sentTo && !(await DefensePrompt.before(this))) return;
+        // the targets' Dodge and the like, asked for each attack
+        if (!(await DefensePrompt.before(this))) return;
         await performRoll();
       } finally {
         this._rolling = false;
@@ -576,9 +527,6 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       // Dice passed on to the next character are laid over it once they are claimed, further down.
       let rollPool = this._effectivePool({ passed: false });
       const mostBoosts = BoostCap.most(this);
-      // what goes to a player the pool is sent to: their own dialog lays the roller's Flyn's Echo (and
-      // passed-on dice) over it
-      const sendablePool = this._effectivePool({ echo: false, passed: false });
       // Forward roll diagnostics to the GM machine (and log locally) so the table
       // can audit what each player's client computed -- on every roll. The
       // adversary pool is only meaningful when an Adversary is targeted (ranks > 0).
@@ -599,35 +547,6 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
         basePool: RollBuilderFFG._poolSummary(this.dicePool),
         adversaryPool,
       });
-      // if sound was not passed search for sound dropdown value
-      if (!this.roll.sound) {
-        const sound = html.find(".sound-selection")?.[0]?.value;
-        if (sound) {
-          this.roll.sound = sound;
-          // Remember the sound on the item being rolled (synthetic skill items have no id). This used
-          // to rebuild the item from its cached uuid flag with a destructuring that only fitted a
-          // token actor's six-part uuid: an ordinary "Actor.<id>.Item.<id>" threw on it, so picking a
-          // sound for any weapon rolled before (the flag is set by the first roll) aborted the roll
-          // itself. Without the flag it wrote the sound onto the ACTOR instead of the item.
-          if (this?.roll?.item?.id && this.roll.item.uuid) {
-            try {
-              const soundItem = await fromUuid(this.roll.item.uuid);
-              if (soundItem?.isOwner && soundItem.getFlag("starwarsffg", "ffgsound") !== sound) {
-                await soundItem.update({ "flags.starwarsffg.ffgsound": sound });
-              }
-            } catch (err) {
-              CONFIG.logger.warn("Could not remember the roll sound on the item", err);
-            }
-          }
-        }
-      }
-
-      if (!this.roll.flavor) {
-        const flavor = html.find(".flavor-text")?.[0]?.value;
-        if (flavor) {
-          this.roll.flavor = flavor;
-        }
-      }
 
       // validate that required data is present
       if (this.roll.item?.uuid && this.roll.item.flags?.starwarsffg?.uuid !== this.roll.item.uuid) {
@@ -638,59 +557,6 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
         // a player rolling a pool sent for someone else's weapon cannot write to it
         if (tmp_item?.isOwner) await tmp_item.setFlag("starwarsffg", "uuid", this.roll.item.uuid);
       }
-
-      // A pool sent to another player is rolled by them: nothing is spent until they roll it (one-time
-      // statuses, At the Brink's strain, ammo), or the attack would pay for all of it twice.
-      const sentToPlayer = html.find(".user-selection")?.[0]?.value;
-      if (sentToPlayer) {
-        let container = $(`<div class='dice-pool'></div>`)[0];
-        sendablePool.renderAdvancedPreview(container);
-
-        const messageText = `<div>
-          <div>${game.i18n.localize("SWFFG.SentDicePoolRollHint")}</div>
-          ${$(container).html()}
-          <button class="ffg-pool-to-player">${game.i18n.localize("SWFFG.SentDicePoolRoll")}</button>
-        </div>`;
-
-        let chatOptions = {
-          user: game.user.id,
-          content: messageText,
-          flags: {
-            starwarsffg: {
-              roll: this._sendableRoll(),
-              // a plain copy: the message's flags keep only plain objects, and stored the pool itself as {}
-              dicePool: JSON.parse(JSON.stringify(sendablePool)),
-              description: this.description,
-              attackBoosts: AttackBoosts.normalize(this._attackBoosts),
-              twoWeapon: TwoWeapon.sendable(this),
-              // Sorry About the Mess as decided here (the targets, or Shoot First ticked in this dialog)
-              critReduction: FirstStrike.forRoll(this),
-              // Anything Can Kill (Improved): the die is in the pool, so the tick box comes along ticked
-              improvisedAck: Boolean(this._improvisedAck),
-              // the talent options ticked here: their dice are in the pool, their strain is charged at the roll
-              talentOptions: TalentOptions.sendable(this),
-              // and so are the aims
-              aim: AimManeuver.sendable(this),
-              boostOver: BoostCap.sendable(this),
-            },
-          },
-        };
-
-        if (sentToPlayer !== "all") {
-          chatOptions.whisper = [sentToPlayer];
-        }
-
-        try {
-          await ChatMessage.create(chatOptions);
-        } catch (error) {
-          CONFIG.logger.error("Could not send the dice pool", error);
-          ui.notifications.error(game.i18n.localize("SWFFG.SentDicePoolFailed"));
-          return;
-        }
-        await this.close();
-        return;
-      }
-
 
       // Doomed To Fail on this check, read before the one-time statuses are used up (helpers/talent-mystic.js)
       const mystic = TalentMystic.beforeRoll(this);
@@ -915,60 +781,13 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       await this.close();
       return roll;
     };
-
-    html.find(".extend-button").on("click", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-
-      $(event.currentTarget).toggleClass("minimize");
-
-      const selector = $(event.currentTarget).next();
-      $(selector).toggleClass("hide");
-      $(selector).toggleClass("maximize");
-
-      if (!$(event.currentTarget).hasClass("minimize")) {
-        $(selector).val("");
-      }
-    });
-  }
-
-  /**
-   * The roll as a chat message can store it, for a pool sent to another player.
-   *
-   * `this.roll.data` is usually the actor sheet's whole render context (the sheet's options, documents,
-   * the window), which a ChatMessage cannot hold: creating the message threw "Cannot assign to read only
-   * property 'window'", so a sheet roll sent to a player never reached the chat. Only references are sent;
-   * {@link openSentPool} looks the actor, token and item up again on the receiving client.
-   * @returns {object}
-   */
-  _sendableRoll() {
-    const data = this.roll.data ?? {};
-    const actor = data.document instanceof Actor ? data.document : null;
-    const token = data.token?.uuid ? data.token : null;
-    const item = this.roll.item;
-    const itemUuid = item?.documentName === "Item" && item.uuid ? item.uuid : null;
-    // a synthetic item (a skill check's {name, type}, a crew card) is sent as it is
-    let plainItem = null;
-    if (!itemUuid && item) {
-      try {
-        plainItem = JSON.parse(JSON.stringify(item));
-      } catch (error) {
-        plainItem = { name: item.name, type: item.type };
-      }
-    }
-    return {
-      actorUuid: actor?.uuid ?? null,
-      tokenUuid: token?.uuid ?? null,
-      itemUuid,
-      item: plainItem,
-      skillName: this.roll.skillName ?? null,
-      flavor: this.roll.flavor ?? null,
-      sound: this.roll.sound ?? null,
-    };
   }
 
   /**
    * Open the roll dialog for a pool another user sent to this one (the chat card's button).
+   *
+   * The dialog no longer sends pools (removed in 6.0.29). This
+   * stays so the cards already in a world's chat log can still be rolled.
    * @param {object} flags  the message's `flags.starwarsffg`
    */
   static async openSentPool(flags) {
@@ -1190,7 +1009,7 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
    * difficulty upgraded once per Adversary rank, leaving the base pool untouched so
    * the two modes can be toggled back and forth freely.
    */
-  _effectivePool({ echo = true, passed = true } = {}) {
+  _effectivePool({ passed = true } = {}) {
     this._readAttackMinimum();
     const ranks = this._appliedAdversaryRanks();
     const adversaryActive = this._adversaryMode && ranks > 0 && this._hasDifficultyDice();
@@ -1200,13 +1019,13 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       pool.upgradeDifficulty(ranks);
     }
     // the rules crafted items and droids carry: first checks, no skill ranks, a weapon's situations (helpers/item-rules.js)
-    if (echo) pool = ItemRules.layer(this, pool);
+    pool = ItemRules.layer(this, pool);
     // Gadencian Training's light pip, and the boosts against a Blank (helpers/pc-abilities.js)
-    if (echo) pool = PcAbilities.forceLayer(this, pool);
+    pool = PcAbilities.forceLayer(this, pool);
     // Flyn's Echo: a check with Force dice gets the roller's waiting pips, on a copy (helpers/flyns-echo.js)
-    if (echo) pool = FlynsEcho.layer(this, pool);
+    pool = FlynsEcho.layer(this, pool);
     // pips and symbols Force powers and talents bring to a check with Force dice (helpers/force-effects.js)
-    if (echo) pool = ForceEffects.layer(this, pool);
+    pool = ForceEffects.layer(this, pool);
     // dice passed on to the next character to roll, out of combat (helpers/passed-dice.js)
     if (passed) pool = PassedDice.layer(this, pool);
     // the attack's one difficulty die, once everything that could lower the difficulty is in, on a copy

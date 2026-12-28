@@ -13,7 +13,7 @@
  *
  * Like the attack's minimum difficulty, the limit is laid over the finished pool (RollBuilderFFG#_effectivePool, always
  * last), never into the pool being edited: the box keeps what was put in, and trading boosts away (Trigger Discipline)
- * still works on all of them. A pool sent to a player carries what may go over (`sendable`).
+ * still works on all of them. A pool sent to a player carries what may go over (`boostOver`).
  */
 import TalentUses from "./talent-uses.js";
 import AimManeuver from "./aim-maneuver.js";
@@ -119,10 +119,6 @@ export default class BoostCap {
   static capPool(pool, actor, skill) {
     if (this.enabled && nat(pool.boost) > BOOST_CAP) pool.boost = Math.min(nat(pool.boost), BOOST_CAP + this.fromMarkers(actor, skill));
     return pool;
-  }
-
-  static sendable(app) {
-    return this.enabled ? this.over(app) : 0;
   }
 
   /** The line under the pool that says dice were left out, with the tick box that puts them back. */

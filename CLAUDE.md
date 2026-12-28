@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `6.0.28`, compatibility minimum 14 /
+(`system.json`: id `starwarsffg`, version `6.0.29`, compatibility minimum 14 /
 verified `"14.371"` — **V14 only**; V13 support was dropped in 5.0.27). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -574,7 +574,7 @@ npx eslint modules
 - **A ChatMessage's flags keep only plain data.** A class instance in them (a `DicePoolFFG`) is stored
   as `{}`, and a sheet's render context (what the roll dialog gets as `roll.data`) makes creating the
   message throw ("Cannot assign to read only property 'window'"). Store a JSON copy, and references
-  (uuids) for documents - see `RollBuilderFFG#_sendableRoll` / `openSentPool`.
+  (uuids) for documents. (The roll dialog's own pool sending went in 6.0.29; `openSentPool` only serves old cards.)
 - **The V2 render pipeline assigns `innerHTML`, which never runs inline
   `<script>` in a template.** Several dialogs used to wire themselves that way;
   wire listeners in JS (or call `executeInlineScripts`) instead.

@@ -246,14 +246,6 @@ export default class AimManeuver {
     if (aims) TalentCombat.addAims(app, this.payer(app), aims);
   }
 
-  /** For a pool sent to a player: what to put in the message. */
-  static sendable(app) {
-    const state = app?._aim;
-    const shot = app?._calledShot;
-    if (!state || (!state.count && !shot?.value)) return null;
-    return JSON.parse(JSON.stringify({ count: state.count, held: state.held, pay: state.pay, shot: shot?.value ? shot : null }));
-  }
-
   /** On the receiving side of a sent pool. */
   static receive(app, sent) {
     if (!sent || typeof sent !== "object") return;

@@ -5,9 +5,8 @@
  * player gets a prompt and rolls it through the ordinary roll dialog, with their own character's
  * ranks, characteristic and modifiers. Nothing is rolled on the GM's side.
  *
- * This is the complement of the roll dialog's "send pool to player" option, which ships a finished
- * pool built from whatever actor the GM had open. A request ships the QUESTION instead, so the same
- * request can go to four players and produce four different, correct pools.
+ * A request ships the QUESTION, not a finished pool, so the same request can go to four players and
+ * produce four different, correct pools. (The roll dialog could send a finished pool until 6.0.29.)
  *
  * Transport is a whispered chat card rather than a bare socket message: the card carries the
  * request in its flags, so it survives a reload and can be answered later, and the pop-up is just a

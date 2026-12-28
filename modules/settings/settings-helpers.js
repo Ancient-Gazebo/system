@@ -428,34 +428,6 @@ export default class SettingsHelpers {
 
   // Initialize System Settings after the Ready Hook
   static readyLevelSetting() {
-    // Allow Users to Roll Audio
-    game.settings.register("starwarsffg", "allowUsersAddRollAudio", {
-      name: game.i18n.localize("SWFFG.EnableRollAudio"),
-      hint: game.i18n.localize("SWFFG.EnableRollAudioHint"),
-      scope: "world",
-      default: false,
-      config: true,
-      type: Boolean,
-    });
-
-    // generate a list of playlists
-    const playlists = {};
-    playlists["None"] = "";
-    game.playlists.contents.forEach((playlist, index) => {
-      playlists[playlist.id] = `${index}-${playlist.name}`;
-    });
-
-    // Playlist users can user for audio
-    game.settings.register("starwarsffg", "allowUsersAddRollAudioPlaylist", {
-      name: game.i18n.localize("SWFFG.EnableRollAudioPlaylist"),
-      hint: game.i18n.localize("SWFFG.EnableRollAudioPlaylistHint"),
-      scope: "world",
-      default: "None",
-      config: true,
-      type: String,
-      choices: playlists,
-    });
-
     // Automatically apply "remove setback" modifiers when rolling
     game.settings.register("starwarsffg", "ApplyRemoveSetbackMods", {
       name: game.i18n.localize(

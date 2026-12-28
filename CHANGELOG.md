@@ -32,6 +32,14 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.29`
+* **Roll dialog**
+  * Fixed Results is back above the dice, where it was before 6.0.24.
+  * The Options section is gone: roll sound, flavor text and sending the pool to a player. A Roll Request still asks a
+    player for a skill check with their own character. Pools already sent can still be rolled from their chat cards. Sounds
+    remembered on weapons no longer play.
+  * The two settings for players' roll audio went with it.
+
 `6.0.28`
 * **Integrated Holsters**
   * A drawn (equipped) weapon counts toward encumbrance again until it is put back. It keeps its holster, and its row says where it was drawn from.

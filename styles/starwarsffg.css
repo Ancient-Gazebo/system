@@ -1079,13 +1079,6 @@ img {
 .starwarsffg .dice-pool-dialog .pool-additional-container .pool-additional input[type=button] {
   margin: 0 3px;
 }
-.starwarsffg .dice-pool-dialog .pool-roll-options {
-  margin-top: 10px;
-}
-.starwarsffg .dice-pool-dialog .pool-roll-options select, .starwarsffg .dice-pool-dialog .pool-roll-options input {
-  margin-top: 1px;
-  margin-right: 1px;
-}
 .starwarsffg .dice-pool-dialog .roll-button {
   margin-top: 15px;
 }
@@ -1093,15 +1086,6 @@ img {
   width: 300px;
   margin-left: auto;
   margin-right: auto;
-}
-.starwarsffg .dice-pool-dialog .hide {
-  display: none;
-}
-.starwarsffg .dice-pool-dialog .minimize {
-  max-width: 20%;
-}
-.starwarsffg .dice-pool-dialog .maximize {
-  width: 100%;
 }
 .starwarsffg .ffgDiceArray {
   display: flex;

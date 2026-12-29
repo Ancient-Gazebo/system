@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `6.0.35`, compatibility minimum 14 /
+(`system.json`: id `starwarsffg`, version `6.0.36`, compatibility minimum 14 /
 verified `"14.371"` — **V14 only**; V13 support was dropped in 5.0.27). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -389,6 +389,9 @@ on purpose — they are not build output to be regenerated.
     old Items directory copy by `versionKey` (the name without its "(Respec...)" tail) and by which of the two the careers list;
     `replaceCopies` swaps them, sheets are left alone (`awaitsCareers`: specializations imported without Careers, not swapped yet). `Library` works out where new entries go: the folder most of that
     compendium's copies are in, with their default permission),
+    A species' abilities (6.0.36) are the field "abilities", taken along with "choices", the wording of its `speciesChoices` (an option is found by its
+    ability's NAME); `syncGrantedAbilities` then rewords the ability items they became on the character. A journal page sent without its id is a new
+    page: `ImportHelpers.matchJournalPages`.
     `helpers/career-powers.js` (Career Powers, reSpec rules with table rulings: Force careers / specializations list
     powers in tables by NAME (`nameKey` drops "(Respec)" and punctuation), overridden per item by
     `flags.starwarsffg.careerPowers`. A createItem hook puts a free pick (`careerPowerPick`) on the owned career, and on a

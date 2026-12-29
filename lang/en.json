@@ -740,6 +740,7 @@
   "SWFFG.ImportReview.Change.Stats": "Stats",
   "SWFFG.ImportReview.Field.Name": "Name",
   "SWFFG.ImportReview.Field.Description": "Description",
+  "SWFFG.ImportReview.Field.Abilities": "Abilities",
   "SWFFG.ImportReview.Field.Activation": "Activation",
   "SWFFG.ImportReview.Field.Ranked": "Ranked",
   "SWFFG.ImportReview.Field.ForceTalent": "Force talent",

@@ -32,6 +32,14 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.36`
+* Fixes to the OggDude importer:
+  * An import with Skills ticked, over compendiums that were already there, gave every skill description one more page with the same text. The page is
+    now updated, and the next import with Skills ticked removes the extra ones. Pages you added under other names are kept.
+  * A description that starts on the same line as its heading (Burst Transmitter, the Model 57 "Homesteader") lost its first paragraph.
+  * **Review Updates compares a species' abilities.** Copies in the Items directory and on characters kept the old names and texts, and nothing said so.
+    On a character, the abilities the species gave are updated with it; one renamed or rewritten on the sheet is left alone.
+
 `6.0.35`
 * **Use as Weapon** (an item sheet's ⋮ menu) is there for any gear marked Can Be Used As Ammo, not only for gear that was a weapon before. Crafted
   darts, arrows and bullets are made as gear, which has no damage or Critical Rating of its own to give the weapon firing it.

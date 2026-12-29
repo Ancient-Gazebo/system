@@ -79,7 +79,7 @@ const QUALITIES = field("qualities", "system.itemmodifier", "qualities");
 
 /**
  * The fields compared per item type. Never compared: quantity, equipped / carried state, installed
- * attachments, ammunition, purchased boxes, images and every flag.
+ * attachments, ammunition, purchased boxes, images and every flag (but the wording of a species' choices).
  */
 const TYPE_FIELDS = {
   talent: [
@@ -110,7 +110,12 @@ const TYPE_FIELDS = {
   itemattachment: [NAME, DESCRIPTION, field("attachmentType", "system.type", "str"), ...BASIC, HARDPOINTS, QUALITIES, MODIFIERS],
   itemmodifier: [NAME, DESCRIPTION, field("modifierType", "system.type", "str"), field("rank", "system.rank", "num"), MODIFIERS],
   career: [NAME, DESCRIPTION, field("careerSkills", "system.careerSkills", "json")],
-  species: [NAME, DESCRIPTION],
+  species: [
+    NAME, DESCRIPTION,
+    { id: "abilities", path: "system.abilities", kind: "abilities", group: "wording" },
+    // the same abilities as the player's choices name them, and the subspecies' own: taken along with the abilities
+    { id: "choices", path: `flags.${SYSTEM}.speciesChoices`, kind: "speciesChoices", group: "wording", with: "abilities" },
+  ],
   background: [NAME, DESCRIPTION],
   motivation: [NAME, DESCRIPTION],
   obligation: [NAME, DESCRIPTION],
@@ -229,7 +234,76 @@ const NORM = {
     .filter((q) => namedQualities || isUniqueQuality(q))
     .map((q) => stable([NORM.str(q?.name), NORM.num(q?.system?.rank ?? q?.rank), NORM.text(q?.system?.description ?? q?.description), modifierList(q?.system?.attributes ?? q?.attributes)]))
     .sort()),
+  // by what they say: every import gives a species' abilities new keys
+  abilities: (map) => stable(abilityList(map).map((ability) => [NORM.str(ability.name), NORM.text(abilityText(ability))]).sort()),
+  speciesChoices: (list) => stable(choiceList(list).map((choice) => [choice.key, NORM.str(choice.name), choice.options.map((option) => [
+    NORM.str(option.name), abilityList(option.abilities).map((ability) => [NORM.str(ability.name), NORM.text(abilityText(ability))])])])),
 };
+
+/** The abilities of a species (a map) or of one of its options (a list). */
+const abilityList = (abilities) => Object.values(abilities ?? {}).filter((ability) => ability?.name);
+/** An ability's text: an option's abilities hold it bare. */
+const abilityText = (ability) => ability?.system?.description ?? ability?.description ?? "";
+const choiceList = (choices) => (Array.isArray(choices) ? choices : []).filter((choice) => choice?.key && Array.isArray(choice.options));
+
+/** Whether two species offer the same choices with as many options each, so that one's wording fits the other. */
+function sameChoices(mine, theirs) {
+  const shape = (list) => stable(choiceList(list).map((choice) => [choice.key, choice.options.map((option) => abilityList(option.abilities).length)]));
+  return shape(mine) === shape(theirs);
+}
+
+/**
+ * Which of a copy's abilities is which of the compendium's: those of one name, then those of one text, then what is left
+ * of both in order, as long as it is as many (a renamed ability whose text changed too).
+ * @param {Array<[string, object]>} mine
+ * @param {Array<[string, object]>} theirs
+ * @returns {{pairs: Array<{mine: [string, object], theirs: [string, object]}>, gone: Array<[string, object]>, added: Array<[string, object]>}}
+ */
+function pairAbilities(mine, theirs) {
+  const pairs = [];
+  let gone = [...mine];
+  let added = [...theirs];
+  const match = (read) => {
+    for (const entry of [...added]) {
+      const found = read(entry[1]) && gone.find(([, ability]) => read(ability) === read(entry[1]));
+      if (!found) continue;
+      pairs.push({ mine: found, theirs: entry });
+      gone = gone.filter((other) => other !== found);
+      added = added.filter((other) => other !== entry);
+    }
+  };
+  match((ability) => NORM.str(ability.name));
+  match((ability) => NORM.text(abilityText(ability)));
+  if (gone.length === added.length) {
+    pairs.push(...gone.map((entry, i) => ({ mine: entry, theirs: added[i] })));
+    gone = [];
+    added = [];
+  }
+  return { pairs, gone, added };
+}
+
+/** A species copy's choices in the compendium's wording: what an option gives and the answers already taken are kept. */
+function rewordChoices(mine, theirs, picks) {
+  const choices = foundry.utils.deepClone(mine);
+  const taken = {};
+  const abilities = [];
+  for (const choice of choiceList(choices)) {
+    const fresh = choiceList(theirs).find((other) => other.key === choice.key);
+    choice.name = fresh.name;
+    for (const [i, option] of choice.options.entries()) {
+      const name = fresh.options[i].name;
+      if (name !== option.name && picks?.[choice.key]?.option === option.name) taken[choice.key] = { option: name };
+      option.name = name;
+      for (const [n, ability] of abilityList(option.abilities).entries()) {
+        const other = abilityList(fresh.options[i].abilities)[n];
+        abilities.push({ from: { ...ability }, to: other });
+        ability.name = other.name;
+        ability.description = other.description;
+      }
+    }
+  }
+  return { choices, taken, abilities };
+}
 
 /**
  * Whether a stored modifier does anything. "attr*" modifiers work through the Active Effects named after
@@ -289,6 +363,10 @@ function lostModifiers(desc, type, copyData, sourceData) {
     if (desc.kind === "qualities") return (Array.isArray(raw) ? raw : Object.values(raw ?? {})).flatMap((quality) => modifierList(quality?.system?.attributes));
     return [];
   };
+  if (desc.kind === "abilities") {
+    const entries = (data) => Object.entries(rawValue(desc, type, data) ?? {}).filter(([, ability]) => ability?.name);
+    return pairAbilities(entries(copyData), entries(sourceData)).gone.map(([, ability]) => ability.name);
+  }
   const lost = missingFrom(read(copyData), read(sourceData)).map(modifierLabel);
   if (desc.kind !== "qualities") return lost;
   // a quality somebody added by hand (an attachment's own "Stun 2", which OggDude's data has as text) and names written
@@ -448,6 +526,8 @@ export function describe(type, data) {
   if (!fields || !data) return out;
   for (const desc of [...fields, ...boxDescriptors(type, data)]) {
     if (desc.box && !data.system?.[BOXES[type].field]?.[desc.box]) continue;
+    // copies from before 6.0.19 have no choices
+    if (desc.kind === "speciesChoices" && !choiceList(rawValue(desc, type, data)).length) continue;
     out.set(desc.id, { desc, norm: normalise(desc, type, rawValue(desc, type, data)) });
   }
   return out;
@@ -767,12 +847,14 @@ function compare(copyData, info) {
   for (const [id, current] of info.fields.entries()) {
     const mine = copy.get(id);
     if (!mine || mine.norm === current.norm) continue;
+    if (current.desc.kind === "speciesChoices" && !sameChoices(rawValue(current.desc, type, copyData), rawValue(current.desc, type, info.data))) continue;
     const outdated = (info.history[id] ?? []).includes(hashString(mine.norm));
     const entry = { id, group: current.desc.group, status: outdated ? "outdated" : "custom", internal: current.desc.internal };
     if (!outdated) {
       const lost = lostModifiers(current.desc, type, copyData, info.data);
       if (lost.length) entry.lost = lost;
     }
+    if (current.desc.with) entry.with = current.desc.with;
     if (current.desc.box) {
       entry.box = current.desc.box;
       entry.part = current.desc.part;
@@ -1275,7 +1357,7 @@ function qualityEffectPlan(oldQualities, newQualities) {
 
 /**
  * The update that gives a copy the compendium's version of some fields.
- * @returns {{update: object, removedKeys: Set<string>, rewrittenKeys: Set<string>, qualityPlan: ?object}}
+ * @returns {{update: object, removedKeys: Set<string>, rewrittenKeys: Set<string>, qualityPlan: ?object, granted: Array<{from: object, to: object}>}}
  */
 function buildUpdate(item, info, fieldIds) {
   const type = item.type;
@@ -1285,6 +1367,7 @@ function buildUpdate(item, info, fieldIds) {
   const removedKeys = new Set();
   const rewrittenKeys = new Set();
   let qualityPlan = null;
+  const granted = [];
   const boxes = BOXES[type];
   for (const id of fieldIds) {
     const desc = info.fields.get(id)?.desc;
@@ -1318,6 +1401,24 @@ function buildUpdate(item, info, fieldIds) {
       writeModifiers(branch(update, ["system"]), copy.system?.attributes, fresh.system?.attributes, removedKeys, rewrittenKeys);
     } else if (desc.path === "name") {
       update.name = fresh.name;
+    } else if (desc.kind === "abilities") {
+      const entries = (data) => Object.entries(data.system?.abilities ?? {}).filter(([, ability]) => ability?.name);
+      const { pairs, gone, added } = pairAbilities(entries(copy), entries(fresh));
+      const target = branch(update, ["system", "abilities"]);
+      // under the copy's own key, with whatever modifiers it was given there
+      for (const { mine: [key, ability], theirs: [, other] } of pairs) {
+        target[key] = { name: other.name, system: { description: abilityText(other) } };
+        granted.push({ from: ability, to: other });
+      }
+      for (const [key, ability] of added) target[key] = foundry.utils.deepClone(ability);
+      for (const [key] of gone) markDeleted(target, key);
+    } else if (desc.kind === "speciesChoices") {
+      const flags = copy.flags[SYSTEM];
+      const { choices, taken, abilities } = rewordChoices(flags.speciesChoices, fresh.flags[SYSTEM].speciesChoices, flags.speciesPicks);
+      const target = branch(update, ["flags", SYSTEM]);
+      target.speciesChoices = choices;
+      if (Object.keys(taken).length) target.speciesPicks = taken;
+      granted.push(...abilities);
     } else {
       let value = foundry.utils.deepClone(foundry.utils.getProperty(fresh, desc.path));
       const stored = foundry.utils.getProperty(copy, desc.path);
@@ -1335,7 +1436,27 @@ function buildUpdate(item, info, fieldIds) {
       branch(update, keys)[last] = value;
     }
   }
-  return { update, removedKeys, rewrittenKeys, qualityPlan };
+  return { update, removedKeys, rewrittenKeys, qualityPlan, granted };
+}
+
+/**
+ * A species' abilities became ability items as it landed on the character: give those the new wording too, but a name or
+ * a text changed on the sheet is kept.
+ */
+async function syncGrantedAbilities(species, granted) {
+  const updates = new Map();
+  for (const { from, to } of granted) {
+    const items = species.actor.items.filter((item) => item.type === "ability" && item.name === from.name
+      && [species.id, true].includes(item.flags?.[SYSTEM]?.fromSpecies));
+    for (const item of items) {
+      const update = { _id: item.id };
+      if (to.name !== from.name) update.name = to.name;
+      const text = NORM.text(item._source.system?.description);
+      if (text === NORM.text(abilityText(from)) && text !== NORM.text(abilityText(to))) update["system.description"] = abilityText(to);
+      if (Object.keys(update).length > 1) updates.set(item.id, update);
+    }
+  }
+  if (updates.size) await species.actor.updateEmbeddedDocuments("Item", [...updates.values()], { ffgCopySync: true });
 }
 
 /**
@@ -1463,6 +1584,7 @@ export async function applyCopyUpdates(requests, { onProgress } = {}) {
       try {
         if (!item) throw new Error("gone after the update");
         await syncEffects(item, job.removedKeys, job.qualityPlan, job.info.doc, job.rewrittenKeys);
+        if (actor && job.granted.length) await syncGrantedAbilities(item, job.granted);
         if (item.type === "specialization") anyTree = true;
         // Verify: every field asked for now matches the compendium, and no modifier lacks its effect.
         const after = compare(item.toObject(), job.info);

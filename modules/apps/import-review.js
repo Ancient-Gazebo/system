@@ -334,17 +334,19 @@ export default class ImportReview extends ApplicationV2 {
 
   /**
    * What can be picked on a row: one choice per field, except that a tree box's text, connections
-   * and modifiers go together (a box that now holds another talent takes all of them or none).
+   * and modifiers go together (a box that now holds another talent takes all of them or none), and
+   * so do a species' abilities and the choices that name them.
    * `custom` marks a field that was changed on the copy.
    */
   _choices(kind, row) {
     const choices = new Map();
+    const keyOf = (entry) => (entry.box ? `box:${entry.box}` : entry.with ?? entry.id);
     const add = (entry, custom) => {
-      const key = entry.box ? `box:${entry.box}` : entry.id;
+      const key = keyOf(entry);
       if (!choices.has(key)) {
         const label = entry.box
           ? escapeHTML(entry.boxName ?? entry.box)
-          : (entry.id === "name" && row.rename ? `${loc(GROUP_LABEL.name)}: ${escapeHTML(row.rename)}` : this._fieldLabel(entry));
+          : (entry.id === "name" && row.rename ? `${loc(GROUP_LABEL.name)}: ${escapeHTML(row.rename)}` : this._fieldLabel({ ...entry, id: key }));
         choices.set(key, { key, label, group: entry.group, ids: [], parts: [], custom });
       }
       const choice = choices.get(key);
@@ -357,7 +359,7 @@ export default class ImportReview extends ApplicationV2 {
     };
     if (kind === "updates") {
       for (const entry of row.outdated) add(entry, false);
-      for (const entry of row.custom) add(entry, !choices.has(entry.box ? `box:${entry.box}` : entry.id));
+      for (const entry of row.custom) add(entry, !choices.has(keyOf(entry)));
     } else {
       for (const entry of row.custom) add(entry, false);
     }

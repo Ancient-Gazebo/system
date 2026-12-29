@@ -63,7 +63,8 @@ for (const type of ["rival", "nemesis", "minion"]) {
     await press('[data-npc="create"]');
     const actor = t.track(await until(() => game.actors.find((entry) => !known.has(entry.id)), "the NPC", 8000));
     await sleep(500);
-    t.equal([actor.type, actor.system.characteristics.Brawn.value, actor.system.characteristics.Cunning.value], [type, characteristics.Brawn, characteristics.Cunning], "type, Brawn, Cunning");
+    const stored = actor._source.system.characteristics; // without its gear's: a rolled Personal Exosuit adds a Brawn
+    t.equal([actor.type, stored.Brawn.value, stored.Cunning.value], [type, characteristics.Brawn, characteristics.Cunning], "type, Brawn, Cunning");
     t.ok(actor.items.some((item) => item.type === "weapon"), "it has no weapon");
     if (type !== "minion") t.equal(actor.system.stats.wounds.max, wounds, "wounds");
     NpcGenerator._savedState = null;

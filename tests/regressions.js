@@ -1326,3 +1326,53 @@ test("weapons: a Critical modifier on the weapon itself counts", async (t) => {
   const weapon = await t.owned(actor, "weapon", { system: { crit: { value: 4 }, attributes: STAT("critical", -1) } });
   t.equal(weapon.system.crit.adjusted, 3, "rating");
 });
+
+test("importer: text on the heading's own line is kept", async (t) => {
+  const { default: ImportHelpers } = await load("importer/import-helpers.js");
+  for (const [text, expected] of [
+    ["[H3]Burst Transmitter[h3]These powerful\nMore", "These powerful<br>More"],
+    ["[H3]Name[h3]\n\nText", "Text"],
+    ["[H4]Maintainer[h4][P]\n[B]At a Glance[b]", "[B]At a Glance[b]"],
+    ["[H3]Unclosed\nText", "Text"],
+    ["[H3]Torpedo Launcher[h3]", ""],
+    ["No heading\nText", "No heading\nText"],
+  ]) t.equal(ImportHelpers.cleanDescription(text), expected, text);
+});
+
+test("importer: a skill's page is updated, not added again", async (t) => {
+  const { default: ImportHelpers } = await load("importer/import-helpers.js");
+  const page = (name, content) => ({ name, type: "text", text: { content, format: 1 } });
+  const journal = await t.make(JournalEntry.implementation, { name: "Cool", pages: [page("Cool", "old")] });
+  // what two imports before 6.0.36 left, and a page of the GM's own
+  await journal.createEmbeddedDocuments("JournalEntryPage", [{ ...page("Cool", "old"), sort: 1 }]);
+  await journal.createEmbeddedDocuments("JournalEntryPage", [{ ...page("House Rules", "mine"), sort: 2 }]);
+  const data = { name: "Cool", pages: [page("Cool", "new")] };
+  await ImportHelpers.matchJournalPages(journal, data);
+  await journal.update(data);
+  t.equal(journal.pages.contents.sort((a, b) => a.sort - b.sort).map((entry) => [entry.name, entry.text.content]), [["Cool", "new"], ["House Rules", "mine"]], "pages");
+});
+
+test("review updates: a species' abilities, and those its character has", async (t) => {
+  const { applyCopyUpdates, describe } = await load("helpers/copy-sync.js");
+  const ability = (name, description, more = {}) => ({ name, type: "ability", system: { description, ...more } });
+  const species = (abilities, options, pick) => ({
+    name: "Test Species",
+    system: { abilities: Object.fromEntries(abilities.map((entry) => [foundry.utils.randomID(), entry])) },
+    flags: { starwarsffg: { speciesChoices: [{ key: "VOICE", name: options[0], options: options.slice(1).map((name) => ({ name, ranks: [], career: [], talents: [], train: [], attributes: {} })) }], ...(pick ? { speciesPicks: { VOICE: { option: pick, skills: {}, attributes: [], talents: [] } } } : {}) } },
+  });
+  const fresh = await t.item("species", species([ability("Reduced Silhouette", "Smaller than most."), ability("Keen Smell", "Smells well."), ability("Vocal Cords", "Speaks."), ability("No Vocal Cords", "Does not.")], ["Voice", "Vocal Cords", "No Vocal Cords"]));
+  const hero = await t.actor("character");
+  const attributes = STAT("wounds", 1);
+  const old = await t.owned(hero, "species", species([ability("Reduced Silouette", "Smaller then most."), ability("Keen Smell", "Smels well.", { attributes }), ability("Vocal Chords", "Speaks."), ability("No Vocal Chords", "Does not.")], ["Voise", "Vocal Chords", "No Vocal Chords"], "Vocal Chords"));
+  const granted = () => hero.items.filter((item) => item.type === "ability" && item.flags.starwarsffg?.fromSpecies === old.id);
+  await until(() => granted().length === 3, "the abilities the species gives");
+  await granted().find((item) => item.name === "Keen Smell").update({ "system.description": "My own words." });
+
+  const result = await applyCopyUpdates([{ uuid: old.uuid, sourceUuid: fresh.uuid, fieldIds: ["abilities", "choices"] }]);
+  t.equal(result, { updated: 1, failed: [] }, "result");
+  for (const field of ["abilities", "choices"]) t.equal(describe("species", old.toObject()).get(field).norm, describe("species", fresh.toObject()).get(field).norm, field);
+  t.equal(Object.keys(old.system.abilities).length, 4, "abilities on the copy");
+  t.ok(Object.values(old.system.abilities).find((entry) => entry.name === "Keen Smell").system.attributes, "modifiers given to the copy's ability");
+  t.equal(old.flags.starwarsffg.speciesPicks.VOICE.option, "Vocal Cords", "the answer taken");
+  t.equal(granted().map((item) => [item.name, item.system.description]).sort(), [["Keen Smell", "My own words."], ["Reduced Silhouette", "Smaller than most."], ["Vocal Cords", "Speaks."]], "on the character");
+});

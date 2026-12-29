@@ -995,7 +995,7 @@ export default class ImportHelpers {
   }
 
   /**
-   * Cleans an OggDude description for storage by dropping the leading header line that only repeats
+   * Cleans an OggDude description for storage by dropping the leading header that only repeats
    * the item's name (`[H3]Name[h3]` on equipment and vehicles, `[H4]Name[h4]` on most other
    * records) and joining the remaining lines with <br>. A description that does not open with a
    * header is returned untouched, so hand-wrapped text keeps flowing as it always has. OggDude
@@ -1003,7 +1003,8 @@ export default class ImportHelpers {
    *
    * Replaces per-importer copies of `split('\n').slice(1)`: some dropped the first line whether or
    * not it was a header (a one-line weapon description vanished entirely), and careers ran it twice,
-   * which emptied every career description with a later [H4] section.
+   * which emptied every career description with a later [H4] section. Text that starts on the header's own
+   * line ("[H3]Burst Transmitter[h3]These powerful...") is kept: until 6.0.36 it went with the header.
    * @param {string} description - Raw description text from the dataset.
    * @returns {string}
    */
@@ -1013,7 +1014,11 @@ export default class ImportHelpers {
     if (!/^\[H[1-4]\]/i.test(lines[0].trim())) {
       return text;
     }
-    lines.shift();
+    const [first] = lines.splice(0, 1);
+    const closed = first.match(/^\s*\[H[1-4]\].*?\[h[1-4]\](.*)$/i);
+    // breaks and formatting tags with nothing to say are the header line's own
+    const rest = (closed?.[1] ?? "").replace(/^(?:\s|\[(?:P|BR)\])+/i, "").trimEnd();
+    if (rest.replace(/\[(?:P|BR|B|I|U|H[1-4])\]/gi, "").trim()) lines.unshift(rest);
     return lines.join("<br>").replace(/^(<br>)+/, "");
   }
 
@@ -1147,6 +1152,7 @@ export default class ImportHelpers {
         // An entry's own image survives the update; only a default icon is replaced. The data set's
         // value is a default icon for most entries, which wiped every image set in the compendium.
         const live = pack.get(entry._id);
+        if (type === "JournalEntry") await ImportHelpers.matchJournalPages(live, updateData);
         const storedImg = live?._source?.img ?? entry.img;
         if (updateData.img !== undefined && updateData.img !== storedImg && ImportRun.keepImage(storedImg)) {
           delete updateData.img;
@@ -1200,6 +1206,25 @@ export default class ImportHelpers {
       CONFIG.temporary[pack.collection][data.flags.starwarsffg.ffgimportid] = upd;
       return upd;
     }
+  }
+
+  /**
+   * Point an imported journal's page at the one the entry already has. A page sent without an id is a new one, so until
+   * 6.0.36 every import gave each skill description one page more; the extra ones are deleted here. Pages the GM added
+   * under other names stay.
+   * @param {JournalEntry} journal - the stored entry
+   * @param {object} data - the import's data for it, changed in place
+   */
+  static async matchJournalPages(journal, data) {
+    const [incoming] = data?.pages ?? [];
+    if (!journal || !incoming) return;
+    // the importer names the page after its entry
+    const mine = journal.pages.filter((page) => page.type === incoming.type && [incoming.name, journal.name].includes(page.name))
+      .sort((a, b) => a.sort - b.sort);
+    if (!mine.length) return;
+    incoming._id = mine[0].id;
+    const extra = mine.slice(1).map((page) => page.id);
+    if (extra.length) await journal.deleteEmbeddedDocuments("JournalEntryPage", extra);
   }
 
   /**

@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `6.0.34`, compatibility minimum 14 /
+(`system.json`: id `starwarsffg`, version `6.0.35`, compatibility minimum 14 /
 verified `"14.371"` — **V14 only**; V13 support was dropped in 5.0.27). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -57,7 +57,7 @@ on purpose — they are not build output to be regenerated.
     never brings Limited Ammo (`SpecialAmmo.sources`): a dart's own "Limited Ammo 1" was added to the
     launcher's, and the module counts the rounds anyway. Ammo with a weapon profile (a weapon, or gear
     switched from one, which keeps it in `flags.starwarsffg.weaponProfile`; `helpers/item-type-switch.js`
-    is the item sheet's Use as Gear / Use as Weapon) REPLACES the launcher's base damage and Critical
+    is the item sheet's Use as Gear / Use as Weapon, the latter also for ammo that was always gear) REPLACES the launcher's base damage and Critical
     (`SpecialAmmo.profile`; sent as a difference so the launcher's modifiers and Attack Boosts still
     apply) and its qualities replace the launcher's same-named ones (a Z50's Blast 6 firing a Blast 4
     grenade is Blast 4; `getModifiers` skips the replaced ones' dice, `replacedQualityNames`). Ammo with

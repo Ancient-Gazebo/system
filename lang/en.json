@@ -5347,6 +5347,7 @@
   "SWFFG.ItemTypeSwitch.ToWeapon": "Use as Weapon",
   "SWFFG.ItemTypeSwitch.ToGearDone": "{name} is now gear. Use as Weapon in its sheet's menu turns it back.",
   "SWFFG.ItemTypeSwitch.ToWeaponDone": "{name} is a weapon again.",
+  "SWFFG.ItemTypeSwitch.ToWeaponNew": "{name} is now a weapon. Fill in its damage and Critical Rating: they replace those of the weapon that fires it.",
   "SWFFG.ModTypeSkillAddDowngrade": "Skill Add Downgrade",
   "SWFFG.ModTypeCharacteristicBoost": "Characteristic Boost",
   "SWFFG.ModTypeCharacteristicSetback": "Characteristic Setback",

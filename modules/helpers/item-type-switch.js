@@ -11,6 +11,9 @@
  * `flags.starwarsffg.weaponProfile`, so Use as Weapon puts it back, and so Special Ammo
  * (integrations/special-ammo.js) still fires the gear with the weapon's damage and Critical.
  *
+ * Gear marked as special ammo can be made a weapon as well when it never was one (6.0.35): a crafted dart is made as
+ * gear, which has no field for a damage of its own. It starts with a weapon's defaults, to be filled in.
+ *
  * The item's per-modifier Active Effects are rebuilt for the new type: gear spreads Roll / Result / Dice
  * Modifiers over every skill (ModifierHelpers.explodeMod), a weapon keeps them to its own attacks.
  */
@@ -21,6 +24,14 @@ import { markDeleted } from "./update-operators.js";
 /** The weapon fields gear has no place for, kept in the profile flag. */
 const WEAPON_ONLY = ["hardpoints", "skill", "characteristic", "damage", "crit", "range", "special", "ammo", "status"];
 
+/** Gear somebody means to fire: the module's Can Be Used As Ammo (as SpecialAmmo.isAmmo, which would import half the system here). */
+const isAmmo = (item) => item?.flags?.["ffg-star-wars-enhancements"]?.["ammo-data"]?.canBeUsedAsAmmo === true;
+
+const profileOf = (item) => {
+  const profile = item?.flags?.starwarsffg?.weaponProfile;
+  return profile && typeof profile === "object" ? profile : null;
+};
+
 const t = (key, data) => (data ? game.i18n.format(`SWFFG.ItemTypeSwitch.${key}`, data) : game.i18n.localize(`SWFFG.ItemTypeSwitch.${key}`));
 
 export default class ItemTypeSwitch {
@@ -29,10 +40,9 @@ export default class ItemTypeSwitch {
     return item?.type === "weapon" && item.isEmbedded && item.isOwner;
   }
 
-  /** @returns {boolean} whether an item is gear that was switched from a weapon */
+  /** @returns {boolean} whether an item is gear that was switched from a weapon, or that a weapon fires */
   static canUseAsWeapon(item) {
-    const profile = item?.flags?.starwarsffg?.weaponProfile;
-    return item?.type === "gear" && item.isOwner && Boolean(profile) && typeof profile === "object";
+    return item?.type === "gear" && item.isOwner && (Boolean(profileOf(item)) || isAmmo(item));
   }
 
   /**
@@ -79,18 +89,21 @@ export default class ItemTypeSwitch {
   }
 
   /**
-   * @param {Item} item gear switched from a weapon
+   * @param {Item} item gear switched from a weapon, or ammo made as gear
    * @returns {Promise<?Item>} the same item, a weapon again
    */
   static async useAsWeapon(item) {
     if (!this.canUseAsWeapon(item)) return null;
     const source = foundry.utils.deepClone(item._source.system ?? {});
-    const profile = foundry.utils.deepClone(item.flags.starwarsffg.weaponProfile);
+    const stored = profileOf(item);
+    const profile = foundry.utils.deepClone(stored ?? {});
     const update = { type: "weapon", system: new foundry.data.operators.ForcedReplacement({ ...source, ...profile }), flags: { starwarsffg: {} } };
-    markDeleted(update.flags.starwarsffg, "weaponProfile");
+    if (stored) markDeleted(update.flags.starwarsffg, "weaponProfile");
+    // a weapon's row shows how many there are of it only when told to
+    else if (item.flags?.starwarsffg?.config?.enableQuantity === undefined) update.flags.starwarsffg.config = { enableQuantity: true };
     await item.update(update);
     await this._rebuildModifierEffects(item);
-    ui.notifications?.info(t("ToWeaponDone", { name: item.name }));
+    ui.notifications?.info(t(stored ? "ToWeaponDone" : "ToWeaponNew", { name: item.name }));
     return item;
   }
 

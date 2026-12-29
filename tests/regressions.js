@@ -1111,6 +1111,34 @@ test("ammo: the rounds, the magazine and the ammo carried can be adjusted by han
   t.equal([SpecialAmmo.rounds(weapon).count, SpecialAmmo.rounds(other).count], [5, 2], "shared by two weapons");
 });
 
+test("ammo: a round made as gear can be made a weapon, with figures of its own", async (t) => {
+  const setup = await launcherFor(t);
+  if (!setup) return;
+  const { SpecialAmmo, hero, weapon } = setup;
+  const { default: ItemTypeSwitch } = await load("helpers/item-type-switch.js");
+  const plain = await t.owned(hero, "gear", { name: "Rope" });
+  t.ok(!ItemTypeSwitch.canUseAsWeapon(plain), "gear that nothing fires");
+  const dart = await t.owned(hero, "gear", AMMO("Electro Dart", { quantity: { value: 3 }, encumbrance: { value: 1 }, itemmodifier: [QUALITY("Stun", 3)] }));
+  await SpecialAmmo.load(weapon, dart.id);
+  const { id } = dart;
+  t.equal(SpecialAmmo.profile(dart, weapon), null, "gear has no figures");
+  await openSheet(dart);
+  const entry = () => ItemTypeSwitch.headerControls(dart.sheet).map((control) => control.action);
+  t.equal(entry(), ["ffgUseAsWeapon"], "the menu");
+  await ItemTypeSwitch.switchFromSheet(dart.sheet, "weapon");
+  const made = hero.items.get(id);
+  t.equal([made.type, made.name, made.system.quantity.value, made.system.encumbrance.value, made.system.itemmodifier[0]?.name, made.flags.starwarsffg.config.enableQuantity], ["weapon", "Electro Dart", 3, 1, "Stun", true], "what it keeps");
+  t.ok(SpecialAmmo.isAmmo(made) && SpecialAmmo.selection(weapon).item === made, "it is no longer loaded");
+  await made.update({ "system.damage.value": 2, "system.crit.value": 4 });
+  await until(() => SpecialAmmo.profile(made, weapon)?.damage === 2, "its figures");
+  t.equal(SpecialAmmo.profile(made, weapon).crit, 4, "its Critical Rating");
+  // back and forth keeps them
+  await ItemTypeSwitch.useAsGear(made);
+  t.equal(SpecialAmmo.profile(hero.items.get(id), weapon), { damage: 2, crit: 4, derived: false }, "as gear again");
+  await ItemTypeSwitch.useAsWeapon(hero.items.get(id));
+  t.equal([hero.items.get(id).type, hero.items.get(id).system.damage.value], ["weapon", 2], "and a weapon again");
+});
+
 test("ammo: two weapons loaded from one stack do not share its rounds", async (t) => {
   const setup = await launcherFor(t);
   if (!setup) return;

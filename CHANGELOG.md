@@ -32,6 +32,10 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.35`
+* **Use as Weapon** (an item sheet's ⋮ menu) is there for any gear marked Can Be Used As Ammo, not only for gear that was a weapon before. Crafted
+  darts, arrows and bullets are made as gear, which has no damage or Critical Rating of its own to give the weapon firing it.
+
 `6.0.34`
 * **Ammo can be adjusted**: click the counter under a weapon ("7/8 · 21 total") to set the rounds in it, its Magazine Size, and the quantity, rounds in
   each and total rounds of the ammo loaded. Special ammo shows its rounds on its own row as well, with the same window. Rounds used from a part-used item

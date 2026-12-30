@@ -167,6 +167,8 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
     /** The skill a check was rolled from on a sheet: one the GM set to face defence makes it an attack (helpers/attack-minimum.js). */
     this._attackSkill = rollOptions?.attackSkill ?? null;
     this._statusSkill = rollOptions?.skillKey ?? this.profile?.skillKey ?? null;
+    /** The skill a swapped check still counts as (Martial Prowess, Shared Memories); null for any other check. */
+    this._countsAs = this.profile?.countsAs ?? null;
     this._skillDice = this._readSkillDice();
   }
 
@@ -873,13 +875,16 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       };
       let rolled;
       try {
-        const countsAs = MartialProwess.countsAs(this, this._profileSelection.skill);
+        const second = this._twoWeapon ? this._roller()?.items?.get(this._twoWeapon.id) : null;
+        const picked = this._profileSelection.skill;
+        const countsAs = MartialProwess.countsAs(this, picked) ?? SharedMemories.countsAs(this.profile.actorData, picked, this.roll.item, second);
         rolled = await this.profile.rebuild(countsAs ? { ...this._profileSelection, countsAs } : this._profileSelection);
       } catch (err) {
         CONFIG.logger?.warn?.("Failed to rebuild the dice pool for the selected skill/characteristic", err);
         return;
       }
       this.dicePool = adjustRollPool(rolled.dicePool, { actor: this.roll.data?.document, item: this.roll.item });
+      this._countsAs = rolled.profile?.countsAs ?? null;
       // the rebuilt pool holds the new skill's dice as they are now
       this._statusSkill = rolled.profile?.countsAs ?? rolled.profile?.skill ?? this._statusSkill;
       this._skillDice = this._readSkillDice();

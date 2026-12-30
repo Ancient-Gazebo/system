@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `6.0.38`, compatibility minimum 14 /
+(`system.json`: id `starwarsffg`, version `6.0.39`, compatibility minimum 14 /
 verified `"14.371"` — **V14 only**; V13 support was dropped in 5.0.27). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -265,7 +265,8 @@ on purpose — they are not build output to be regenerated.
     Weapons counts only on BOTH weapons; the one-handed rule is ignored at this table. Martial Prowess,
     `helpers/martial-prowess.js`, is part of `TwoWeapon.plan`: it swaps the skill of each weapon and is paid for each;
     `app._twoWeapon.before` is the primary weapon's pair WITHOUT it.
-    Since 6.0.20 the check counts as the original one: `overrides.countsAs` gives `assemblePool` the original skill's dice with the swapped skill's rank),
+    Since 6.0.20 the check counts as the original one: `overrides.countsAs` gives `assemblePool` the original skill's dice with the swapped skill's rank.
+    Shared Memories does the same (6.0.39); an open dialog says which skill in `app._countsAs`),
     `helpers/first-strike.js` (targets that have not acted yet: `hasActed` - a slot claimed in any
     round, nobody outside combat or outside the tracker; Quick Strike's boost and Shoot First's tick box
     ride on AttackModifiers.personal, Sorry About the Mess is `RollFFG#critReduction`, laid over every
@@ -404,7 +405,7 @@ on purpose — they are not build output to be regenerated.
     `talentRanks` does not see; names compare without accents. Under the Talent Automation toggle:)
     `helpers/shared-memories.js` (Shared Memories: a weapon's ordinary `rollOverride` plus `flags.starwarsffg.sharedMemories`,
     `{encounter, override, previous}`; offered from the `updateItem` equip hook in combat and, awaited, before the roll dialog
-    in `rollSkill` / `rollItem`; the card flag of the same name lists the weapons for Spend Results' Despair and is in
+    in `rollSkill` / `rollItem`; its checks count as the weapon's own (`countsAs`, below), so nothing that adds to Mechanics applies; the card flag of the same name lists the weapons for Spend Results' Despair and is in
     `CARRIED_FLAGS`; swept by the active GM like Ion), `helpers/voice-in-my-head.js` (GM chat-menu entry writing a `postRoll`
     Despair into the stored roll), `helpers/ingenuity.js` (Add Hard Point; `flags.starwarsffg.ingenuity` `{count, maker, name}`)
     and `helpers/working-attachments.js`: attachments that need the added hard points do nothing for another holder.
@@ -453,7 +454,8 @@ on purpose — they are not build output to be regenerated.
     other players' characters go through the GM bridge; the "medicine" op also records
     who healed the patient, `flags.starwarsffg.recovery.healedBy`, for
     `helpers/caretaker.js`: the homebrew Caretaker talent's strain-only repeat
-    treatments and the `caretaker-reroll` "once" marker, which the roll builder turns
+    treatments, on a patient anybody healed; what a check was - ordinary, a repeat, refused - is decided when it is rolled and kept for its
+    rerolls in `memo.treatment`; and the `caretaker-reroll` "once" marker, which the roll builder turns
     into a card flag and a Reroll Dice button that rerolls up to two positive dice of
     the stored roll and recounts `ffg` from the faces and `addedResults`) and `helpers/range-bands.js`
     (edge-to-edge distance in scene units, per-scene band sizes as a scene flag set

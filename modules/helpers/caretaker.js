@@ -5,8 +5,8 @@
  * their next check. This may only be used on a character once per encounter if out of combat."
  *
  * Rulings (the table's, 5.0.12):
- *   - "Healed" is a wound treatment by the character with the talent that healed at least one wound or
- *     strain. Medicine records who healed a patient, per encounter, in
+ *   - "Healed" is a wound treatment that healed at least one wound or strain, whoever made it (6.0.39; it had to be the
+ *     character with the talent before). Medicine records who healed a patient, per encounter, in
  *     `flags.starwarsffg.recovery.healedBy` (`{encounter, healers}`, written by gm-bridge's "medicine"
  *     op with the healing; a healer is keyed by actor id, a token's own actor by uuid).
  *   - A repeat is an ordinary wound treatment at the usual difficulty that heals no wounds: advantage
@@ -22,7 +22,7 @@
  *     of the check (its other dice, the symbols added to it) is kept. The result is posted as a new card
  *     marked as a Talent Reroll, and the old card is marked replaced (helpers/talent-rerolls.js).
  */
-import TalentAutomation, { talentRanks } from "./talent-automation.js";
+import TalentAutomation from "./talent-automation.js";
 import TalentRerolls from "./talent-rerolls.js";
 import { rerollFlags } from "../dice/reroll.js";
 import SpendResults from "./spend-results.js";
@@ -31,6 +31,7 @@ import { activeCombat } from "./combat-turns.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
 import { escapeHTML } from "./html.js";
+import { hasAbility } from "./unique-abilities.js";
 import CheckOutcome from "../dice/check-outcome.js";
 
 const TALENT = "Caretaker";
@@ -74,8 +75,7 @@ export default class Caretaker {
    *   Model species gives it as an ability)
    */
   static has(actor) {
-    if (talentRanks(actor, TALENT) > 0) return true;
-    return (actor?.items ?? []).some((item) => item.type === "ability" && String(item.name ?? "").trim().toLowerCase() === TALENT.toLowerCase());
+    return hasAbility(actor, TALENT);
   }
 
   /** @returns {string[]} the healers who healed the patient this encounter */
@@ -104,15 +104,21 @@ export default class Caretaker {
    * @param {Actor} healer
    * @param {Actor} patient
    * @returns {{ok: boolean, outOfCombat?: boolean, reason?: string}} `reason` is a note for the
-   *   dialog when the talent would apply but cannot ("UsedOutOfCombat", "NotHealer")
+   *   dialog when the talent would apply but cannot ("UsedOutOfCombat", "NotHealed")
    */
   static repeat(healer, patient) {
     if (!this.enabled || !healer || !patient || !this.has(healer)) return { ok: false };
     if (!EncounterRecovery.used(patient, "medicine")) return { ok: false };
-    if (!this.healedBy(patient).includes(this.healerKey(healer))) return { ok: false, reason: "NotHealer" };
+    if (!this.healedBy(patient).length) return { ok: false, reason: "NotHealed" };
     const outOfCombat = !this.inCombat(patient, healer);
     if (outOfCombat && this.usedOutOfCombat(patient)) return { ok: false, reason: "UsedOutOfCombat" };
     return { ok: true, outOfCombat };
+  }
+
+  /** What a repeat is, or why there is none, for the dialog and the chat. @returns {string} "" when there is nothing to say */
+  static note(care, name) {
+    const key = care?.ok ? (care.outOfCombat ? "OutOfCombat" : "InCombat") : { UsedOutOfCombat: "Used", NotHealed: "NotHealed" }[care?.reason];
+    return key ? t(`Note.${key}`, { name }) : "";
   }
 
   /** Give the patient the reroll for their next check (a successful repeat). */

@@ -32,6 +32,17 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.39`
+* **Shared Memories** no longer gets what adds to Mechanics checks (Gearhead, Utility Arms). As with Martial Prowess, the attack counts as the weapon's own:
+  Mechanics gives its rank only, and what adds to checks with the weapon's skill applies, as do the weapon's own qualities (Accurate). The window that offers the ability says so.
+* **Caretaker** can be used on a patient somebody else healed. The second Medicine check was only allowed when the character with Caretaker had made the
+  first one. As before, that first check has to have healed something; the window says so when it did not.
+* Fixes to Medicine checks:
+  * A Caretaker check opened before somebody else treated the patient was refused once it was rolled. It now counts as the second check.
+  * A treatment that was refused healed the patient after all when it was rerolled.
+  * Rerolling a treatment after its encounter had ended used up the patient's treatment of the next one, and a rerolled Caretaker check could heal wounds
+    or be refused.
+
 `6.0.38`
 * Players can spend the threat and despair of an NPC's roll. Its card now has the Spend button for them too, and the list behind it offers what threat
   and despair buy; the NPC's advantage and triumph stay the GM's. It is for rolls the GM makes in the open, for an NPC whose token is not friendly.

@@ -108,7 +108,8 @@ export default class DiceHelpers {
    *
    * Skill-scoped Active Effects (`system.skills.<skill>.boost` and friends) DO follow the override,
    * because they are read off whichever skill entry is resolved here - if the character is rolling
-   * Mechanics, they get Mechanics' modifiers.
+   * Mechanics, they get Mechanics' modifiers. Martial Prowess and Shared Memories are the exception:
+   * their checks count as the weapon's own (`countsAs`) and take only the other skill's rank.
    *
    * @param {object} opts
    * @param {object} opts.actorData        the actor's `system` data (or a sheet getData()'s `data`)
@@ -137,11 +138,13 @@ export default class DiceHelpers {
   }) {
     const profile = RollProfiles.resolve(actorData, item, overrides, baseSkillKey);
     let skill = actorData?.skills?.[profile.skill] ?? (await this.buildFallbackSkill(actorData, profile.skill));
-    // Martial Prowess: the swapped skill's rank and characteristic with the original skill's dice (helpers/martial-prowess.js)
-    const original = overrides?.countsAs ? actorData?.skills?.[overrides.countsAs] : null;
+    // Martial Prowess and Shared Memories: the swapped skill's rank with the original skill's dice
+    // (helpers/martial-prowess.js, helpers/shared-memories.js)
+    const countsAs = overrides?.countsAs ?? SharedMemories.countsAs(actorData, profile.skill, item);
+    const original = countsAs ? actorData?.skills?.[countsAs] : null;
     if (original) {
       skill = { ...original, rank: skill.rank, characteristic: skill.characteristic, label: skill.label };
-      profile.countsAs = overrides.countsAs;
+      profile.countsAs = countsAs;
     }
     const characteristic = actorData?.characteristics?.[profile.characteristic] ?? { value: 0 };
     // getWeaponStatus/getDefenseDice/getModifiers all key off `type`; a plain skill row has no item.
@@ -346,7 +349,8 @@ export default class DiceHelpers {
       canStore: Boolean(item?.setFlag) && ["weapon", "shipweapon"].includes(item.type),
       baseSkillKey: rolled.profile.baseSkill,
       // the skill entry the pool was built from, which the dialog keeps following (RollBuilderFFG#_syncSkillDice)
-      skillKey: rolled.profile.skill,
+      skillKey: rolled.profile.countsAs ?? rolled.profile.skill,
+      countsAs: rolled.profile.countsAs ?? null,
       selectedSkill: stored.skill ?? "",
       selectedCharacteristic: stored.characteristic ?? "",
       // Open the control by default when a substitution is already in force, so it is never in

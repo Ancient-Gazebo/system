@@ -11,6 +11,9 @@
  *     characteristic of the weapon's own skill - so every roll path and the row's badge follow it.
  *     `flags.starwarsffg.sharedMemories` remembers the encounter, what was written and what it replaced.
  *     Changing the override by hand ends it: `active` compares the two.
+ *   - The check counts as the weapon's own, as with Martial Prowess (`countsAs`; table ruling): Mechanics gives its
+ *     rank and nothing else. What adds to Mechanics checks (Gearhead, Utility Arms) stays out, what adds to checks
+ *     with the weapon's skill applies.
  *   - Several weapons may have it at once. A Despair (Spend Results, on a card rolled through it:
  *     `flags.starwarsffg.sharedMemories`, the weapons' uuids) ends it on that weapon alone (table ruling).
  *   - The active GM's client puts the weapons back when the Encounter Recovery counter moves on, or, with
@@ -75,6 +78,19 @@ export default class SharedMemories {
     return Boolean(record?.override) && sameOverride(RollProfiles.getOverride(item), record.override);
   }
 
+  /**
+   * The attack a check made through the ability still is: the skill whose dice, upgrades and symbols go with it.
+   * @param {object} actorData       the roller's `system` data
+   * @param {?string} skill          the skill the check is rolled with
+   * @param {...?Item} weapons       the weapon rolled, and the second one of a two-weapon attack
+   * @returns {?string} null when the skill is not there through the ability
+   */
+  static countsAs(actorData, skill, ...weapons) {
+    if (!skill || !this.enabled) return null;
+    const weapon = weapons.find((item) => this.active(item) && this._record(item).override.skill === skill);
+    return weapon ? RollProfiles.resolve(actorData, weapon).baseSkill : null;
+  }
+
   /** What the ability would roll a weapon with, or null when it would change nothing. */
   static _override(actor, item) {
     const skills = actor?.system?.skills ?? {};
@@ -114,6 +130,7 @@ export default class SharedMemories {
       item: item.name,
       skill: RollProfiles.skillLabel(actor.system, override.skill),
       characteristic: RollProfiles.characteristicLabel(override.characteristic),
+      own: RollProfiles.skillLabel(actor.system, RollProfiles.resolve(actor.system, item).baseSkill),
     };
     const maneuver = await this._hasManeuver(actor);
     const buttons = [{ action: "strain", icon: "fa-solid fa-bolt", label: t("UseStrain", { count: STRAIN }), default: true }];
@@ -123,7 +140,7 @@ export default class SharedMemories {
       window: { title: ABILITY },
       classes: ["dialog", "starwarsffg"],
       position: { width: 440 },
-      content: `<p>${escapeHTML(t("Prompt", names))}</p>${maneuver ? "" : `<p class="notes">${escapeHTML(t("NoManeuver"))}</p>`}`,
+      content: `<p>${escapeHTML(t("Prompt", names))}</p><p class="notes">${escapeHTML(t("CountsAs", names))}</p>${maneuver ? "" : `<p class="notes">${escapeHTML(t("NoManeuver"))}</p>`}`,
       buttons,
       rejectClose: false,
     });

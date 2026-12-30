@@ -102,7 +102,8 @@ export default class ConditionalEffects {
   static options({ app, actor, skill, add }) {
     const now = () => {
       const key = app?._profileSelection?.skill || skill;
-      return [key, app?._profileSelection?.characteristic || actor.system?.skills?.[key]?.characteristic];
+      // a check that counts as another one has that one's dice (Martial Prowess, Shared Memories)
+      return [app?._countsAs || key, app?._profileSelection?.characteristic || actor.system?.skills?.[key]?.characteristic];
     };
     for (const effect of actor.allApplicableEffects?.() ?? []) {
       if (!this.is(effect) || !effect.active || !this.hasDice(effect)) continue;

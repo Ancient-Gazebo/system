@@ -446,16 +446,15 @@ export default class Medicine {
         reasons.push(game.i18n.localize(n(wounds.value) > n(wounds.max) ? "SWFFG.Medicine.Reason.Over" : n(wounds.value) > n(wounds.max) / 2 ? "SWFFG.Medicine.Reason.AboveHalf" : "SWFFG.Medicine.Reason.HalfOrLess"));
         if (n(wounds.value) <= 0 && strain <= 0) notes.push(game.i18n.format("SWFFG.Medicine.Errors.Healthy", { name: patient.name }));
         if (EncounterRecovery.used(patient, "medicine")) {
-          // Caretaker: the healer who healed this patient may treat it again, for strain only
+          // Caretaker: a patient who was healed may be treated again, for strain only
           const care = Caretaker.repeat(healer, patient);
           caretaker = care.ok;
-          if (care.ok) {
-            notes.push(game.i18n.format(care.outOfCombat ? "SWFFG.Caretaker.Note.OutOfCombat" : "SWFFG.Caretaker.Note.InCombat", { name: patient.name }));
-          } else {
+          if (!care.ok) {
             notes.push(game.i18n.format("SWFFG.EncounterRecovery.Already.Medicine", { name: patient.name }));
-            if (care.reason === "UsedOutOfCombat") notes.push(game.i18n.format("SWFFG.Caretaker.Note.Used", { name: patient.name }));
             if (!game.user.isGM) blocked = true;
           }
+          const note = Caretaker.note(care, patient.name);
+          if (note) notes.push(note);
         }
       } else if (patient) {
         const crit = patient.items.get(critSelect.value);
@@ -567,7 +566,7 @@ export default class Medicine {
       }
       difficulty = this.critDifficulty(crit, options);
     } else {
-      // Caretaker: a repeat by the healer who healed this patient, for strain only (helpers/caretaker.js)
+      // Caretaker: a repeat on a patient who was healed, for strain only (helpers/caretaker.js)
       const care = Caretaker.repeat(healer, patient);
       if (care.ok) {
         caretaker = { outOfCombat: care.outOfCombat };
@@ -609,7 +608,7 @@ export default class Medicine {
   static register() {
     CheckOutcome.define("medicine", async ({ actorUuid, plan }, ctx) => {
       const healer = await fromUuid(actorUuid);
-      if (healer) await this._onRolled(healer, ctx.rerolled ? { ...plan, override: true } : plan, ctx);
+      if (healer) await this._onRolled(healer, plan, ctx);
     });
   }
 
@@ -617,7 +616,7 @@ export default class Medicine {
    * Apply the result to the patient, and say what it did.
    * @param {object} ctx  see CheckOutcome.define
    */
-  static async _onRolled(healer, plan, { message, roll, memo }) {
+  static async _onRolled(healer, plan, { message, roll, memo, rerolled }) {
     const patient = await fromUuid(plan.patientUuid);
     if (!patient) return;
     const ffg = (roll ?? message?.rolls?.[0])?.ffg ?? {};
@@ -643,17 +642,21 @@ export default class Medicine {
       return post(game.i18n.format("SWFFG.Medicine.Result.CritFailed", { crit: crit.name, patient: name, days: RETRY_DAYS }));
     }
 
-    // A second dialog opened before the first was rolled gets no second treatment (nor a second
-    // out-of-combat Caretaker repeat).
-    let caretaker = plan.caretaker ? Caretaker.repeat(healer, patient) : null;
-    if (plan.caretaker && !caretaker.ok) {
-      // the encounter ended while the roll dialog was open: no longer a repeat, an ordinary treatment
-      if (!EncounterRecovery.used(patient, "medicine")) caretaker = null;
-      else return post(game.i18n.format(caretaker.reason === "UsedOutOfCombat" ? "SWFFG.Caretaker.Note.Used" : "SWFFG.EncounterRecovery.Already.Medicine", { name }));
+    // What the check is, decided as it is rolled: the patient may have been treated, or the encounter may have ended,
+    // while the roll dialog was open. A reroll is what the first roll was (cards from before 6.0.39 have no record).
+    if (!memo.treatment) {
+      const treatment = { caretaker: plan.caretaker ?? null, refused: null, encounter: EncounterRecovery.current };
+      if (!rerolled) {
+        const care = !plan.override && EncounterRecovery.used(patient, "medicine") ? Caretaker.repeat(healer, patient) : null;
+        treatment.caretaker = care?.ok ? { outOfCombat: care.outOfCombat } : null;
+        if (care && !care.ok) treatment.refused = care.reason ?? "Already";
+        // rolled as an ordinary treatment: say that it heals strain only
+        else if (care && !plan.caretaker) await post(Caretaker.note(care, name));
+      }
+      memo.treatment = treatment;
     }
-    if (!plan.override && !plan.caretaker && EncounterRecovery.used(patient, "medicine")) {
-      return post(game.i18n.format("SWFFG.EncounterRecovery.Already.Medicine", { name }));
-    }
+    const { caretaker, refused } = memo.treatment;
+    if (refused) return post(refused === "UsedOutOfCombat" ? Caretaker.note({ reason: refused }, name) : game.i18n.format("SWFFG.EncounterRecovery.Already.Medicine", { name }));
     const stats = patient.system?.stats ?? {};
     const wounds = Math.max(0, n(stats.wounds?.value));
     const strain = strainTrack(patient, false) === "strain" ? Math.max(0, n(stats.strain?.value)) : 0;
@@ -666,7 +669,8 @@ export default class Medicine {
     const physicianStrain = Math.min(bonus.strain, strain);
     const advantageStrain = Math.min(advantages, strain - physicianStrain);
     const healStrain = physicianStrain + advantageStrain;
-    const encounter = game.settings.get("starwarsffg", SETTING) && EncounterRecovery.tracked ? EncounterRecovery.current : null;
+    // a reroll made in a later encounter leaves that one's treatment alone
+    const encounter = EncounterRecovery.tracked && memo.treatment.encounter === EncounterRecovery.current ? EncounterRecovery.current : null;
     const applied = await applyToTargetActor(patient, {
       type: "medicine",
       wounds: healWounds,

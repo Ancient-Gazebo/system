@@ -1464,3 +1464,174 @@ test("spend results: a defender's talent is its own player's, and an NPC's untar
   const fake = { author: game.user, whisper: [], flags: {}, speaker: { actor: ship.id } };
   t.equal(SpendResults.symbolsFor(player, fake), [], "of their own ship's roll");
 });
+
+test("shared memories: Mechanics gives its rank only, and the weapon's skill its dice", async (t) => {
+  const { default: SharedMemories } = await load("helpers/shared-memories.js");
+  const { default: TwoWeapon } = await load("helpers/two-weapon.js");
+  const { skillKeyIn } = await load("helpers/skill-keys.js");
+  t.ok(SharedMemories.enabled, "Talent Automation is off");
+  const { hero, weapon } = await duel(t);
+  const light = skillKeyIn(hero.system.skills, "Ranged: Light");
+  await hero.update({ "system.skills.Mechanics.rank": 2 });
+  await hero.createEmbeddedDocuments("ActiveEffect", [
+    { name: "Gearhead and Utility Arms", system: { changes: [{ key: "system.skills.Mechanics.boost", type: "add", value: "2" }, { key: "system.skills.Mechanics.remsetback", type: "add", value: "1" }] } },
+    { name: "Light Touch", system: { changes: [{ key: `system.skills.${light}.boost`, type: "add", value: "1" }] } },
+  ]);
+  const other = await t.owned(hero, "weapon", { name: "Test Pistol", system: { skill: { value: "Ranged: Light" }, damage: { value: 5 }, crit: { value: 3 }, range: { value: "Medium" } } });
+  const remember = (item) => {
+    const override = SharedMemories._override(hero, item);
+    return item.update({ "flags.starwarsffg.sharedMemories": { encounter: 99999, override, previous: null }, "flags.starwarsffg.rollOverride": override });
+  };
+  const dice = (app) => [app.dicePool.proficiency, app.dicePool.ability, app.dicePool.boost, app.dicePool.remsetback];
+  const open = async (item) => {
+    game.ffg.DiceHelpers.rollItem(item.id, hero.id);
+    const app = await until(() => foundry.applications.instances.get("roll-builder"), "the roll window");
+    await until(() => app.rendered && rootOf(app)?.querySelector(".roll-profile-skill"), "the skill dropdown");
+    await sleep(50);
+    return app;
+  };
+  const pick = async (app, skill) => {
+    const select = rootOf(app).querySelector(".roll-profile-skill");
+    select.value = skill;
+    $(select).trigger("change");
+    await sleep(150);
+  };
+  const shut = async (app) => {
+    await app.close({ animate: false });
+    await until(() => !foundry.applications.instances.get("roll-builder"), "the roll window to close");
+  };
+
+  // picked by hand, Mechanics is Mechanics
+  let app = await open(weapon);
+  t.equal(dice(app), [0, 4, 1, 0], "the weapon's own skill");
+  await pick(app, "Mechanics");
+  t.equal([app.dicePool.boost, app.dicePool.remsetback], [2, 1], "Mechanics picked by hand");
+  await shut(app);
+
+  await remember(weapon);
+  t.ok(SharedMemories.active(weapon), "the ability is not in force");
+  app = await open(weapon);
+  t.equal(dice(app), [2, 2, 1, 0], "with Shared Memories");
+  await pick(app, "");
+  await pick(app, "Mechanics");
+  t.equal(dice(app), [2, 2, 1, 0], "after a rebuild");
+  await shut(app);
+
+  const message = await roll(t, () => game.ffg.DiceHelpers.rollItem(weapon.id, hero.id));
+  t.equal([message.flags.starwarsffg.check?.skill, message.flags.starwarsffg.sharedMemories], [light, [weapon.uuid]], "the card");
+
+  // the weapon's own qualities are not the skill's
+  await weapon.update({ "system.itemmodifier": [QUALITY("Accurate", 2, STAT("Add Boost", 1, "Roll Modifiers"))] });
+  await sleep(100);
+  app = await open(weapon);
+  t.equal(dice(app), [2, 2, 3, 0], "an Accurate 2 weapon");
+  await pick(app, "");
+  await pick(app, "Mechanics");
+  t.equal(dice(app), [2, 2, 3, 0], "an Accurate 2 weapon after a rebuild");
+  await shut(app);
+
+  // both weapons of a two-weapon attack
+  await remember(other);
+  app = await open(weapon);
+  TwoWeapon._choose(app, other.id);
+  await sleep(200);
+  t.equal([app._countsAs, ...dice(app)], [light, 2, 2, 3, 0], "a two-weapon attack");
+  await shut(app);
+});
+
+/** A healer, P.N.C.A. with Caretaker as an ability, and a patient with 9 wounds and 8 strain; `treat` makes a Medicine check. */
+async function ward(t) {
+  const { default: Caretaker } = await load("helpers/caretaker.js");
+  t.ok(game.ffg.Medicine.enabled && Caretaker.enabled, "Medicine or Talent Automation is off");
+  const medic = await t.actor("character", { name: "Medic" });
+  const carer = await t.actor("character", { name: "Carer" });
+  await t.owned(carer, "ability", { name: "Caretaker" });
+  const patient = await t.actor("character", { name: "Patient", system: { stats: { wounds: { value: 9, max: 12 }, strain: { value: 8, max: 12 } } } });
+  const none = { ability: 0, proficiency: 0, difficulty: 0, challenge: 0, boost: 0, setback: 0, force: 0, failure: 0, threat: 0, triumph: 0, despair: 0 };
+  // one blue die only: the symbols are the ones put in
+  const blank = async (work) => {
+    const random = CONFIG.Dice.randomUniform;
+    CONFIG.Dice.randomUniform = () => 0.999;
+    try {
+      return await work();
+    } finally {
+      CONFIG.Dice.randomUniform = random;
+    }
+  };
+  const treat = (healer, success, advantage) => blank(() => roll(t, () => game.ffg.Medicine.roll(healer, { patientUuid: patient.uuid, mode: "wounds" }), { pool: { ...none, boost: 1, success, advantage } }));
+  const again = async (message) => {
+    const { buildReroll, rerollFlags } = await load("dice/reroll.js");
+    const { default: CheckOutcome } = await load("dice/check-outcome.js");
+    const fresh = buildReroll(message.rolls[0]);
+    await blank(() => fresh.evaluate());
+    const created = t.track(await fresh.toMessage({ speaker: message.speaker, flags: { starwarsffg: rerollFlags(message) } }));
+    await CheckOutcome.replay(message, created);
+    await sleep(100);
+    return created;
+  };
+  const hurt = () => [patient.system.stats.wounds.value, patient.system.stats.strain.value];
+  const marked = () => patient.effects.filter((effect) => effect.flags?.starwarsffg?.tool === "caretaker-reroll").length;
+  return { Caretaker, medic, carer, patient, treat, again, hurt, marked };
+}
+
+test("caretaker: a patient somebody else healed can be treated again, for strain only", async (t) => {
+  const { Caretaker, medic, carer, patient, treat, hurt, marked } = await ward(t);
+  t.ok(!Caretaker.repeat(carer, patient).ok, "a repeat before any treatment");
+  await treat(medic, 2, 1);
+  t.equal(hurt(), [7, 7], "after the medic's check");
+  t.equal([Caretaker.repeat(carer, patient).ok, Caretaker.repeat(medic, patient).ok], [true, false], "who may treat them again");
+  await treat(carer, 2, 3);
+  t.equal([...hurt(), marked()], [7, 4, 1], "after Caretaker's check");
+  t.equal(Caretaker.repeat(carer, patient).reason, "UsedOutOfCombat", "a second repeat out of combat");
+});
+
+test("caretaker: a treatment that healed nothing does not open a repeat", async (t) => {
+  const { Caretaker, medic, carer, patient, treat, hurt } = await ward(t);
+  await treat(medic, 0, 0);
+  t.equal(hurt(), [9, 8], "after a failure");
+  t.equal(Caretaker.repeat(carer, patient), { ok: false, reason: "NotHealed" }, "the repeat");
+});
+
+test("caretaker: a check opened before somebody else treated the patient counts as the repeat", async (t) => {
+  const { medic, carer, patient, treat, hurt, marked } = await ward(t);
+  const { default: CheckOutcome } = await load("dice/check-outcome.js");
+  await treat(medic, 2, 1);
+  // what the window of an ordinary treatment carries, rolled only now
+  const plan = { patientUuid: patient.uuid, mode: "wounds", critId: null, override: false, method: "medicine", caretaker: null };
+  const late = await roll(t, () => game.ffg.DiceHelpers.rollSkillDirect(carer.system.skills.Medicine, carer.system.characteristics.Intellect, 0, { document: carer, actor: carer, data: carer.system }), { pool: { success: 2, advantage: 3, difficulty: 0 } });
+  const { success, advantage } = late.rolls[0].ffg;
+  await CheckOutcome.settle(late, "medicine", { actorUuid: carer.uuid, plan });
+  await sleep(100);
+  t.ok(success >= 2, "the late check failed");
+  t.equal([...hurt(), marked()], [7, Math.max(0, 7 - advantage), 1], "after the late check");
+});
+
+test("caretaker: a rerolled repeat stays one, also in the next encounter", async (t) => {
+  const { medic, carer, patient, treat, again, hurt, marked } = await ward(t);
+  await treat(medic, 2, 1);
+  const message = await treat(carer, 2, 3);
+  t.equal([...hurt(), marked()], [7, 4, 1], "after the repeat");
+  const second = await again(message);
+  t.equal([...hurt(), marked()], [7, 4, 1], "after its reroll");
+  const encounter = game.settings.get("starwarsffg", "recoveryEncounter");
+  await game.settings.set("starwarsffg", "recoveryEncounter", encounter + 1);
+  try {
+    await again(second);
+    t.equal([...hurt(), marked()], [7, 4, 1], "after a reroll in the next encounter");
+    t.ok(!game.ffg.EncounterRecovery.used(patient, "medicine"), "the reroll used up the next encounter's treatment");
+  } finally {
+    await game.settings.set("starwarsffg", "recoveryEncounter", encounter);
+  }
+});
+
+test("medicine: a treatment that was refused is refused again when rerolled", async (t) => {
+  const { medic, patient, treat, again, hurt } = await ward(t);
+  const { default: CheckOutcome } = await load("dice/check-outcome.js");
+  await treat(medic, 2, 1);
+  const plan = { patientUuid: patient.uuid, mode: "wounds", critId: null, override: false, method: "medicine", caretaker: null };
+  const late = await roll(t, () => game.ffg.DiceHelpers.rollSkillDirect(medic.system.skills.Medicine, medic.system.characteristics.Intellect, 0, { document: medic, actor: medic, data: medic.system }), { pool: { success: 3, advantage: 3, difficulty: 0 } });
+  await CheckOutcome.settle(late, "medicine", { actorUuid: medic.uuid, plan });
+  t.equal(hurt(), [7, 7], "after the refused check");
+  await again(late);
+  t.equal(hurt(), [7, 7], "after its reroll");
+});

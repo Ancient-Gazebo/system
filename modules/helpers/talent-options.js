@@ -647,8 +647,8 @@ export default class TalentOptions {
     try {
       const actor = rollerOf(app);
       const picked = app?._profileSelection?.skill;
-      // a check swapped by Martial Prowess is still the original attack for the talents that reroll it
-      const skill = MartialProwess.countsAs(app, picked) || picked || baseSkillOf(app, actor);
+      // a check swapped by Martial Prowess or Shared Memories is still the original attack for the talents that reroll it
+      const skill = app?._countsAs || picked || baseSkillOf(app, actor);
       if (skill) out.check = { skill, characteristic: app?._profileSelection?.characteristic || null };
     } catch (err) {
       // a roll with no actor or skill behind it records nothing

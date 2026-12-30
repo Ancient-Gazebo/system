@@ -1376,3 +1376,23 @@ test("review updates: a species' abilities, and those its character has", async 
   t.equal(old.flags.starwarsffg.speciesPicks.VOICE.option, "Vocal Cords", "the answer taken");
   t.equal(granted().map((item) => [item.name, item.system.description]).sort(), [["Keen Smell", "My own words."], ["Reduced Silhouette", "Smaller than most."], ["Vocal Cords", "Speaks."]], "on the character");
 });
+
+test("holsters: the name of the armour does not push a weapon's stats together", async (t) => {
+  const { default: Holsters } = await load("helpers/holsters.js");
+  const hero = await t.actor("character");
+  const weapon = await t.owned(hero, "weapon", { system: { range: { value: "Engaged" }, equippable: { carried: true, equipped: false } } });
+  const holster = { _id: foundry.utils.randomID(), name: "Integrated Holsters", type: "itemattachment", system: { description: "Holds two weapons with an encumbrance of 3 or less in holsters.", itemmodifier: [], attributes: {} } };
+  const armour = await t.owned(hero, "armour", { name: "Jumpsuit of a Very Long Name ".repeat(5).trim(), system: { itemattachment: [holster], equippable: { carried: true, equipped: true } } });
+  await Holsters.set(armour, { [weapon.id]: 1 });
+  const root = await openSheet(hero);
+  const tag = await until(() => root.querySelector(`li.item[data-item-id="${weapon.id}"] .ffg-holster-tag`), "the holster line");
+  // columns have a width only on the tab that shows
+  tag.closest(".tab")?.classList.add("active");
+  const row = tag.closest("li.item");
+  const header = row.closest(".weapon-items").querySelector(".items-header");
+  for (const column of ["damage", "range", "crit"]) {
+    const [cell, title] = [row, header].map((line) => line.querySelector(`.wpn-col-${column}`).getBoundingClientRect());
+    t.ok(title.width > 0, `the ${column} column does not show`);
+    t.ok(Math.abs(cell.width - title.width) < 12, `the ${column} cell is ${cell.width}px wide, its header ${title.width}px`);
+  }
+});

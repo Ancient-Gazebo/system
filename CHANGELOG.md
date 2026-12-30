@@ -32,6 +32,10 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.37`
+* The stats of a holstered weapon no longer run into each other on the character sheet. The line naming the armour it is in is cut short where it
+  does not fit (hover it for the whole name); so is the line under a weapon that is part of an attachment.
+
 `6.0.36`
 * Fixes to the OggDude importer:
   * An import with Skills ticked, over compendiums that were already there, gave every skill description one more page with the same text. The page is

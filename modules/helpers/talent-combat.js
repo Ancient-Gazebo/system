@@ -97,6 +97,7 @@ const IMG = {
 };
 
 const DESTINY_QUERY = "starwarsffg.talentDestiny";
+const CHOICES_QUERY = "starwarsffg.talentChoices";
 const SOCIAL = ["charm", "coercion", "deception", "leadership", "negotiation"];
 const NOBODYS_FOOL = ["charm", "coercion", "deception"];
 
@@ -219,10 +220,18 @@ export async function askCount(title, label, max, { initial = max } = {}) {
  * @param {number} [spec.max]  how many may be ticked
  * @param {boolean} [spec.one]  exactly one is chosen: ticking another takes the first one's place
  * @param {string} [spec.extra]  further form HTML (selects), read back by name
+ * @param {?User} [spec.asker]  whose choice it is, when this runs on the GM's client for a player (`extra` is not sent)
  * @returns {Promise<?{values: string[], form: object}>}
  */
-export async function askChoices({ title, hint = "", choices, max = Infinity, extra = "", one = false }) {
+export async function askChoices({ title, hint = "", choices, max = Infinity, extra = "", one = false, asker = null }) {
   if (!choices?.length && !extra) return null;
+  if (asker?.active && asker.id !== game.user.id) {
+    const plain = choices.map(({ value, label, checked }) => ({ value, label, checked: !!checked }));
+    return asker.query(CHOICES_QUERY, { title, hint, choices: plain, max: Number.isFinite(max) ? max : null, one }, { timeout: 60000 }).catch((err) => {
+      CONFIG.logger?.warn?.("A player did not answer a choice", err);
+      return null;
+    });
+  }
   const boxes = choices
     .map((choice) => `<label class="ffg-talent-choice" style="display:flex;gap:0.4em;align-items:center;"><input type="${one ? "radio" : "checkbox"}" name="choice" value="${escapeHTML(choice.value)}" ${choice.checked ? "checked" : ""} /> ${escapeHTML(choice.label)}</label>`)
     .join("");
@@ -997,6 +1006,12 @@ export default class TalentCombat {
   static register() {
     CheckOutcome.define("attackTalents", (data, ctx) => this._afterResult(data, ctx));
     if (CONFIG.queries) {
+      // a choice the GM's client needs from the player it is carrying something out for
+      CONFIG.queries[CHOICES_QUERY] = async ({ title, hint, choices, max, one } = {}, { user } = {}) => {
+        if (!user?.isGM || !Array.isArray(choices)) throw new Error("Not allowed");
+        const answer = await askChoices({ title, hint, choices, max: max ?? Infinity, one });
+        return answer ? { values: answer.values, form: {} } : null;
+      };
       CONFIG.queries[DESTINY_QUERY] = async ({ actorUuid } = {}, { user } = {}) => {
         const actor = actorUuid ? await fromUuid(actorUuid) : null;
         // only for a character the asking player owns

@@ -161,8 +161,12 @@ function summarizedQualities(weapon) {
 }
 
 /** Pick one weapon of a list (none asked when there is one). */
-export async function pickWeapon(title, weapons) {
+export async function pickWeapon(title, weapons, asker = null) {
   if (weapons.length <= 1) return weapons[0] ?? null;
+  if (asker?.active && asker.id !== game.user.id) {
+    const picked = await askChoices({ title, hint: t("Ask.Weapon"), choices: weapons.map((item, index) => ({ value: item.id, label: item.name, checked: !index })), one: true, asker });
+    return weapons.find((item) => picked?.values?.includes(item.id)) ?? null;
+  }
   const id = await DialogV2.prompt({
     window: { title },
     classes: ["dialog", "starwarsffg"],
@@ -488,30 +492,31 @@ export default class TalentReactions {
     const ffg = ffgOf(message) ?? {};
     const skill = normalize(message.flags?.starwarsffg?.check?.skill ?? message.rolls?.[0]?.data?.system?.skill?.value ?? "");
     const placeable = rollerToken?.object ?? null;
-    const add = (id, name, costs, automation, data = {}) =>
-      out.push({ id: `talent-tr-${id}`, group: "talent", title: t(`Spend.${name}.Title`, data), description: t(`Spend.${name}.Description`, data), costs, max: 1, target: "self", automation });
+    // `by`: the actors whose talent it is, for SpendResults.mayPick
+    const add = (by, id, name, costs, automation, data = {}) =>
+      out.push({ id: `talent-tr-${id}`, by, group: "talent", title: t(`Spend.${name}.Title`, data), description: t(`Spend.${name}.Description`, data), costs, max: 1, target: "self", automation });
     const negative = (threat) => ({ threat, despair: 1 });
 
     if (attack && placeable) {
       const engaged = tokensNear(placeable, { side: "enemy", band: "engaged" });
       const short = tokensNear(placeable, { side: "enemy", band: "short" });
       for (const token of engaged) {
-        if (talentRanks(token.actor, "Overbalance") > 0) add(`overbalance-${token.id}`, "Overbalance", negative(3), { type: "tr-overbalance", from: token.name }, { name: token.name });
+        if (talentRanks(token.actor, "Overbalance") > 0) add([token.actor], `overbalance-${token.id}`, "Overbalance", negative(3), { type: "tr-overbalance", from: token.name }, { name: token.name });
         // the same talent under the name it has now, or the one it had
         const unarmed = UNARMED_IMPROVED.find((name) => talentRanks(token.actor, name) > 0);
-        if (unarmed && !incapacitated(token.actor)) add(`unarmed-block-${token.id}`, "UnarmedBlock", negative(3), { type: "tr-disarm", from: token.name, talent: unarmed }, { name: token.name, talent: unarmed });
+        if (unarmed && !incapacitated(token.actor)) add([token.actor], `unarmed-block-${token.id}`, "UnarmedBlock", negative(3), { type: "tr-disarm", from: token.name, talent: unarmed }, { name: token.name, talent: unarmed });
       }
       for (const token of short) {
         const coercion = rankOf(token.actor, "Coercion");
         if (talentRanks(token.actor, "Rebuke") > 0 && coercion > 0 && !(TalentUses.enabled && TalentUses.used(token.actor, slug("Rebuke"), "turn") && !history.includes(`talent-tr-rebuke-${token.id}`))) {
-          add(`rebuke-${token.id}`, "Rebuke", negative(2), { type: "tr-strain", amount: coercion, from: token.name, stamp: token.actor.uuid, talent: "Rebuke" }, { name: token.name, count: coercion });
+          add([token.actor], `rebuke-${token.id}`, "Rebuke", negative(2), { type: "tr-strain", amount: coercion, from: token.name, stamp: token.actor.uuid, talent: "Rebuke" }, { name: token.name, count: coercion });
         }
       }
       // Side Step (Improved): a target that side-stepped hits back with an equipped Ranged (Light / Heavy) weapon
       for (const uuid of message.flags?.starwarsffg?.attack?.targets ?? []) {
         const token = fromUuidSync(uuid, { strict: false });
         const step = marker(token?.actor, TMARK.sideStep);
-        if (step?.flags?.starwarsffg?.sideStepImproved && equippedWeapons(token.actor, RANGED).length) add(`side-step-${token.id}`, "SideStep", negative(3), { type: "tr-hitBack", actorUuid: token.actor.uuid, from: token.name }, { name: token.name });
+        if (step?.flags?.starwarsffg?.sideStepImproved && equippedWeapons(token.actor, RANGED).length) add([token.actor], `side-step-${token.id}`, "SideStep", negative(3), { type: "tr-hitBack", actorUuid: token.actor.uuid, from: token.name }, { name: token.name });
       }
     }
     if (attack) {
@@ -522,22 +527,23 @@ export default class TalentReactions {
         const token = fromUuidSync(uuid, { strict: false });
         if (!token?.actor || talentRanks(token.actor, `${talent} (Improved)`) <= 0 || incapacitated(token.actor)) continue;
         const cost = (talentRanks(token.actor, `${talent} (Supreme)`) > 0 ? 2 : 3) - (talent === "Deflect" && GearRules.saber(token.actor).reflectStrain ? 1 : 0) + Traits.dearerBlock(TalentAutomation.attacker(message), talent, message.rolls?.[0]?.data);
-        add(`${talent.toLowerCase()}-${token.id}`, `${talent}Improved`, negative(cost), { type: talent === "Block" ? "tr-blockBack" : "tr-deflectBack", tokenUuid: uuid, from: token.name }, { name: token.name });
+        add([token.actor], `${talent.toLowerCase()}-${token.id}`, `${talent}Improved`, negative(cost), { type: talent === "Block" ? "tr-blockBack" : "tr-deflectBack", tokenUuid: uuid, from: token.name }, { name: token.name });
       }
       // Barrel Roll (Supreme): the vehicle rolled away from an Auto-fire, Blast or Guided weapon's hit
       const spray = (message.rolls?.[0]?.data?.system?.doNotSubmit?.qualities ?? []).some((quality) => /auto-?\s?fire|\bblast\b|\bguided\b/i.test(quality?.name ?? ""));
       for (const uuid of spray ? message.flags?.starwarsffg?.barrelRoll ?? [] : []) {
         const token = fromUuidSync(uuid, { strict: false });
-        if (token?.actor && crewWith(token.actor, `${BARREL} (Supreme)`).length) add(`barrel-${token.id}`, "BarrelRoll", negative(3), { type: "tr-barrelBack", tokenUuid: uuid, from: token.name }, { name: token.name });
+        const crew = token?.actor ? crewWith(token.actor, `${BARREL} (Supreme)`) : [];
+        if (crew.length) add(crew, `barrel-${token.id}`, "BarrelRoll", negative(3), { type: "tr-barrelBack", tokenUuid: uuid, from: token.name }, { name: token.name });
       }
     }
     if (!attack && SOCIAL.includes(skill) && targetActor && (Number(ffg.threat) >= 2 || Number(ffg.despair) >= 1)) {
       const coercion = rankOf(targetActor, "Coercion");
-      if (talentRanks(targetActor, "Twisted Words") > 0 && coercion > 0) add("twisted-words", "TwistedWords", negative(2), { type: "tr-twistedWords", actorUuid: targetActor.uuid, amount: coercion }, { name: targetActor.name, count: coercion });
+      if (talentRanks(targetActor, "Twisted Words") > 0 && coercion > 0) add([targetActor], "twisted-words", "TwistedWords", negative(2), { type: "tr-twistedWords", actorUuid: targetActor.uuid, amount: coercion }, { name: targetActor.name, count: coercion });
       // Respond In Kind: the target or an ally of it with the talent
       const targetToken = targetActor.getActiveTokens?.()[0] ?? null;
-      const responders = targetToken ? [targetToken, ...tokensNear(targetToken, { side: "ally", band: "extreme" })].filter((token) => talentRanks(token.actor, "Respond In Kind") > 0) : talentRanks(targetActor, "Respond In Kind") > 0 ? [{ name: targetActor.name, document: { disposition: null } }] : [];
-      if (responders.length) add("respond-in-kind", "RespondInKind", negative(3), { type: "tr-respondInKind", side: targetToken?.document?.disposition ?? null, from: responders[0].name }, { name: responders[0].name });
+      const responders = targetToken ? [targetToken, ...tokensNear(targetToken, { side: "ally", band: "extreme" })].filter((token) => talentRanks(token.actor, "Respond In Kind") > 0) : talentRanks(targetActor, "Respond In Kind") > 0 ? [{ name: targetActor.name, actor: targetActor, document: { disposition: null } }] : [];
+      if (responders.length) add(responders.map((token) => token.actor), "respond-in-kind", "RespondInKind", negative(3), { type: "tr-respondInKind", side: targetToken?.document?.disposition ?? null, from: responders[0].name }, { name: responders[0].name });
     }
     return out;
   }
@@ -577,7 +583,7 @@ export default class TalentReactions {
         return { summary: t("Done.RespondInKind", { name: foe.name, from: automation.from }) };
       case "tr-hitBack": {
         const defender = await fromUuid(automation.actorUuid).catch(() => null);
-        const weapon = await pickWeapon("Side Step (Improved)", equippedWeapons(defender, RANGED));
+        const weapon = await pickWeapon("Side Step (Improved)", equippedWeapons(defender, RANGED), automation.asker);
         if (!weapon) throw new Error(t("Errors.NoWeapon"));
         const hit = await hitWith(weapon, foe);
         return { summary: t("Done.HitBack", { name: foe.name, from: defender.name, weapon: weapon.name, damage: hit.damage, count: hit.applied }) };
@@ -585,7 +591,7 @@ export default class TalentReactions {
       case "tr-blockBack": {
         const defender = (await fromUuid(automation.tokenUuid).catch(() => null))?.actor;
         const weapons = equippedWeapons(defender, MELEE);
-        const weapon = await pickWeapon("Block (Improved)", [...weapons, unarmed(defender)]);
+        const weapon = await pickWeapon("Block (Improved)", [...weapons, unarmed(defender)], automation.asker);
         if (!weapon) throw new Error(t("Errors.NoWeapon"));
         const hit = await hitWith(weapon, foe);
         return { summary: t("Done.HitBack", { name: foe.name, from: automation.from, weapon: weapon.name, damage: hit.damage, count: hit.applied }) };
@@ -596,7 +602,7 @@ export default class TalentReactions {
         // the attacker is offered first, when it is close enough
         const foes = own ? tokensNear(own, { side: "enemy", band: "medium" }).sort((a, b) => (b.actor.uuid === foe.uuid) - (a.actor.uuid === foe.uuid)) : [];
         if (!foes.length) throw new Error(t("Errors.NoFoeMedium"));
-        const picked = await this._pickFoe("Deflect (Improved)", foes, foe);
+        const picked = await this._pickFoe("Deflect (Improved)", foes, foe, automation.asker);
         if (!picked) throw new Error(t("Errors.NoFoeMedium"));
         // "the same damage as the initial hit"
         const itemData = message.rolls?.[0]?.data;
@@ -612,7 +618,7 @@ export default class TalentReactions {
         const same = (token) => token.document.disposition === own.document.disposition && [FRIENDLY, HOSTILE].includes(own.document.disposition);
         const foes = own ? tokensNear(own, { side: "any", band: "extreme" }).filter((token) => token.actor.type === "vehicle" && !same(token)) : [];
         if (!foes.length) throw new Error(t("Errors.NoFoeVehicle"));
-        const picked = await this._pickFoe(`${BARREL} (Supreme)`, foes, foe);
+        const picked = await this._pickFoe(`${BARREL} (Supreme)`, foes, foe, automation.asker);
         if (!picked) throw new Error(t("Errors.NoFoeVehicle"));
         const itemData = message.rolls?.[0]?.data;
         const hit = await hitFor(shownStat(itemData?.system?.damage), itemData, picked.actor);
@@ -690,9 +696,11 @@ export default class TalentReactions {
     return null;
   }
 
-  static async _pickFoe(title, foes, preferred = null) {
-    if (foes.length === 1) return foes[0];
-    const picked = await askChoices({ title, hint: t("Ask.Foe"), choices: foes.map((token, index) => ({ value: token.document.uuid, label: token.name, checked: preferred ? token.actor?.uuid === preferred.uuid : index === 0 })), one: true });
+  static async _pickFoe(title, foes, preferred = null, asker = null) {
+    // the GM's client sees the hidden ones; the player it asks does not
+    if (asker && !asker.isGM) foes = foes.filter((token) => !token.document.hidden);
+    if (foes.length <= 1) return foes[0] ?? null;
+    const picked = await askChoices({ title, asker, hint: t("Ask.Foe"), choices: foes.map((token, index) => ({ value: token.document.uuid, label: token.name, checked: preferred ? token.actor?.uuid === preferred.uuid : index === 0 })), one: true });
     return foes.find((token) => picked?.values?.includes(token.document.uuid)) ?? null;
   }
 

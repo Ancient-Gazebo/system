@@ -743,7 +743,7 @@ export default class TalentUpgrades {
     for (const uuid of flags.nobodysFool ?? []) {
       const fool = fromUuidSync(uuid, { strict: false });
       const count = talentRanks(fool, "Nobody's Fool");
-      if (count) out.push({ id: `talent-tu-fool-${fool.id}`, group: "talent", title: `${t("NobodysFool.Title")}: ${nameOf(fool)}`, description: t("NobodysFool.Description", { name: nameOf(fool), count }), costs: { threat: 3, despair: 1 }, max: 1, automation: { type: "tu-fool", count } });
+      if (count) out.push({ id: `talent-tu-fool-${fool.id}`, by: [fool], group: "talent", title: `${t("NobodysFool.Title")}: ${nameOf(fool)}`, description: t("NobodysFool.Description", { name: nameOf(fool), count }), costs: { threat: 3, despair: 1 }, max: 1, automation: { type: "tu-fool", count } });
     }
     const ranks = talentRanks(roller, "Confidence");
     if (flags.fearRoll && ranks && has(roller, improved("Confidence"))) offer("confidence", { triumph: 1 }, { count: ranks }, { count: ranks });

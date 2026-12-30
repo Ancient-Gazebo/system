@@ -161,6 +161,7 @@ export default class TalentSwashbuckler {
       const text = melee ? "BladeslingerMelee" : "BladeslingerRanged";
       out.push({
         id: `talent-sb-bladeslinger-${token.id}`,
+        by: [token.actor],
         group: "talent",
         title: t("Spend.Bladeslinger.Title", { name: token.name }),
         description: t(`Spend.${text}.Description`, { name: token.name }),
@@ -185,10 +186,10 @@ export default class TalentSwashbuckler {
     if (!back) {
       const foes = this._engagedFoes(defender);
       if (!foes.length) throw new Error(game.i18n.localize("SWFFG.TalentReactions.Errors.NoEngagedFoe"));
-      foe = await TalentReactions._pickFoe(SLINGER, foes, roller);
+      foe = await TalentReactions._pickFoe(SLINGER, foes, roller, automation.asker);
       if (!foe) throw new Error(t("Errors.NothingPicked"));
     }
-    const weapon = await pickWeapon(SLINGER, equippedWeapons(defender.actor, back ? LIGHT : MELEE));
+    const weapon = await pickWeapon(SLINGER, equippedWeapons(defender.actor, back ? LIGHT : MELEE), automation.asker);
     if (!weapon) throw new Error(game.i18n.localize("SWFFG.TalentReactions.Errors.NoWeapon"));
     return { summary: await this._strike(defender.actor, automation.from, weapon, foe) };
   }

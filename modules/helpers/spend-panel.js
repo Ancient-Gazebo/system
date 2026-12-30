@@ -147,10 +147,11 @@ export default class SpendPanel {
 
   /** What can be bought from this roll by this user, with the picks that still stand. */
   static _read(message, state) {
-    const allowed = SpendResults.symbolsFor(game.user);
+    const allowed = SpendResults.symbolsFor(game.user, message);
     const remaining = SpendResults.remaining(message);
     for (const symbol of SYMBOLS) if (!allowed.includes(symbol)) remaining[symbol] = 0;
     const options = SpendResults.options(message, state.context)
+      .filter((option) => SpendResults.mayPick(game.user, option))
       .map((option) => ({ ...option, costs: Object.fromEntries(Object.entries(option.costs).filter(([symbol]) => allowed.includes(symbol))) }))
       .filter((option) => Object.keys(option.costs).length);
     const byId = new Map(options.map((option) => [option.id, option]));
@@ -193,7 +194,8 @@ export default class SpendPanel {
   static _build(message, state, { bought = false } = {}) {
     const read = this._read(message, state);
     const rolled = SpendResults.rolled(message);
-    const allowed = SpendResults.symbolsFor(game.user);
+    const allowed = SpendResults.symbolsFor(game.user, message);
+    const note = SpendResults.canSpend(game.user, message) ? "SWFFG.Spend.Dialog.PlayerNote" : "SWFFG.Spend.Dialog.FoeNote";
     const panel = document.createElement("div");
     panel.className = `ffg-spend-panel${state.pending ? " pending" : ""}`;
 
@@ -214,7 +216,7 @@ export default class SpendPanel {
     panel.innerHTML = `
       <div class="ffg-spend-badges">${badges}</div>
       <div class="ffg-spend-switch">${tabs}</div>
-      ${game.user.isGM ? "" : `<p class="ffg-spend-none">${loc("SWFFG.Spend.Dialog.PlayerNote")}</p>`}
+      ${game.user.isGM ? "" : `<p class="ffg-spend-none">${loc(note)}</p>`}
       <div class="ffg-spend-list">${groups || `<p class="ffg-spend-none">${loc("SWFFG.Spend.Dialog.Nothing")}</p>`}</div>
       ${bought ? this._bought(message) : ""}
       ${count ? `

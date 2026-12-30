@@ -1396,3 +1396,71 @@ test("holsters: the name of the armour does not push a weapon's stats together",
     t.ok(Math.abs(cell.width - title.width) < 12, `the ${column} cell is ${cell.width}px wide, its header ${title.width}px`);
   }
 });
+
+test("spend results: players spend an NPC's threat and despair, and nothing else of it", async (t) => {
+  const { default: SpendResults } = await load("helpers/spend-results.js");
+  const { hero, weapon, enemy, own, other } = await duel(t);
+  const player = t.track(await User.create({ name: `Test Player ${foundry.utils.randomID(4)}`, role: CONST.USER_ROLES.PLAYER }));
+  await hero.update({ [`ownership.${player.id}`]: CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER });
+  const gun = await t.owned(enemy, "weapon", { name: "Foe Blaster", system: { skill: { value: "Ranged: Light" }, damage: { value: 6 }, crit: { value: 3 }, range: { value: "Medium" } } });
+  other.object.control();
+  own.object.setTarget(true, { releaseOthers: true });
+  const pool = { advantage: 0, threat: 12 };
+  const foe = await roll(t, () => game.ffg.DiceHelpers.rollItem(gun.id, enemy.id), { pool });
+  other.object.setTarget(true, { releaseOthers: true });
+  const mine = await roll(t, () => game.ffg.DiceHelpers.rollItem(weapon.id, hero.id), { pool });
+  t.equal(SpendResults.symbolsFor(player, foe), ["threat", "despair"], "of the NPC's roll");
+  t.equal(SpendResults.symbolsFor(player, mine), ["advantage", "triumph"], "of the player's own character");
+  t.equal(SpendResults.symbolsFor(game.user, foe).length, 4, "the GM's");
+  t.ok(!SpendResults.canSpend(player, foe), "the NPC's roll is the player's to reroll");
+
+  // carried out for the player, as the GM's client does it
+  const spend = async (message, optionId, symbol) => {
+    const before = new Set(game.messages.keys());
+    await SpendResults.process({ messageId: message.id, context: "combat", picks: [{ optionId, symbol, targetUuid: own.uuid }], userId: player.id });
+    await sleep(100);
+    return game.messages.filter((one) => !before.has(one.id) && SpendResults.reportOf(one)).map((one) => t.track(one));
+  };
+  const left = SpendResults.remaining(foe).threat;
+  t.equal((await spend(foe, "boostTarget", "threat")).length, 1, "the boost was not bought");
+  t.equal(left - SpendResults.remaining(foe).threat, 2, "threat spent");
+  t.equal((await spend(foe, "recoverStrain", "advantage")).length, 0, "the NPC's advantage was spent");
+  t.equal((await spend(mine, "sufferStrain", "threat")).length, 0, "the player spent their own threat");
+
+  // whispered to the GM, or a friend's: not for the players
+  await foe.update({ whisper: [game.user.id] });
+  t.equal(SpendResults.symbolsFor(player, foe), [], "of a roll they cannot see");
+  await foe.update({ whisper: [] });
+  await other.update({ disposition: CONST.TOKEN_DISPOSITIONS.FRIENDLY });
+  t.equal(SpendResults.symbolsFor(player, foe), [], "of a friendly NPC's roll");
+});
+
+test("spend results: a defender's talent is its own player's, and an NPC's untargeted roll lands on the spender", async (t) => {
+  const { default: SpendResults } = await load("helpers/spend-results.js");
+  const { hero, enemy, own, other } = await duel(t);
+  const [player, friend] = [t.track(await User.create({ name: `Test Player ${foundry.utils.randomID(4)}`, role: 1 })), t.track(await User.create({ name: `Test Friend ${foundry.utils.randomID(4)}`, role: 1 }))];
+  await hero.update({ [`ownership.${player.id}`]: CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER });
+  await t.owned(hero, "talent", { name: "Block (Improved)" });
+  const club = await t.owned(enemy, "weapon", { name: "Foe Club", system: { skill: { value: "Melee" }, damage: { value: 3 }, crit: { value: 4 }, range: { value: "Engaged" } } });
+  other.object.control();
+  own.object.setTarget(true, { releaseOthers: true });
+  const pool = { advantage: 0, threat: 12 };
+  const message = await roll(t, () => game.ffg.DiceHelpers.rollItem(club.id, enemy.id), { pool });
+  const block = SpendResults.options(message, "combat").find((option) => option.id === `talent-tr-block-${own.id}`);
+  t.ok(block, "Block (Improved) is not offered");
+  t.equal([player, friend, game.user].map((user) => SpendResults.mayPick(user, block)), [true, false, true], "who may hit back");
+  const threat = SpendResults.remaining(message).threat;
+  await SpendResults.process({ messageId: message.id, context: "combat", picks: [{ optionId: block.id, symbol: "threat" }], userId: friend.id });
+  t.equal(SpendResults.remaining(message).threat, threat, "spent by somebody else");
+
+  // nobody targeted, while the players have the NPC in their sights
+  await message.update({ "flags.starwarsffg.attack.targets": [] });
+  own.object.setTarget(false, { releaseOthers: true });
+  t.equal(SpendResults.targetChoices(message, "target", player).map((choice) => choice.uuid), [own.uuid], "whom it lands on");
+  t.equal(SpendResults.targetChoices(message, "target", friend), [], "for a player with nobody on the scene");
+
+  // the players' own ship, fired by the GM
+  const ship = await t.actor("vehicle", { flags: { starwarsffg: { crew: [{ actor_id: hero.id, role: "Pilot" }] } } });
+  const fake = { author: game.user, whisper: [], flags: {}, speaker: { actor: ship.id } };
+  t.equal(SpendResults.symbolsFor(player, fake), [], "of their own ship's roll");
+});

@@ -471,7 +471,7 @@ export default class CrewActions {
         return done("deepScan");
       case "weaponDown": {
         const weapons = shipWeapons(other);
-        const picked = weapons.length > 1 ? await askChoices({ title: t("Spend.weaponDown.Title"), choices: weapons.map((weapon, index) => ({ value: weapon.id, label: weapon.name, checked: !index })), one: true }) : { values: [weapons[0]?.id] };
+        const picked = weapons.length > 1 ? await askChoices({ asker: automation.asker, title: t("Spend.weaponDown.Title"), choices: weapons.map((weapon, index) => ({ value: weapon.id, label: weapon.name, checked: !index })), one: true }) : { values: [weapons[0]?.id] };
         const weapon = other.items.get(picked?.values?.[0]);
         if (!weapon) throw new Error(t("Errors.NoWeapons"));
         await mark(other, { key: KEY.weaponDown, name: t("Marker.weaponDown", { weapon: weapon.name }), img: "icons/svg/cancel.svg", flags: { weaponId: weapon.id }, life: { rounds: 1 } });
@@ -490,7 +490,7 @@ export default class CrewActions {
         return done("veerOff");
       case "component": {
         const components = IonRules.components(other);
-        const picked = await askChoices({ title: t("Spend.component.Title"), choices: components.map((component, index) => ({ value: component, label: game.i18n.localize(`SWFFG.Ion.Component.${component}.Name`), checked: !index })), one: true });
+        const picked = await askChoices({ asker: automation.asker, title: t("Spend.component.Title"), choices: components.map((component, index) => ({ value: component, label: game.i18n.localize(`SWFFG.Ion.Component.${component}.Name`), checked: !index })), one: true });
         if (!picked?.values?.[0]) throw new Error(t("Errors.NothingPicked"));
         await IonRules.componentHit(other, picked.values[0], { sourceMessage: message, targetName: other.name });
         return done("component");

@@ -34,7 +34,7 @@ import PopoutEditor from "../popout-editor.js";
 import WeaponQualities, { CRIT_ACTIVATION_MAX } from "./weapon-qualities.js";
 import TwoWeapon, { SECOND_CRIT_OPTION } from "./two-weapon.js";
 import { applyToTargetActor } from "./gm-bridge.js";
-import { NEXT_CHECK, STATUS, applyNextCheckLocal, findStatusEffect, nextCheckCount, removeNextCheckLocal, removeStatusLocal, statusLabel, strainTrack } from "./status-effects.js";
+import { NEXT_CHECK, STATUS, applyNextCheckLocal, findStatusEffect, nextCheckCount, removeNextCheckLocal, removeStatusLocal, statusLabel, strainTrack, crewActors } from "./status-effects.js";
 import { activeCombat, combatantDisposition, isActorsTurn, slotClaimant, usesSlots } from "./combat-turns.js";
 import { escapeHTML, loc } from "./html.js";
 import ImprovisedWeapons from "./improvised-weapons.js";
@@ -87,6 +87,8 @@ export const SYMBOLS = ["advantage", "triumph", "threat", "despair"];
 const SYMBOL_CODE = { advantage: "[AD]", triumph: "[TR]", threat: "[TH]", despair: "[DE]" };
 /** Players spend what they rolled in their favour; what went against them is the GM's to spend. */
 export const PLAYER_SYMBOLS = ["advantage", "triumph"];
+/** What went against an NPC is the players' to spend, as well as the GM's. */
+export const FOE_SYMBOLS = ["threat", "despair"];
 
 /**
  * The built-in options. `costs` lists every way an option can be paid for; `target` says who an
@@ -260,7 +262,10 @@ export default class SpendResults {
     return Boolean(message?.flags?.core?.initiativeRoll);
   }
 
-  /** Whether a user may spend from this roll at all. */
+  /**
+   * Whether a roll is this user's own to decide about: the GM's, its author's and its character's owners'. The rerolls
+   * ask this too; what may be spent from a roll is {@link symbolsFor}.
+   */
   static canSpend(user, message) {
     if (!user || !message || this._isInitiative(message)) return false;
     // A Destiny Reroll replaced this roll (helpers/destiny-reroll.js); its results are the new roll's.
@@ -272,9 +277,32 @@ export default class SpendResults {
     return Boolean(actor?.testUserPermission?.(user, "OWNER"));
   }
 
-  /** The result symbols a user is allowed to spend. */
-  static symbolsFor(user) {
-    return user?.isGM ? SYMBOLS : PLAYER_SYMBOLS;
+  /**
+   * Whether a roll is an NPC's whose threat and despair the players may spend: rolled by a GM for somebody no player
+   * owns and who is not on the players' side, on a card this user can see.
+   */
+  static isFoeRoll(user, message) {
+    if (!user || !message || this._isInitiative(message) || message.flags?.starwarsffg?.destinyRerolledAs) return false;
+    const author = message.author ?? game.users.get(message.user);
+    if (!author?.isGM || message.blind) return false;
+    const whisper = (message.whisper ?? []).map((entry) => entry?.id ?? entry);
+    if (whisper.length && !whisper.includes(user.id)) return false;
+    const actor = this.rollerActor(message);
+    // a vehicle's token has no side of its own, as a rule: its crew's counts
+    if (!actor || actor.hasPlayerOwner || crewActors(actor).some((member) => member.hasPlayerOwner)) return false;
+    const side = this.rollerToken(message)?.disposition ?? actor.prototypeToken?.disposition;
+    return side !== CONST.TOKEN_DISPOSITIONS.FRIENDLY;
+  }
+
+  /** The result symbols a user is allowed to spend from a roll; none when it is not theirs to spend from. */
+  static symbolsFor(user, message) {
+    if (this.canSpend(user, message)) return user.isGM ? SYMBOLS : PLAYER_SYMBOLS;
+    return this.isFoeRoll(user, message) ? FOE_SYMBOLS : [];
+  }
+
+  /** Whether a user may use an option at all: what a character's own talent offers (`by`) is for whoever plays it. */
+  static mayPick(user, option) {
+    return user.isGM || !option.by || option.by.some((actor) => actor?.testUserPermission?.(user, "OWNER"));
   }
 
   /* -------------------------------------------- */
@@ -308,10 +336,12 @@ export default class SpendResults {
    * Who an option with a target can be aimed at.
    * @param {ChatMessage} message
    * @param {"self"|"target"|"ally"} mode
-   * @param {User} user  the spender (their live targets are the last fallback for "target")
+   * @param {?User} [spender]  the spender. For "target" on their own side's roll their live targets are the last fallback.
+   *   On an NPC's roll with nobody targeted it is their own characters: what they have targeted is a foe of theirs
    * @returns {{uuid: string, name: string, actor: Actor}[]}
    */
-  static targetChoices(message, mode, user = game.user) {
+  static targetChoices(message, mode, spender = null) {
+    const user = spender ?? game.user;
     if (mode === "self") {
       const actor = this.rollerActor(message);
       return actor ? [{ uuid: actor.uuid, name: this.rollerToken(message)?.name || actor.name, actor }] : [];
@@ -327,11 +357,16 @@ export default class SpendResults {
         .filter(Boolean);
       if (recorded.length) return recorded;
       const author = message.author ?? game.users.get(message.user);
-      for (const source of [author, user]) {
+      const ownSide = this.canSpend(user, message);
+      for (const source of ownSide ? [author, user] : [author]) {
         const live = Array.from(source?.targets ?? []).map((token) => this._choice(token.document)).filter(Boolean);
         if (live.length) return live;
       }
-      return [];
+      if (ownSide || !spender) return [];
+      const mine = (actor) => actor && actor.type !== "vehicle" && actor.testUserPermission(user, "OWNER");
+      const own = (this._scene(message)?.tokens ?? []).filter((token) => mine(token.actor)).map((token) => this._choice(token));
+      if (own.length) return own;
+      return mine(user.character) ? [{ uuid: user.character.uuid, name: user.character.name, actor: user.character }] : [];
     }
 
     // "ally": everyone on the roller's side of the scene, the roller included.
@@ -692,8 +727,7 @@ export default class SpendResults {
       .map((symbol) => `<span class="ffg-spend-badge${remaining[symbol] ? "" : " spent"}" data-tooltip="${loc(`SWFFG.Spend.Symbols.${symbol}`)}">${symbolIcon(symbol)}<b>${remaining[symbol]}</b></span>`)
       .join("");
 
-    const allowed = this.symbolsFor(game.user);
-    const canSpend = this.canSpend(game.user, message) && allowed.some((symbol) => remaining[symbol] > 0);
+    const canSpend = this.symbolsFor(game.user, message).some((symbol) => remaining[symbol] > 0);
 
     const strip = document.createElement("div");
     strip.className = "ffg-spend-strip";
@@ -783,7 +817,9 @@ export default class SpendResults {
     const fail = (key) => this._feedback(user.id, game.i18n.localize(key), "warn", { messageId: message.id });
 
     if (!this.enabled) return fail("SWFFG.Spend.Errors.Disabled");
-    if (!this.canSpend(user, message)) return fail("SWFFG.Spend.Errors.NoPermission");
+    if (!this.symbolsFor(user, message).length) return fail("SWFFG.Spend.Errors.NoPermission");
+    // with no GM on, a player cannot record a spend on somebody else's roll: say so before anything is applied
+    if (!message.canUserModify(game.user, "update")) return fail("SWFFG.GMBridge.NoGM");
     const picks = (Array.isArray(request.picks) ? request.picks : []).slice(0, MAX_PICKS);
     if (!picks.length) return;
 
@@ -827,7 +863,8 @@ export default class SpendResults {
     const symbol = pick?.symbol;
     const cost = option?.costs?.[symbol];
     if (!option || !cost) return fail("SWFFG.Spend.Errors.OptionMissing");
-    if (!this.symbolsFor(user).includes(symbol)) return fail("SWFFG.Spend.Errors.GMOnly");
+    if (!this.symbolsFor(user, message).includes(symbol)) return fail(this.canSpend(user, message) ? "SWFFG.Spend.Errors.GMOnly" : "SWFFG.Spend.Errors.FoeOnly");
+    if (!this.mayPick(user, option)) return fail("SWFFG.Spend.Errors.NotYours");
     const blocked = this.unavailableReason(message, option);
     if (blocked) return { title: option.title, error: blocked };
 
@@ -859,7 +896,7 @@ export default class SpendResults {
     // be charged for.
     let result;
     try {
-      result = await this._automate(message, option, target, mode, pick.placed);
+      result = await this._automate(message, option, target, mode, { placed: pick.placed, user });
     } catch (err) {
       CONFIG.logger?.warn?.("Spend Results: automation failed", err);
       return { title: option.title, error: err?.message || game.i18n.localize("SWFFG.Spend.Errors.Failed"), level: "error" };
@@ -980,12 +1017,13 @@ export default class SpendResults {
   }
 
   /**
-   * Apply an option's mechanical effect.
+   * Apply an option's mechanical effect. `user` is the spender: what is left to choose is asked on their screen.
    * @returns {Promise<?{summary: ?string, extraHits?: number, secondHits?: number, undo?: object}>} `undo`: see {@link _revert}
    */
-  static async _automate(message, option, target, mode, placed = null) {
-    const automation = option.automation;
+  static async _automate(message, option, target, mode, { placed = null, user = null } = {}) {
+    let automation = option.automation;
     if (!automation) return null;
+    if (/^(tr|sb|cw)-/.test(String(automation.type))) automation = { ...automation, asker: user };
     const noGM = () => new Error(game.i18n.localize("SWFFG.GMBridge.NoGM"));
 
     if (automation.type === "quality") return WeaponQualities.applyQuality(message, automation, target);

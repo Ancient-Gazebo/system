@@ -32,6 +32,15 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.38`
+* Players can spend the threat and despair of an NPC's roll. Its card now has the Spend button for them too, and the list behind it offers what threat
+  and despair buy; the NPC's advantage and triumph stay the GM's. It is for rolls the GM makes in the open, for an NPC whose token is not friendly.
+  * What a character's own talent offers there (Block, Deflect, Rebuke, Twisted Words, Bladeslinger and the like) is only for the player of that
+    character, and the GM.
+  * Where a spend leaves a weapon or a foe to choose, the player who spent is asked, not the GM.
+  * When the NPC had nobody targeted, what lands on "the target" goes to the spending player's own character.
+* Without a GM connected, spending from a roll somebody else made is refused before anything is applied. Before, the effect landed and was not paid for.
+
 `6.0.37`
 * The stats of a holstered weapon no longer run into each other on the character sheet. The line naming the armour it is in is cut short where it
   does not fit (hover it for the whole name); so is the line under a weapon that is part of an attachment.

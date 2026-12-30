@@ -499,7 +499,7 @@ export default class TalentMisc {
     if (skill === "coercion" && has(roller, NO_ESCAPE)) add("no-escape", "NoEscape", { advantage: 2 }, { max: 1, target: "target", automation: { type: "tx-noEscape" } });
     if (skill === "discipline") {
       const holder = this._warden(message, roller, rollerToken);
-      if (holder) add("no-escape-foe", "NoEscapeFoe", { threat: 2 }, { max: 1, target: "self", automation: { type: "tx-noEscape", self: true } }, { name: holder });
+      if (holder) add("no-escape-foe", "NoEscapeFoe", { threat: 2 }, { max: 1, target: "self", by: [holder.actor], automation: { type: "tx-noEscape", self: true } }, { name: holder.name });
     }
     if (message.flags?.starwarsffg?.nexusSearch) add("nexus-search", "NexusSearch", { despair: 1 }, { max: 1 });
     const check = message.flags?.starwarsffg?.talentAction;
@@ -510,11 +510,11 @@ export default class TalentMisc {
     return out;
   }
 
-  /** The name of an enemy of the roller with No Escape: a target of the check, or one on the map. */
+  /** An enemy's token of the roller with No Escape: a target of the check, or one on the map. */
   static _warden(message, roller, rollerToken) {
     const targets = (message.flags?.starwarsffg?.attack?.targets ?? []).map((uuid) => fromUuidSync(uuid, { strict: false })).filter((token) => token?.actor && token.actor.uuid !== roller.uuid);
     const near = rollerToken?.object ? tokensNear(rollerToken.object, { side: "enemy", band: "extreme" }) : [];
-    return [...targets, ...near].find((token) => has(token.actor, NO_ESCAPE))?.name ?? null;
+    return [...targets, ...near].find((token) => has(token.actor, NO_ESCAPE)) ?? null;
   }
 
   static async automate(_message, automation, target, roller) {

@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `6.0.37`, compatibility minimum 14 /
+(`system.json`: id `starwarsffg`, version `6.0.38`, compatibility minimum 14 /
 verified `"14.371"` — **V14 only**; V13 support was dropped in 5.0.27). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -500,9 +500,10 @@ on purpose — they are not build output to be regenerated.
     zones), `helpers/opposed-check.js`, `helpers/competitive-check.js` (card flag `contestCard`; each roll carries `contest`)
     and `helpers/attachment-fit.js` (what an attachment is made for, flag `fits`; asks, never refuses).
     Since 6.0.24: `helpers/spend-panel.js` (the Spend Results list, drawn and answered here for both places it opens in, per user, `spendLayout`: "window" (default, `SpendResultsDialog`) / "card". It only picks:
-    options, targets and checks are SpendResults', whose `process` carries a request's `picks` out in order. The report card's flag
+    options, targets and checks are SpendResults' (who may spend which symbols of a roll is `symbolsFor(user, message)`, an NPC's threat and despair by any
+    player included; `canSpend` only says whose roll it is; an option with `by`, the actors whose talent it is, is for their owners, `mayPick`), whose `process` carries a request's `picks` out in order. The report card's flag
     `spendReport` holds the lines; what `_automate` returns as `undo` is what `_revert` takes back, so a new automation that can be
-    reversed returns one) and `helpers/conditional-effects.js` (Only Sometimes: effect flags `conditional` / `conditionalWhen`; the
+    reversed returns one, and one that opens a window asks `automation.asker`, the spender, through `askChoices`: it runs on the GM's client) and `helpers/conditional-effects.js` (Only Sometimes: effect flags `conditional` / `conditionalWhen`; the
     dice are left out by `ActiveEffectFFG#shouldApplyChange`, so code that reads dice off an effect's CHANGES must ask
     `effect.isConditionalChange(change)`) and `helpers/xp-purchase.js` (what an
     advance costs, buying and refunding it, for the sheet and the creator alike; talents and upgrades inside a tree are bought in item-sheet-ffg.js)

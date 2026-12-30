@@ -1020,7 +1020,7 @@ export default class TalentMystic {
     if (!this.enabled || !roller) return [];
     const out = [];
     const flags = message.flags?.starwarsffg ?? {};
-    const add = (id, name, costs, target, automation, data = {}) => out.push({ id: `talent-tm-${id}`, group: "talent", title: t(`Spend.${name}.Title`, data), description: t(`Spend.${name}.Description`, data), costs, max: 1, target, automation });
+    const add = (id, name, costs, target, automation, data = {}, by = null) => out.push({ id: `talent-tm-${id}`, by, group: "talent", title: t(`Spend.${name}.Title`, data), description: t(`Spend.${name}.Description`, data), costs, max: 1, target, automation });
 
     if (!attack && SOCIAL.includes(normalize(flags.check?.skill)) && targetActor) {
       const improved = "Sphere of Influence (Improved)";
@@ -1033,7 +1033,7 @@ export default class TalentMystic {
         if (!band || BANDS.indexOf(band) <= BANDS.indexOf("medium")) add("sphere", "Sphere", { advantage: 4, triumph: 1 }, "target", { type: "tm-stagger", holder: roller.uuid });
       }
       if (foes && has(targetActor, improved) && free(targetActor, "talent-tm-sphere-foe")) {
-        add("sphere-foe", "SphereFoe", { threat: 4, despair: 1 }, "self", { type: "tm-stagger", holder: targetActor.uuid }, { name: targetToken?.name ?? targetActor.name });
+        add("sphere-foe", "SphereFoe", { threat: 4, despair: 1 }, "self", { type: "tm-stagger", holder: targetActor.uuid }, { name: targetToken?.name ?? targetActor.name }, [targetActor]);
       }
     }
     if (flags.talentAction?.key === "tm-overwhelmingVisions" && nat(ffgOf(message).success) > 0) {

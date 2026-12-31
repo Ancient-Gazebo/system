@@ -32,6 +32,10 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.41`
+* The weapon damage on an open character sheet follows Wookiee Rage at once when wounds are taken or healed. It used to stay at the old number until
+  something else redrew the sheet.
+
 `6.0.40`
 * **Wookiee Rage** (a Wookiee's "Rages when Wounded", and any ability worded like it) shows on the character again: while wounded, Brawl and Melee
   weapons deal 1 more damage, or 2 with a Critical Injury, on the sheet, on the roll card and in Apply Damage. Without modifiers of its own it was only

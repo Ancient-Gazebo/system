@@ -683,6 +683,8 @@ export class ActorSheetFFG extends FFGActorSheet {
     // hull trauma / system strain on vehicles): fill percentage plus a colour
     // that escalates green -> amber -> red as current approaches the threshold.
     data.vitalTracks = {};
+    // what the weapons' damage on screen was drawn with (see _refreshRage)
+    this._shownRage = Traits.rage(this.actor)?.damage ?? 0;
     for (const stat of ["wounds", "strain", "hullTrauma", "systemStrain"]) {
       const s = data.data?.stats?.[stat];
       if (!s || s.max === undefined) continue;
@@ -747,7 +749,8 @@ export class ActorSheetFFG extends FFGActorSheet {
     // render rebuilds everything getData produces (talent lists, dice pools,
     // inventory organisation, ...), which is heavy enough to feel laggy on every
     // keystroke-commit. The only thing on screen that derives from these values
-    // is the track itself, so paint it here and submit with render:false.
+    // is the track itself, so paint it here and submit with render:false (a wounded
+    // Wookiee's weapons apart: _refreshRage).
     //
     // Minions are the exception: their alive count and every group-skill rank
     // are derived from wounds in prepareDerivedData, so they still need the
@@ -760,6 +763,7 @@ export class ActorSheetFFG extends FFGActorSheet {
       event.stopPropagation();
       this._paintVitalTrack(input);
       await this._onSubmit(event, { render: this.actor?.type === "minion" || isVehicleGroup(this.actor) });
+      this._refreshRage();
     });
 
     // Skill/characteristic edits drive values that are only rebuilt during
@@ -1406,6 +1410,7 @@ export class ActorSheetFFG extends FFGActorSheet {
         this._paintVitalTrack(input);
       }
       await this.actor.update({ [`system.stats.${stat}.value`]: val }, { render: needsRender });
+      this._refreshRage();
     });
 
     // Death Tracker dots (Bio tab on characters, General tab on nemeses). Each dot is independent:
@@ -4773,6 +4778,17 @@ export class ActorSheetFFG extends FFGActorSheet {
       if (String(input.value) !== String(current)) input.value = String(current);
       this._paintVitalTrack(input);
     }
+    this._refreshRage();
+  }
+
+  /** Whether a wounded Wookiee's rage (Traits.rage) is no longer what the weapon rows were drawn with. */
+  get _rageMoved() {
+    return this._shownRage !== undefined && this._shownRage !== (Traits.rage(this.actor)?.damage ?? 0);
+  }
+
+  /** The one thing besides their tracks that wounds change on the sheet: redraw it, only when the rage starts or ends. */
+  _refreshRage() {
+    if (this.rendered && this._rageMoved) this.render();
   }
 
   /**
@@ -4781,14 +4797,15 @@ export class ActorSheetFFG extends FFGActorSheet {
    * `render: false`, but damage from anywhere else (Apply Damage on a chat card, the token HUD's bars, crit
    * automation, a macro) re-rendered every open copy of the sheet: all ten tabs, ~2,500 elements, ~190 ms on a fast
    * PC in both Firefox and Chromium, on every client that had it open. Nothing else on the sheet shows these values
-   * (the *OverThreshold derived stats appear in no template). Minions and vehicle groups still render, for the same
+   * (the *OverThreshold derived stats appear in no template) but a wounded Wookiee's weapon damage (_rageMoved).
+   * Minions and vehicle groups still render, for the same
    * reason as in activateListeners: their counts and group skills derive from these values.
    * @inheritDoc
    */
   _canRender(options) {
     if (super._canRender(options) === false) return false;
     if (this.rendered && options?.renderContext === "updateActor" && ActorSheetFFG.isVitalOnlyChange(options.renderData)
-      && this.actor?.type !== "minion" && !isVehicleGroup(this.actor)) {
+      && this.actor?.type !== "minion" && !isVehicleGroup(this.actor) && !this._rageMoved) {
       this.syncVitalInputs();
       return false;
     }

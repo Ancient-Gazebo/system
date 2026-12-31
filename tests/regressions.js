@@ -1669,3 +1669,48 @@ test("traits: a wounded Wookiee's rage is on the weapons, once", async (t) => {
   await sleep(300);
   t.equal(Traits.rage(actor), null, "beside a switch of the table's own");
 });
+
+test("traits: the open sheet's weapon damage follows the rage", async (t) => {
+  const actor = await t.actor("character", { system: { characteristics: { Brawn: { value: 3 } }, stats: { wounds: { value: 0, max: 12 } } } });
+  await actor.createEmbeddedDocuments("Item", [
+    { name: "Club", type: "weapon", system: { skill: { value: "Melee" }, damage: { value: 5 }, characteristic: { value: "" } } },
+    { name: "Rages when Wounded", type: "ability", system: { description: "When a Wookiee has suffered any wounds, he deals +1 damage to Brawl and Melee attacks." } },
+  ]);
+  await sleep(200);
+  await openSheet(actor);
+  const id = actor.items.getName("Club").id;
+  // "5", or "5 (6)" once something changes it: the row's first cell, without its popup
+  const shown = () => {
+    const cell = rootOf(actor.sheet).querySelector(`.item[data-item-id="${id}"] .adjusted-value`);
+    return Number([...(cell?.childNodes ?? [])].filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.textContent).join("").match(/\d+/g)?.pop());
+  };
+  const base = shown();
+  t.ok(base >= 5, `no damage found on the row: ${base}`);
+  const drawn = () => rootOf(actor.sheet).querySelector(`.item[data-item-id="${id}"]`);
+  const step = async (dir) => {
+    rootOf(actor.sheet).querySelector(`.ffg2-step[data-stat="wounds"][data-dir="${dir}"]`).click();
+    await sleep(400);
+  };
+  await step(1);
+  t.equal(shown() - base, 1, "after the + button");
+  const row = drawn();
+  await step(1);
+  t.ok(drawn() === row, "a second wound redrew the whole sheet");
+  await step(-1);
+  await step(-1);
+  t.equal(shown() - base, 0, "healed with the - button");
+  await actor.update({ "system.stats.wounds.value": 4 });
+  await sleep(400);
+  t.equal(shown() - base, 1, "after damage from elsewhere");
+  const input = rootOf(actor.sheet).querySelector('[name="data.stats.wounds.value"]');
+  input.value = "0";
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+  await sleep(500);
+  t.equal([actor.system.stats.wounds.value, shown() - base], [0, 0], "healed by typing");
+  // what another player's client sees: the update came without a redraw
+  await actor.update({ "system.stats.wounds.value": 2 }, { render: false });
+  actor.sheet.syncVitalInputs();
+  await sleep(400);
+  t.equal(shown() - base, 1, "on another client");
+  await actor.sheet.close();
+});

@@ -8,6 +8,7 @@ import SpeciesChoices from "../helpers/species-choices.js";
 import { legacyDeletionsToOperators } from "../helpers/update-operators.js";
 import TalentUpgrades from "../helpers/talent-upgrades.js";
 import Holsters from "../helpers/holsters.js";
+import Traits from "../helpers/traits.js";
 
 /**
  * Extend the base Actor entity.
@@ -657,21 +658,29 @@ export class ActorFFG extends Actor {
    * (see ModifierHelpers.getModKeyPath), so it is only resolved after applyActiveEffects() - hence
    * this runs in prepareDerivedData() alongside _applyCharacteristicDamage. Every weapon whose
    * `skill.value` matches picks the bonus up, so it applies to any weapon rolled with that skill.
+   * A wounded Wookiee's rage comes in here too, on Brawl and Melee weapons (Traits.rage).
    *
    * @param {Actor} actor
    */
   _applySkillDamage(actor) {
     const data = actor.system;
+    const rage = Traits.rage(actor);
     for (const item of actor.items) {
       if (!["weapon", "shipweapon"].includes(item.type)) continue;
       const idata = item.system;
       // by name, as the roll looks it up (a stored "Ranged: Light" on a list keyed "Ranged-Light")
       const skillKey = skillKeyIn(data.skills, idata.skill?.value);
       if (!skillKey) continue;
+      const raging = rage && item.type === "weapon" && ["brawl", "melee"].includes(skillKey.toLowerCase()) ? rage.damage : 0;
+      if (raging) {
+        idata.damage.adjusted = parseInt(idata.damage.adjusted, 10) + raging;
+        (idata.damage.wielder ??= {}).skill = raging;
+        (idata.damage.sources ??= []).push({ name: rage.name, value: `+${raging}` });
+      }
       const bonus = parseInt(data.skills?.[skillKey]?.damage, 10);
       if (Number.isNaN(bonus) || bonus === 0) continue;
       idata.damage.adjusted = parseInt(idata.damage.adjusted, 10) + bonus;
-      (idata.damage.wielder ??= {}).skill = bonus;
+      (idata.damage.wielder ??= {}).skill = raging + bonus;
       (idata.damage.sources ??= []).push({
         name: data.skills?.[skillKey]?.label ?? skillKey,
         value: bonus > 0 ? `+${bonus}` : `${bonus}`,

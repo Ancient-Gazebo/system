@@ -82,7 +82,7 @@ const UMARK = Object.freeze({
 /** Optical Camo: concealment, and the strain a Move costs under it. Blink Dash: the strain of one. */
 const CAMO_DICE = 4;
 const MOVE_STRAIN = 3;
-/** The table's own switches for Wookiee Rage ("Wookie Rage (Damaged)", "(Critical)"), never doubled with a bonus. */
+/** The table's own switches for Wookiee Rage ("Wookie Rage (Damaged)", "(Critical)"). Without them (or their modifiers) it is Traits.rage. */
 const RAGE = /^\s*wookiee?\s+rage\s*\(\s*(damaged|critical)/i;
 
 /** Checks that are always an interaction with technology; the rest get a tick box. */
@@ -296,12 +296,6 @@ export default class PcAbilities {
           out.qualities.push({ name: "Knockdown", rank: 0 });
         }
         out.lines.push(t("Lines.Dash"));
-      }
-      const rage = this.rage(actor);
-      if (rage && hasAbility(actor, "Wookiee Rage", "Wookie Rage") && !this._rageItems(actor).length) {
-        out.damage = (out.damage ?? 0) + rage;
-        out.damageFrom = [...(out.damageFrom ?? []), "Wookiee Rage"];
-        out.lines.push(t("Lines.Rage", { count: rage }));
       }
     }
     // attacking ends "undetected"

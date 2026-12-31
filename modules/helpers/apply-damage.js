@@ -324,7 +324,7 @@ export class ApplyDamage {
     // Weak Core: damage the GM took off each hit with threat (helpers/item-rules.js)
     const damageDown = Math.max(0, parseInt(message.getFlag(game.system.id, "spend")?.damageDown, 10) || 0);
     // Ionizing Coils against a droid and the like (helpers/gear-rules.js)
-    const gearDamage = [...GearRules.damageAgainst(itemData, a), ...Traits.damage(TalentAutomation.attacker(message), itemData)];
+    const gearDamage = [...GearRules.damageAgainst(itemData, a)];
     for (const entry of gearDamage) twoWeaponNotes.push({ text: `${entry.name}: ${game.i18n.format("SWFFG.GearRules.Damage.against", { count: entry.damage > 0 ? `+${entry.damage}` : entry.damage, name: a.name })}` });
     const autoDamage = Math.max(0, baseDamage + successes - damageDown + gearDamage.reduce((sum, entry) => sum + entry.damage, 0));
     // Made to Kill: no strain damage; Static Charged: wounds bring 1 strain; Trainer's Mark (helpers/item-rules.js)

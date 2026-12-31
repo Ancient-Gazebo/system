@@ -32,6 +32,14 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.40`
+* **Wookiee Rage** (a Wookiee's "Rages when Wounded", and any ability worded like it) shows on the character again: while wounded, Brawl and Melee
+  weapons deal 1 more damage, or 2 with a Critical Injury, on the sheet, on the roll card and in Apply Damage. Without modifiers of its own it was only
+  added inside the Apply Damage window, where it was easy to miss. The weapon's damage breakdown names it.
+  * An ability named "Wookiee Rage" that also had the rule in its text was counted twice.
+  * A "Wookiee Rage (Damaged)" or "(Critical)" ability whose modifiers had been removed, or any other ability with a Skill Damage modifier, could keep
+    the bonus from applying.
+
 `6.0.39`
 * **Shared Memories** no longer gets what adds to Mechanics checks (Gearhead, Utility Arms). As with Martial Prowess, the attack counts as the weapon's own:
   Mechanics gives its rank only, and what adds to checks with the weapon's skill applies, as do the weapon's own qualities (Accurate). The window that offers the ability says so.

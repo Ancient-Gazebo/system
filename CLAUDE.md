@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `6.0.39`, compatibility minimum 14 /
+(`system.json`: id `starwarsffg`, version `6.0.40`, compatibility minimum 14 /
 verified `"14.371"` — **V14 only**; V13 support was dropped in 5.0.27). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -352,7 +352,8 @@ on purpose — they are not build output to be regenerated.
     its header lists them. `afterDamage` / `felled` / `_onCrit` are the three ways a foe is seen to go down or be injured. Congenial
     as a target is the "social" kind of `defense-prompt.js`. A `critRestrict` marker with `fromNextTurn` does nothing in the turn
     it was made. Optical Camo and Blink Dash are in pc-abilities.js (camo is an Alter-style `forceConceal` / `forceSituation`
-    marker), Wookiee Rage as well: `_syncRage` switches the table's own abilities),
+    marker), Wookiee Rage as well: `_syncRage` switches the table's own abilities; without modifiers of their own it is
+    `Traits.rage`, from the species' "Rages when Wounded" too, laid on the Brawl / Melee weapons by `ActorFFG#_applySkillDamage` and nowhere else),
     `helpers/talent-veterans.js` (same toggle, 6.0.19: "tv-..." entries and automations, markers `VMARK`; its header lists the
     talents and where each comes up. A target is a droid through `_isDroidTarget`, which also reads "droid" / "Antique" (Zyraitix'
     word for droids) in an NPC's name. Defensive Driving is an effect on the vehicle, kept in step by the active GM and taken off

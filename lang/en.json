@@ -5513,7 +5513,6 @@
   "SWFFG.UniqueAbilities.Label.DashEngage": "Move Into an Enemy",
   "SWFFG.UniqueAbilities.Label.DashMove": "Just Move",
   "SWFFG.UniqueAbilities.Lines.Dash": "Blink Dash: this attack gains Knockdown.",
-  "SWFFG.UniqueAbilities.Lines.Rage": "Wookiee Rage: +{count} damage.",
   "SWFFG.UniqueAbilities.Marker.Dash": "Blink Dash: Knockdown",
   "SWFFG.UniqueAbilities.Marker.UndetectedBy": "Undetected ({talent})",
   "SWFFG.UniqueAbilities.Pilot.camo": "Maneuver to switch on, once per encounter: 4 setback on ranged attacks, Perception and Vigilance against you, 4 boost on Stealth. Moving costs 3 strain. Ending it is an incidental.",

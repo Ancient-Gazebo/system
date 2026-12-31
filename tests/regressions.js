@@ -1635,3 +1635,37 @@ test("medicine: a treatment that was refused is refused again when rerolled", as
   await again(late);
   t.equal(hurt(), [7, 7], "after its reroll");
 });
+
+test("traits: a wounded Wookiee's rage is on the weapons, once", async (t) => {
+  const rule = "When a Wookiee has suffered any wounds, he deals +1 damage to Brawl and Melee attacks.  When a Wookiee is Critically Injured, he instead deals +2 damage to Brawl and Melee attacks.";
+  const actor = await t.actor("character", { system: { characteristics: { Brawn: { value: 3 } }, stats: { wounds: { value: 0, max: 12 } } } });
+  const weapon = (name, skill) => ({ name, type: "weapon", system: { skill: { value: skill }, damage: { value: 5 }, characteristic: { value: "" } } });
+  await actor.createEmbeddedDocuments("Item", [weapon("Club", "Melee"), weapon("Fist", "Brawl"), weapon("Pistol", "Ranged-Light")]);
+  await actor.createEmbeddedDocuments("Item", [{ name: "Wookiee", type: "species", system: { abilities: { rages: { name: "Rages when Wounded", type: "ability", system: { description: rule } } } } }]);
+  await sleep(300);
+  const damage = () => ["Club", "Fist", "Pistol"].map((name) => Number(actor.items.getName(name).system.damage.adjusted));
+  const base = damage();
+  const more = () => damage().map((value, index) => value - base[index]);
+  t.equal(more(), [0, 0, 0], "unhurt");
+  await actor.update({ "system.stats.wounds.value": 3 });
+  t.equal(more(), [1, 1, 0], "wounded");
+  const { default: Traits } = await load("helpers/traits.js");
+  // named after the rule as well, or left without its modifiers: still once
+  await actor.createEmbeddedDocuments("Item", [{ name: "Wookiee Rage", type: "ability", system: { description: rule } }, { name: "Wookie Rage (Damaged)", type: "ability" }, { name: "Marksman", type: "ability", system: { attributes: { attr1: { modtype: "Skill Damage", mod: "Ranged-Light", value: 0 } } } }]);
+  await sleep(300);
+  t.equal(more(), [1, 1, 0], "wounded, with leftovers");
+  const [crit] = await actor.createEmbeddedDocuments("Item", [{ name: "Test Injury", type: "criticalinjury" }]);
+  await sleep(100);
+  t.equal(more(), [2, 2, 0], "critically injured");
+  const message = await roll(t, () => game.ffg.DiceHelpers.rollItem(actor.items.getName("Club").id, actor.id), { pool: { success: 1, difficulty: 0 } });
+  t.equal(Number(message.rolls[0].data.system.damage.adjusted) - base[0], 2, "on the card");
+  await crit.delete();
+  await actor.update({ "system.stats.wounds.value": 0 });
+  await sleep(100);
+  t.equal(more(), [0, 0, 0], "healed");
+  // the table's own switch, with its modifiers
+  await actor.createEmbeddedDocuments("Item", [{ name: "Wookie Rage (Critical)", type: "ability", system: { active: true, attributes: { attr2: { modtype: "Skill Damage", mod: "Melee", value: 2 } } } }]);
+  await actor.update({ "system.stats.wounds.value": 1 });
+  await sleep(300);
+  t.equal(Traits.rage(actor), null, "beside a switch of the table's own");
+});

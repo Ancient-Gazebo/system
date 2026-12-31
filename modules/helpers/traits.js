@@ -8,7 +8,8 @@
  *                  sentence is left to judge; every other sentence is a tick box of helpers/text-talents.js, which leaves out
  *                  what is done here ({@link Traits.words})
  *   after a roll   "When an opponent targets this character with a check, the opponent suffers 2 strain"
- *   Apply Damage   halved damage (swarms, ghosts), soak ignored by fire, Resists Stun, damage of the wounded and angry
+ *   Apply Damage   halved damage (swarms, ghosts), soak ignored by fire, Resists Stun
+ *   on the weapons the damage of the wounded and angry (Rages when Wounded), {@link Traits.rage}
  *   after damage   a venomous attack: a button that has the target resist it (helpers/substances.js)
  *   Block prompt   attacks that make Block or Deflect cost more
  *   turn starts    Regeneration N, on the active GM
@@ -169,6 +170,7 @@ const SECOND = /\bsecond maneuver without (?:taking|suffering|using|spending)(?:
 const REGENERATES = /\bat the (?:beginning|start) of (?:its|their|his|her|the character's) turns?, (?:the character|they|it) (?:automatically )?heals? (?:(\d+|one|two|three|four|five) wounds?|wounds equal to)/i;
 const HALVES = /\bhalves? (?:the |all )?damage (?:dealt|inflicted|it suffers|suffered)?.*\bbefore applying soak/i;
 const RAGE = /\b(?:when|while) wounded\b|\b(?:when|while) (?:suffering|suffered|(?:the character |a \w+ )?has suffered)\b.*\bwounds?/i;
+const RAGE_NAME = /^\s*wookiee?\s+rage\b/i;
 
 export default class Traits {
   static get enabled() {
@@ -322,24 +324,29 @@ export default class Traits {
     return out;
   }
 
-  /** Damage on every hit of an attacker's, as GearRules.damageAgainst: the wounded and angry. */
-  static damage(attacker, itemData) {
-    if (!this.enabled || !attacker || itemData?.type !== "weapon") return [];
-    const kind = normalize(itemData.system?.skill?.value ?? itemData.system?.skill);
-    if (kind !== "brawl" && kind !== "melee") return [];
-    const hurt = nat(attacker.system?.stats?.wounds?.value) > 0;
-    const critical = [...(attacker.items ?? [])].some((item) => item.type === "criticalinjury" && !item.flags?.starwarsffg?.critSuppressed);
-    if (!hurt && !critical) return [];
-    // the table's own Wookiee Rage / Berzerk Rage are modifiers switched on and off (helpers/pc-abilities.js)
-    if (abilitiesOf(attacker).some((ability) => ability.rows.some((row) => row.modtype === "Skill Damage"))) return [];
-    for (const ability of abilitiesOf(attacker)) {
+  /**
+   * The wounded and angry (Rages when Wounded, Wookiee Rage): what an actor's Brawl and Melee weapons deal more right now.
+   * `ActorFFG#_applySkillDamage` puts it on the weapons, as a "Skill Damage" modifier would be, so the sheet, the card and
+   * Apply Damage all show it: nothing else may add it again.
+   * @returns {?{damage: number, name: string}}
+   */
+  static rage(actor) {
+    if (!this.enabled || !actor) return null;
+    const critical = [...(actor.items ?? [])].some((item) => item.type === "criticalinjury" && !item.flags?.starwarsffg?.critSuppressed);
+    if (!critical && !(nat(actor.system?.stats?.wounds?.value) > 0)) return null;
+    const found = [];
+    for (const ability of abilitiesOf(actor)) {
       const text = ability.sentences.join(" ");
       const plain = /\+(\d+) (?:damage (?:with|to) (?:Brawl|Melee)|damage to his Brawl)/i.exec(text);
-      if (!plain || !RAGE.test(text)) continue;
+      const worded = plain && RAGE.test(text);
+      if (!worded && !RAGE_NAME.test(ability.name)) continue;
+      // the table's own switches (helpers/pc-abilities.js) bring the damage as modifiers; one emptied of them does not
+      if (ability.rows.some((row) => row.modtype === "Skill Damage")) return null;
       const more = /\bCritical(?:ly)? Injur(?:y|ed)\b[^.]*?\+(\d+) damage/i.exec(text);
-      return [{ damage: critical && more ? nat(more[1]) : nat(plain[1]), name: ability.name }];
+      if (worded) found.push({ damage: critical && more ? nat(more[1]) : nat(plain[1]), name: ability.name });
+      else found.push({ damage: critical ? 2 : 1, name: ability.name });
     }
-    return [];
+    return found[0] ?? null;
   }
 
   /** Whether a quality does nothing to the target, for GearRules.resists: the ability's name. */

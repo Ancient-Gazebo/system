@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `6.0.42`, compatibility minimum 14 /
+(`system.json`: id `starwarsffg`, version `6.0.43`, compatibility minimum 14 /
 verified `"14.371"` — **V14 only**; V13 support was dropped in 5.0.27). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -343,6 +343,10 @@ on purpose — they are not build output to be regenerated.
     `falseTrail`). Results are changed through `_rewrite`; a player changes a card they do not own over the
     `starwarsffg.accordingToMyDesign` query. Its and the Mystic helper's `connect(SpendResults)` run at INIT: the chat log
     draws its cards before `ready`, and before the canvas can measure a range, hence `_redrawCards`),
+    `helpers/talent-seeker.js` (same toggle, 6.0.43: the Executioner and Hermit folios, "se-..." entries, markers `SEMARK`; its header lists them. Empowered
+    Companion's copies ("talent-se-copy-<effect id>", flag `empoweredBy`) and Nature's Fury's wounds are the active GM's, from effect / token / combat hooks.
+    Cloaked in the Force is in force-talents' `COMMITS`) and `helpers/animal-companion.js` (who a character's companions are, `flags.starwarsffg.animalCompanions`
+    uuids, and their Critical rating and defense: code that reads a target's defence for an attack adds `AnimalCompanion.defence(actor, token)`),
     `helpers/talent-swashbuckler.js` (same toggle, 6.0.19: the Swashbuckler folio, "sb-..." entries and automations. Versatile
     Fighter is part of `TwoWeapon.plan`: its tick box swaps the whole profile to the primary weapon's, so toggling rebuilds the
     pool (`replan`). Bladeslinger (Improved) is a Dodge prompt tick whose dice are put in place of the attack's Average
@@ -506,7 +510,8 @@ on purpose — they are not build output to be regenerated.
     Crafted medicines and poisons (6.0.42): an item carries what it does as `flags.starwarsffg.substance` `{kind, spec, extras}`, written by the
     Crafting Wizard (its `scripts/medicine.js`), which `Substances.profile` reads before the item's name; an item of a known kind has only
     `extras` (the improvements and flaws, listed in substances.js' header). Every medicine goes to work through `Substances.administer`, stimpacks
-    with extras included. A spec kept in flags has its dotted keys taken apart ("strain.max" becomes nested): flatten before reading. Uses
+    with extras included. A spec kept in flags has its dotted keys taken apart ("strain.max" becomes nested): flatten before reading. Who a poison or drug does nothing to is `Substances.unaffected(actor, spec)`, never `immune` alone: acid (`affectsAll`) works on droids too, and an antidote on a droid with acid on it (6.0.43). Who is a droid is `Medicine.isDroid`, which also reads the mark
+    the Crafting Wizard leaves on the droids it builds (`isOrSoundsDroid`: NPCs by name as well). Stimpacks refuse them in `MedicalItems.refuses`. Uses
     counted by the day are `flags.starwarsffg.dailyUses` (gm-bridge's "daily-use"), and every rest clears them through `MedicalItems.restUpdate`.
     Since 6.0.24: `helpers/spend-panel.js` (the Spend Results list, drawn and answered here for both places it opens in, per user, `spendLayout`: "window" (default, `SpendResultsDialog`) / "card". It only picks:
     options, targets and checks are SpendResults' (who may spend which symbols of a roll is `symbolsFor(user, message)`, an NPC's threat and despair by any

@@ -166,6 +166,12 @@ export function charOf(actor, name) {
   return Math.max(0, Number(actor?.system?.characteristics?.[name]?.value) || 0);
 }
 
+/** No Time to Die as the Executioner folio words it: an incidental that costs no Destiny Point. Read off the character's own copy. */
+function diesFree(actor) {
+  const text = (actor?.talentList ?? []).find((talent) => normalize(talent?.name) === "notimetodie")?.description ?? "";
+  return /\bincidental\b/i.test(text) && !/\bdestiny\b/i.test(text);
+}
+
 export function forceRating(actor) {
   return Math.max(0, Math.trunc(Number(actor?.system?.stats?.forcePool?.max)) || 0);
 }
@@ -260,7 +266,7 @@ export async function askAmounts({ title, hint = "", tokens, rows, extra = 0, ex
  * characteristic (Force of Personality), `after` runs once the check is rolled, `outcome` (dice/check-outcome.js) is
  * what its result does, applied again to a reroll.
  */
-export async function rollTalentCheck(actor, { key, talent, skills, difficulty = 2, opposed = null, characteristic = null, force = 0, period = null, pilot = {}, data = {}, asManeuver = false, swap = false, after = null, outcome = null, downgrade = 0, boost = 0 }) {
+export async function rollTalentCheck(actor, { key, talent, skills, difficulty = 2, opposed = null, characteristic = null, force = 0, period = null, pilot = {}, data = {}, asManeuver = false, swap = false, after = null, outcome = null, downgrade = 0, upgrade = 0, boost = 0 }) {
   // alternatives may name the same skill ("Knowledge (Science)" and "Science"): offer it once
   const keys = [...new Set(skills.flatMap((name) => skillKeysOf(actor, name)))];
   let chosen = keys[0] ?? null;
@@ -296,6 +302,7 @@ export async function rollTalentCheck(actor, { key, talent, skills, difficulty =
       assembled.dicePool.challenge -= 1;
       assembled.dicePool.difficulty += 1;
     }
+    if (upgrade) assembled.dicePool.upgrade(upgrade);
     if (boost) assembled.dicePool.boost += boost;
     // the same dice a talent of the data set may have put on the skill already
     if (force) assembled.dicePool.force = Math.max(Number(assembled.dicePool.force) || 0, force);
@@ -469,7 +476,9 @@ export default class TalentTactics {
     if (marker(actor, TMARK.heavyStance)) entry("heavyStance", "Heavy Stance", "fa-solid fa-anchor", { label: t("EndHeavyStance"), active: true });
     else maneuver("heavyStance", "Heavy Stance", "fa-solid fa-anchor");
     maneuver("noTimeToBleed", "No Time To Bleed", "fa-solid fa-droplet-slash", "session");
-    maneuver("noTimeToDie", "No Time to Die", "fa-solid fa-heart-pulse", "session");
+    // an incidental without a Destiny Point since the Executioner folio; a copy from before still says otherwise
+    if (has("No Time to Die") && diesFree(actor)) entry("noTimeToDie", "No Time to Die", "fa-solid fa-heart-pulse", { tooltip: t("Pilot.noTimeToDieFree"), used: used("No Time to Die", "session") });
+    else maneuver("noTimeToDie", "No Time to Die", "fa-solid fa-heart-pulse", "session");
     maneuver("flowsThroughAllThings", "Flows Through All Things", "fa-solid fa-water", "round");
     maneuver("ichorTransfusion", "Ichor Transfusion", "fa-solid fa-flask", "encounter");
     if (has("Mind Over Matter")) entry("mindOverMatter", "Mind Over Matter", "fa-solid fa-brain");
@@ -664,8 +673,9 @@ export default class TalentTactics {
         if (!(await mayUse(actor, talent, "session"))) return;
         const max = key === "noTimeToBleed" ? rankOf(actor, "Discipline") : Math.max(rankOf(actor, "Cool"), rankOf(actor, "Discipline"));
         if (!max) return ui.notifications.warn(t("Errors.NoRanks"));
+        const free = key === "noTimeToDie" && diesFree(actor);
         // the maneuver is spent before the Destiny Point is paid: an empty pool must stop it first
-        const empty = DestinySession.emptyReason(DestinySession.side(actor));
+        const empty = free ? null : DestinySession.emptyReason(DestinySession.side(actor));
         if (empty) return ui.notifications.warn(empty);
         const split = await DialogV2.prompt({
           window: { title: talent },
@@ -678,12 +688,12 @@ export default class TalentTactics {
         });
         if (!split || split.strain + split.wounds < 1) return;
         if (split.strain + split.wounds > max) return ui.notifications.warn(t("Errors.TooMuch", { rows: max, extra: 0 }));
-        if (!(await spendManeuver())) return;
-        const paid = await payDestiny(actor);
+        if (!free && !(await spendManeuver())) return;
+        const paid = free ? null : await payDestiny(actor);
         const strain = await recover(actor, "strain", split.strain);
         const wounds = await recover(actor, "wounds", split.wounds);
         await stampUse(actor, talent, "session");
-        return say([t("Done.Recovered", { name: actor.name, talent, strain, wounds }), DestinySession.spentText(paid.side, paid.pool)], "fa-solid fa-heart-pulse");
+        return say([t("Done.Recovered", { name: actor.name, talent, strain, wounds }), paid && DestinySession.spentText(paid.side, paid.pool)], "fa-solid fa-heart-pulse");
       }
       case "mindOverMatter":
       case "intensePresence": {

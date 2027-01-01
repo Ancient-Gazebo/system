@@ -89,6 +89,81 @@ test("substances: a second poison takes the first one's place whole", async (t) 
   t.equal([blade.flags.starwarsffg.coated.name, blade.flags.starwarsffg.coated.spec], ["New Vial", { difficulty: [4, 4], strain: 2 }], "the new coat");
 });
 
+test("substances: acid works on droids, stimulant and other poisons do not", async (t) => {
+  const { default: Substances } = await load("helpers/substances.js");
+  const stats = { wounds: { value: 0, max: 30 }, strain: { value: 0, max: 30 } };
+  const droid = await t.actor("character", { system: { stats } });
+  await t.owned(droid, "ability", { name: "Inorganic" });
+  const person = await t.actor("character", { system: { stats } });
+  const named = await t.actor("rival", { name: "Battle Droid 2 (Hurt)", system: { stats } });
+  const engineer = await t.actor("rival", { name: "Droid Engineer", system: { stats } });
+  // the Crafting Wizard marks the droids it builds, and gives them no ability that says so
+  const built = await t.actor("minion", { name: "Combat Chassis", flags: { "swffg-crafting": { droid: { chassis: "Combat Chassis" } } } });
+  const specs = {};
+  for (const name of ["Acid", "Stimulant", "Neurotoxin"]) specs[name] = Substances.profile(await t.owned(person, "gear", { name })).spec;
+  const spared = (actor) => Object.keys(specs).filter((name) => Substances.unaffected(actor, specs[name]));
+  t.equal([droid, person, named, engineer, built].map(spared), [["Stimulant", "Neurotoxin"], [], ["Stimulant", "Neurotoxin"], [], ["Stimulant", "Neurotoxin"]], "what does nothing to a droid, a person, a droid by name, a droid engineer and a crafted droid");
+  const [{ default: Medicine }, { default: TalentAutomation }] = [await load("helpers/medicine.js"), await load("helpers/talent-automation.js")];
+  t.equal([built, person].map((actor) => [Medicine.isDroid(actor), TalentAutomation.isDroid(actor)]), [[true, true], [false, false]], "who is a droid");
+  // burning: two wounds at the start of a turn
+  await Substances.land(droid, { poison: { name: "Acid", spec: specs.Acid, doses: 1 }, failed: true });
+  await Substances.tick(droid);
+  await until(() => droid.system.stats.wounds.value === 2, "the acid's wounds");
+  // an antidote: refused by a droid with nothing to cure, and taking the acid off one that burns
+  const cure = await t.owned(person, "gear", { name: "Antidote", flags: { starwarsffg: { substance: { kind: "drug", spec: { antidote: true } } } } });
+  const antidote = Substances.profile(cure);
+  t.equal([engineer, named, droid].map((actor) => Substances.unaffected(actor, antidote.spec)), [false, true, false], "whom an antidote does nothing to");
+  await Substances.administer(droid, antidote);
+  const again = await until(() => foundry.applications.instances.get("roll-builder"), "the check against the acid");
+  t.equal(again.dicePool.difficulty, 1, "its difficulty, two lower");
+  await again.close();
+  await Substances._onRolled(droid, { name: "Acid", spec: specs.Acid, doses: 1, antidote: "Antidote" }, { message: { id: "none" }, ffg: { success: 1 } });
+  await until(() => !Substances.poisoned(droid), "the acid to go");
+  t.ok(Substances.unaffected(droid, antidote.spec), "an antidote still works on a droid with nothing to cure");
+  // on a weapon: a hit that did damage offers acid against a droid, and the droid's check opens; a poison is not offered
+  const blade = await t.owned(person, "weapon", { name: "Blade" });
+  const hit = { rolls: [{ data: { flags: { starwarsffg: { uuid: blade.uuid } } } }] };
+  const coat = (name) => blade.update({ "flags.starwarsffg.coated": { name, spec: specs[name], doses: 1, by: person.uuid } });
+  await coat("Neurotoxin");
+  t.equal(Substances.hitRows(hit, droid, 3).length, 0, "Neurotoxin offered against a droid");
+  await blade.unsetFlag("starwarsffg", "coated");
+  await coat("Acid");
+  const [row] = Substances.hitRows(hit, droid, 3);
+  t.ok(row, "acid on a weapon is not offered against a droid");
+  await Substances.react(row, person);
+  const roller = await until(() => foundry.applications.instances.get("roll-builder"), "the droid's check");
+  t.equal(roller.dicePool.difficulty, 3, "the difficulty of the droid's check");
+  await roller.close();
+});
+
+test("medical items: a stimpack does nothing for a droid, a repair patch does", async (t) => {
+  const { default: MedicalItems } = await load("helpers/medical-items.js");
+  const make = async (data = {}) => {
+    const actor = await t.actor("character", { system: { stats: { wounds: { value: 9, max: 20 } } }, flags: { starwarsffg: { config: { enableRepairPatches: true } } }, ...data });
+    const items = {};
+    for (const [kind, type] of [["stim", "1"], ["patch", "2"]]) items[kind] = await t.owned(actor, "gear", { name: `Test ${kind}`, system: { quantity: { value: 3 } }, flags: { starwarsffg: { config: { medicalType: type } } } });
+    return { actor, items };
+  };
+  const person = await make();
+  const droid = await make();
+  await t.owned(droid.actor, "ability", { name: "Inorganic" });
+  const state = ({ actor, items }) => [actor.system.stats.wounds.value, items.stim.system.quantity.value, items.patch.system.quantity.value];
+  for (const one of [person, droid]) await MedicalItems.useItem(one.actor, one.items.stim);
+  t.equal([person, droid].map(state), [[4, 2, 3], [9, 3, 3]], "after a stimpack");
+  t.equal(await MedicalItems.apply(droid.actor, "stim"), false, "the healing box on a droid");
+  t.equal(MedicalItems.heals(droid.actor, "stim"), 0, "what the action HUD shows");
+  await MedicalItems.useItem(droid.actor, droid.items.patch);
+  t.equal(state(droid), [6, 3, 2], "after a repair patch");
+  await droid.actor.update({ "flags.starwarsffg.config.medicalItemName": "Oil Patches" });
+  t.equal(await MedicalItems.apply(droid.actor, "stim"), true, "a healing box of another name");
+  // by name only an NPC is a droid, and only when the name ends with it
+  const named = [];
+  for (const [name, type] of [["Battle Droid 2", "nemesis"], ["Droid Engineer", "rival"], ["Bob the Droid", "character"]]) named.push(MedicalItems.refuses(await t.actor(type, { name }), "stim"));
+  const pilot = await t.actor("character");
+  await t.owned(pilot, "ability", { name: "Antique Pilot" });
+  t.equal([...named, MedicalItems.refuses(pilot, "stim")], [true, false, false, false], "who counts as a droid");
+});
+
 test("actors: a copy keeps its skill ranks beside a custom skill", async (t) => {
   const actor = await t.actor("character");
   await sleep(100);
@@ -1771,4 +1846,349 @@ test("traits: the open sheet's weapon damage follows the rage", async (t) => {
   await sleep(400);
   t.equal(shown() - base, 1, "on another client");
   await actor.sheet.close();
+});
+
+test("talents: No Time to Die costs what its own text says", async (t) => {
+  const { default: TalentTactics } = await load("helpers/talent-tactics.js");
+  const { default: TextTalents } = await load("helpers/text-talents.js");
+  const light = Number(game.settings.get("starwarsffg", "dPoolLight"));
+  const dark = Number(game.settings.get("starwarsffg", "dPoolDark"));
+  const recovers = "Once per session, the character may perform the No Time to Die incidental to recover strain and/or wounds in any combination up to their ranks in Cool or Discipline.";
+  const older = "Once per session, as a maneuver, spend a Destiny Point to recover strain and/or wounds in any combination up to ranks in Cool or Discipline.";
+  try {
+    for (const [description, free] of [[recovers, true], [older, false]]) {
+      await game.settings.set("starwarsffg", "dPoolLight", 2);
+      await game.settings.set("starwarsffg", "dPoolDark", 1);
+      const actor = await t.actor("character", { system: { stats: { wounds: { value: 5, max: 12 }, strain: { value: 6, max: 12 } }, skills: { Cool: { rank: 3 } } } });
+      await t.owned(actor, "talent", { name: "No Time to Die", system: { description } });
+      const entry = TalentTactics.pilotEntries(actor).find((one) => one.key === "tc-noTimeToDie");
+      t.equal(!!entry?.maneuver, !free, "a maneuver");
+      let maneuvers = 0;
+      const running = TalentTactics.run(actor, "tc-noTimeToDie", { spendManeuver: async () => !!++maneuvers });
+      const dialog = await until(() => [...foundry.applications.instances.values()].find((app) => app.options.window.title === "No Time to Die" && app.rendered), "the window");
+      dialog.element.querySelector('[name="strain"]').value = "2";
+      dialog.element.querySelector('[name="wounds"]').value = "1";
+      dialog.element.querySelector('button[type="submit"]').click();
+      await running;
+      await sleep(300);
+      t.equal([actor.system.stats.strain.value, actor.system.stats.wounds.value, maneuvers, Number(game.settings.get("starwarsffg", "dPoolLight")) === 2], [4, 4, free ? 0 : 1, free], free ? "the folio's" : "the older one");
+    }
+  } finally {
+    await game.settings.set("starwarsffg", "dPoolLight", light);
+    await game.settings.set("starwarsffg", "dPoolDark", dark);
+  }
+  // about somebody else's check: no dice on the character's own
+  const actor = await t.actor("character", {});
+  await t.owned(actor, "talent", { name: "Marked for Death (Improved)", system: { description: "Before the chosen target of Marked for Death makes a check, the character may suffer 1 strain to add [FA] to that check." } });
+  const offered = [];
+  TextTalents.options({ actor, item: null, skill: "Perception", add: (option) => offered.push(option.label) });
+  t.equal(offered, [], "offered on the character's own check");
+});
+
+test("career powers: the Seeker's, by every data set's name for them", async (t) => {
+  const { default: CareerPowers } = await load("helpers/career-powers.js");
+  const listed = { "Executioner (Respec)": ["Bind", "Enhance"], "Executioner (reSpecialized Beta)": ["Bind", "Enhance"], "Hermit (Respec)": ["Alter", "Commune"], "Hermit (reSpecialized Beta)": ["Alter", "Commune"], "Warleader (Respec)": ["Battle Meditation", "Foresee"], Lancer: ["Manipulate", "Commune"] };
+  for (const [name, powers] of Object.entries(listed)) t.equal(CareerPowers.listFor(await t.item("specialization", { name })).powers, powers, name);
+  t.equal(CareerPowers.listFor(await t.item("career", { name: "Seeker" })).powers, ["Farsight", "Seek"], "Seeker");
+  const actor = await t.actor("character", {});
+  await actor.createEmbeddedDocuments("Item", [{ name: "Seeker", type: "career" }]);
+  await actor.createEmbeddedDocuments("Item", [{ name: "Hermit (Respec)", type: "specialization" }]);
+  await sleep(300);
+  const price = (name) => CareerPowers.price(actor, { name, system: { base_cost: 10 } }).cost;
+  t.equal(["Farsight (Respec)", "Seek (Respec)", "Alter (Respec)", "Commune", "Bind (Respec)"].map(price), [5, 5, 5, 5, 10], "prices");
+  t.equal(actor.items.filter((item) => CareerPowers.isOpen(item)).length, 2, "free picks");
+});
+
+/** The Seeker folios' talents (helpers/talent-seeker.js): a character with them, a foe and a beast, in a running fight. */
+async function seeker(t, talents, { system = {}, fighting = true } = {}) {
+  const { default: TalentSeeker } = await load("helpers/talent-seeker.js");
+  const hero = await t.actor("character", {
+    name: "Seeker",
+    prototypeToken: { disposition: 1, actorLink: true },
+    system: { characteristics: { Willpower: { value: 3 }, Cunning: { value: 3 } }, stats: { strain: { value: 0, max: 14 }, wounds: { value: 0, max: 14 }, forcePool: { max: 3, value: 0 } }, skills: { Stealth: { rank: 2 }, Vigilance: { rank: 1 }, Survival: { rank: 2 } }, ...system },
+  });
+  for (const [name, ranks] of Object.entries(talents)) await hero.createEmbeddedDocuments("Item", [{ name, type: "talent", system: { ranks: { ranked: ranks > 1, current: ranks } } }]);
+  const foe = await t.actor("nemesis", { name: "Quarry", prototypeToken: { disposition: -1, actorLink: true }, system: { stats: { wounds: { value: 0, max: 20 }, strain: { value: 0, max: 20 }, soak: { value: 2 } } } });
+  const beast = await t.actor("rival", { name: "Beast", prototypeToken: { disposition: 1, actorLink: true }, system: { stats: { wounds: { value: 4, max: 20 }, strain: { value: 6, max: 20 } } } });
+  const tokens = await t.tokens(hero, foe, beast);
+  const combat = fighting ? await fight(t, tokens[0], tokens[1]) : null;
+  const target = async (token) => {
+    for (const held of [...game.user.targets]) held.setTarget(false, { releaseOthers: false });
+    token?.object.setTarget(true, { releaseOthers: true });
+    await sleep(50);
+  };
+  const destiny = async (light) => {
+    await game.settings.set("starwarsffg", "dPoolLight", light);
+    await game.settings.set("starwarsffg", "dPoolDark", light);
+  };
+  // the next slot's own combatant takes it
+  const next = async () => {
+    const { currentCombatant } = await load("helpers/combat-turns.js");
+    await combat.nextTurn();
+    const turn = combat.turns[combat.turn];
+    if (combat.claimSlot && !currentCombatant(combat)) await combat.claimSlot(combat.round, turn.id, turn.id);
+    await sleep(350);
+  };
+  const keys = () => TalentSeeker.pilotEntries(hero).map((entry) => entry.key);
+  const held = (actor, start) => actor.effects.filter((effect) => String(effect.flags?.starwarsffg?.tool ?? "").startsWith(start));
+  return { TalentSeeker, hero, foe, beast, tokens, combat, target, destiny, next, keys, held };
+}
+const NO_DICE = { ability: 0, proficiency: 0, difficulty: 0, challenge: 0, boost: 0, setback: 0, force: 0, failure: 0, threat: 0, triumph: 0, despair: 0 };
+/** Roll what `open` opens with just these symbols, and press the card's Apply button. */
+async function applied(t, open, success) {
+  const random = CONFIG.Dice.randomUniform;
+  CONFIG.Dice.randomUniform = () => 0.999; // the one blue die is blank
+  let message;
+  try {
+    message = await roll(t, open, { pool: { ...NO_DICE, boost: 1, success } });
+  } finally {
+    CONFIG.Dice.randomUniform = random;
+  }
+  const button = await until(() => document.querySelector(`[data-message-id="${message.id}"] .ffg-talent-action-button`), "the card's Apply button");
+  button.click();
+  await sleep(500);
+  return message;
+}
+const poolOf = async (open, { tick = null } = {}) => {
+  open();
+  const app = await until(() => foundry.applications.instances.get("roll-builder"), "the roll window");
+  await until(() => app.rendered, "the roll window to draw");
+  await sleep(100);
+  const plain = foundry.utils.deepClone({ ...app.dicePool });
+  const text = rootOf(app).textContent.replace(/\s+/g, " ");
+  if (tick) {
+    const label = [...rootOf(app).querySelectorAll("label")].find((one) => tick.test(one.textContent));
+    label?.querySelector("input")?.click();
+    await sleep(100);
+  }
+  const after = foundry.utils.deepClone({ ...app.dicePool });
+  await app.close({ animate: false });
+  await until(() => !foundry.applications.instances.get("roll-builder"), "the roll window to close");
+  return { plain, after, text };
+};
+const skillRoll = async (actor, skill) => {
+  const root = await openSheet(actor);
+  const row = root.querySelector(`[data-ability="${skill}"] .roll-button`);
+  if (!row) throw new Error(`no ${skill} row on the sheet`);
+  return () => (row.isConnected ? row : rootOf(actor.sheet).querySelector(`[data-ability="${skill}"] .roll-button`)).click();
+};
+
+test("seeker: Marked for Death (Improved) costs the marker strain and the target a failure", async (t) => {
+  const { default: ForceTalents } = await load("helpers/force-talents.js");
+  const { TalentSeeker, hero, foe, tokens, target, held } = await seeker(t, { "Marked for Death": 1, "Marked for Death (Improved)": 1 });
+  await TalentSeeker.run(hero, "se-marked");
+  t.equal(hero.system.stats.strain.value, 0, "strain with nobody marked");
+  await target(tokens[1]);
+  const mark = ForceTalents.pilotEntries(hero).find((entry) => /^Marked for Death$/.test(entry.talent));
+  t.ok(mark, "no Marked for Death entry");
+  await ForceTalents.run(hero, mark.key, {});
+  await until(() => held(foe, "talent-tf-marked").length, "the mark");
+  await target(null);
+  const open = await skillRoll(foe, "Perception");
+  const { plain, after } = await poolOf(open, { tick: /Seeker suffers 1 strain/ });
+  t.equal(after.failure - plain.failure, 1, "the tick box's failure");
+  await TalentSeeker.run(hero, "se-marked");
+  await sleep(200);
+  t.equal([hero.system.stats.strain.value, held(foe, "talent-se-faltering").length], [1, 1], "strain and marker");
+  const later = await poolOf(open);
+  t.equal(later.plain.failure - plain.failure, 1, "the waiting failure");
+  t.ok(!/Seeker suffers 1 strain/.test(later.text), "offered twice");
+});
+
+test("seeker: Relentless Focus ends and keeps off immobilized and staggered", async (t) => {
+  const { MARKER, STATUS, applyStatusLocal } = await load("helpers/status-effects.js");
+  const { TalentSeeker, hero, foe, destiny, held, combat } = await seeker(t, { "Relentless Focus": 1 });
+  const before = ["dPoolLight", "dPoolDark"].map((key) => game.settings.get("starwarsffg", key));
+  try {
+    await destiny(2);
+    const hinder = async () => {
+      await applyStatusLocal(hero, { statusId: STATUS.immobilized });
+      await applyStatusLocal(hero, { key: MARKER.staggered, name: "Staggered", img: "icons/svg/daze.svg" });
+      await sleep(150);
+      return [hero.statuses.has(STATUS.immobilized), held(hero, MARKER.staggered).length + hero.effects.filter((effect) => effect.flags?.starwarsffg?.tool === MARKER.staggered).length > 0];
+    };
+    t.equal(await hinder(), [true, true], "hindered");
+    await TalentSeeker.run(hero, "se-relentlessFocus");
+    await sleep(300);
+    t.equal([hero.statuses.has(STATUS.immobilized), hero.effects.some((effect) => effect.flags?.starwarsffg?.tool === MARKER.staggered)], [false, false], "after it");
+    t.equal(await hinder(), [false, false], "immune");
+    t.equal(Number(game.settings.get("starwarsffg", "dPoolLight")) + Number(game.settings.get("starwarsffg", "dPoolDark")), 4, "the pool's size");
+    t.ok(Number(game.settings.get("starwarsffg", "dPoolLight")) !== 2, "no Destiny Point spent");
+    t.ok(TalentSeeker.pilotEntries(hero).find((entry) => entry.key === "se-relentlessFocus").used, "not stamped");
+    t.ok(foe && combat.started, "the fight");
+  } finally {
+    await game.settings.set("starwarsffg", "dPoolLight", before[0]);
+    await game.settings.set("starwarsffg", "dPoolDark", before[1]);
+  }
+});
+
+test("seeker: Sudden Death hits with a weapon that reaches", async (t) => {
+  const { TalentSeeker, hero, foe, tokens, target } = await seeker(t, { "Sudden Death": 1 });
+  await target(tokens[1]);
+  await TalentSeeker.run(hero, "se-suddenDeath");
+  t.ok(t.notices.some((notice) => /No equipped weapon/.test(notice.message)), "rolled without a weapon");
+  await t.owned(hero, "weapon", { name: "Blade", system: { skill: { value: "Melee" }, damage: { value: 6 }, range: { value: "Engaged" }, equippable: { equipped: true }, characteristic: { value: "" } } });
+  await applied(t, () => TalentSeeker.run(hero, "se-suddenDeath"), 2);
+  t.equal(foe.system.stats.wounds.value, 6 - foe.system.stats.soak.value, "wounds: base damage less soak");
+  t.ok(TalentSeeker.pilotEntries(hero).find((entry) => entry.key === "se-suddenDeath").used, "not stamped");
+  // far off: the blade cannot, a rifle can
+  await tokens[1].update({ x: 1900, y: 1900 }, { animate: false });
+  await sleep(200);
+  const band = game.ffg.RangeBands?.measure?.(tokens[0].object, tokens[1].object)?.band;
+  const reach = TalentSeeker._strikeWeapons(hero, tokens[1]).map((item) => item.name);
+  if (band && !["engaged", "short"].includes(band)) t.equal(reach, [], "a blade from afar");
+  await t.owned(hero, "weapon", { name: "Rifle", system: { skill: { value: "Ranged-Heavy" }, damage: { value: 9 }, range: { value: "Extreme" }, equippable: { equipped: true }, characteristic: { value: "" } } });
+  t.ok(TalentSeeker._strikeWeapons(hero, tokens[1]).some((item) => item.name === "Rifle"), "the rifle does not reach");
+  const before = foe.system.stats.wounds.value;
+  const rifle = hero.items.getName("Rifle");
+  await rifle.update({ "flags.starwarsffg.config.magazineSize": 6 });
+  await TalentSeeker._strike(hero, { targetUuid: tokens[1].uuid });
+  await sleep(300);
+  t.equal([foe.system.stats.wounds.value - before, game.ffg.SpecialAmmo.rounds(rifle)?.count], [9 - foe.system.stats.soak.value, 5], "the rifle's hit and its round");
+});
+
+test("seeker: Cloaked in the Force commits up to Stealth and hides the character", async (t) => {
+  const { default: ForceTalents } = await load("helpers/force-talents.js");
+  const { hero, foe, tokens, target, held } = await seeker(t, { "Cloaked in the Force": 1 });
+  const entry = () => ForceTalents.pilotEntries(hero).find((one) => one.talent === "Cloaked in the Force");
+  t.ok(entry()?.maneuver, "no maneuver in the Pilot");
+  await target(tokens[0]);
+  const open = await skillRoll(foe, "Perception");
+  const before = await poolOf(open);
+  const running = ForceTalents.run(hero, entry().key, {});
+  const dialog = await until(() => [...foundry.applications.instances.values()].find((app) => app.options.window.title === "Cloaked in the Force" && app.rendered), "the window");
+  const dice = dialog.element.querySelector('[name="dice"]');
+  t.equal(Number(dice.max), 2, "the most dice: Stealth ranks");
+  dice.value = "2";
+  dialog.element.querySelector('[name="where"]').value = "wild";
+  dialog.element.querySelector('button[type="submit"]').click();
+  await running;
+  await sleep(300);
+  t.equal(hero.system.stats.forcePool.value, 2, "dice committed");
+  const seen = await poolOf(open);
+  t.equal([seen.plain.failure - before.plain.failure, seen.plain.threat - before.plain.threat], [2, 2], "on Perception");
+  const other = await poolOf(await skillRoll(foe, "Charm"));
+  t.equal([other.plain.failure, other.plain.threat], [0, 0], "on Charm");
+  await hero.update({ "system.stats.forcePool.value": 0 });
+  await until(() => !held(hero, "talent-tf-").length, "the end with the dice taken back");
+});
+
+test("seeker: the Animal Companion is chosen, healed and protected", async (t) => {
+  const { default: AnimalCompanion } = await load("helpers/animal-companion.js");
+  const { default: ItemRules } = await load("helpers/item-rules.js");
+  const { default: DiceHelpers } = await load("helpers/dice-helpers.js");
+  const { TalentSeeker, hero, foe, beast, tokens, target } = await seeker(t, { "Animal Companion": 1 });
+  await target(tokens[2]);
+  const heal = await skillRoll(hero, "Medicine");
+  const before = await poolOf(heal);
+  const running = TalentSeeker.run(hero, "se-companion");
+  const dialog = await until(() => [...foundry.applications.instances.values()].find((app) => app.options.window.title === "Animal Companion" && app.rendered), "the window");
+  t.ok(dialog.element.querySelector(`input[value="${beast.uuid}"]`).checked, "the target is not ticked");
+  dialog.element.querySelector('button[type="submit"]').click();
+  await running;
+  t.equal(AnimalCompanion.list(hero).map((one) => one.name), ["Beast"], "the companion");
+  const upgrades = (pool) => pool.proficiency - before.plain.proficiency + (pool.ability + pool.proficiency - before.plain.ability - before.plain.proficiency);
+  t.ok(upgrades((await poolOf(heal)).plain) >= 1, "Medicine is not upgraded");
+  const sooth = await poolOf(await skillRoll(hero, "Survival"), { tick: /soothe or heal Beast/ });
+  t.ok(sooth.after.proficiency > sooth.plain.proficiency || sooth.after.ability > sooth.plain.ability, "Survival's tick box does nothing");
+  const blade = await t.owned(foe, "weapon", { name: "Claw", system: { skill: { value: "Melee" }, damage: { value: 6 }, crit: { value: 3 }, characteristic: { value: "" } } });
+  const figures = () => [ItemRules.critRatingAgainst(3, beast, { item: blade }), DiceHelpers.getDefenseDice({ value: "Melee" }, blade) - (Number(beast.system.stats.defence.melee) || 0)];
+  t.equal(figures(), [3, 0], "the base talent");
+  await hero.createEmbeddedDocuments("Item", [{ name: "Animal Companion (Improved)", type: "talent" }, { name: "Animal Companion (Supreme)", type: "talent" }]);
+  await sleep(100);
+  t.equal(figures(), [4, game.settings.get("starwarsffg", "useDefense") ? 2 : 0], "Improved and Supreme");
+  const { text } = await poolOf(() => DiceHelpers.rollItem(blade.id, foe.id));
+  t.ok(/Critical rating 1 higher/.test(text) && /Beast has 2 more defense/.test(text), "the attack's window says nothing of it");
+});
+
+test("seeker: Animal Handler upgrades the creature's next check, twice a round when Improved", async (t) => {
+  const { TalentSeeker, hero, beast, tokens, target, held, keys } = await seeker(t, { "Animal Handler": 1, "Animal Handler (Improved)": 1, "Animal Handler (Supreme)": 1 });
+  await target(tokens[2]);
+  const before = await poolOf(await skillRoll(beast, "Brawl"));
+  let maneuvers = 0;
+  await TalentSeeker.run(hero, "se-animalHandler", { spendManeuver: async () => !!++maneuvers });
+  await sleep(300);
+  t.equal([maneuvers, hero.system.stats.strain.value, beast.system.stats.wounds.value], [1, 1, 4], "the maneuver");
+  await TalentSeeker.run(hero, "se-animalHandlerQuick", { spendManeuver: async () => !!++maneuvers });
+  await sleep(300);
+  t.equal([maneuvers, hero.system.stats.strain.value], [1, 3], "the incidental: no maneuver, 1 strain more");
+  await target(null);
+  const after = await poolOf(await skillRoll(beast, "Brawl"));
+  const weight = (pool) => pool.ability + 2 * pool.proficiency;
+  t.ok(weight(after.plain) >= weight(before.plain) + 2, `two upgrades: ${weight(before.plain)} -> ${weight(after.plain)}`);
+  t.ok(TalentSeeker.pilotEntries(hero).filter((entry) => entry.key.startsWith("se-animalHandler")).every((entry) => entry.used), `not used up: ${keys()}`);
+  t.ok(!held(beast, "talent-se-").length, "a marker of its own");
+});
+
+test("seeker: Empowered Companion shares what is on the character, and what comes", async (t) => {
+  const { default: AnimalCompanion } = await load("helpers/animal-companion.js");
+  const { mark } = await load("helpers/talent-tactics.js");
+  const { AE_TYPES } = await load("config/ffg-active-effect-types.js");
+  const { TalentSeeker, hero, beast, destiny, held, next } = await seeker(t, { "Animal Companion": 1, "Empowered Companion": 1 });
+  const before = ["dPoolLight", "dPoolDark"].map((key) => game.settings.get("starwarsffg", key));
+  try {
+    await destiny(2);
+    await AnimalCompanion.choose(hero, [beast.uuid]);
+    const change = (key) => [{ key, type: AE_TYPES.ADD, value: "2" }];
+    await mark(hero, { key: "talent-tc-one", name: "One", changes: change("system.stats.soak.value"), life: { encounter: true } });
+    const soak = beast.system.stats.soak.value;
+    await TalentSeeker.run(hero, "se-empoweredCompanion");
+    await until(() => held(beast, "talent-se-copy").length === 1, "the copy");
+    t.equal(beast.system.stats.soak.value - soak, 2, "soak");
+    await mark(hero, { key: "talent-tc-two", name: "Two", changes: change("system.stats.defence.melee"), life: { encounter: true } });
+    await until(() => held(beast, "talent-se-copy").length === 2, "the later one's copy");
+    await hero.effects.find((effect) => effect.name === "One").delete();
+    await until(() => held(beast, "talent-se-copy").length === 1, "the end of the first");
+    await until(() => beast.system.stats.soak.value === soak, "soak back");
+    // the character's next turn over: gone
+    await next();
+    await next();
+    t.equal(held(hero, "talent-se-empowered").length, 1, "the marker in the character's next turn");
+    await next();
+    t.equal(held(hero, "talent-se-empowered").length, 0, "the marker once it is over");
+    await until(() => !held(beast, "talent-se-copy").length, "the copies to go");
+  } finally {
+    await game.settings.set("starwarsffg", "dPoolLight", before[0]);
+    await game.settings.set("starwarsffg", "dPoolDark", before[1]);
+  }
+});
+
+test("seeker: Nature's Fury hurts whoever is or comes to be engaged, once a round", async (t) => {
+  const { default: RangeBands } = await load("helpers/range-bands.js");
+  const { TalentSeeker, hero, foe, beast, tokens, combat, next, held } = await seeker(t, { "Nature's Fury": 1 });
+  const wounds = (actor) => Number(actor.system.stats.wounds.value);
+  await tokens[1].update({ x: 1900, y: 1900 }, { animate: false });
+  await tokens[2].update({ x: 1900, y: 100 }, { animate: false });
+  await sleep(200);
+  t.ok(RangeBands.measure(tokens[0].object, tokens[1].object).band !== "engaged", "the far corner counts as engaged");
+  await applied(t, () => TalentSeeker.run(hero, "se-naturesFury"), 2);
+  t.equal([held(hero, "talent-se-natures-fury").length, wounds(foe), wounds(beast)], [1, 0, 4], "nobody near");
+  await tokens[1].update({ x: 600, y: 500 }, { animate: false });
+  await until(() => wounds(foe) === 3, "the wounds of coming near");
+  await tokens[1].update({ x: 1900, y: 1900 }, { animate: false });
+  await sleep(200);
+  await tokens[1].update({ x: 600, y: 500 }, { animate: false });
+  await sleep(300);
+  t.equal(wounds(foe), 3, "twice in a round");
+  const round = combat.round;
+  await next(); // the foe's turn, the same round
+  t.equal(wounds(foe), 3, "its turn in the same round");
+  await next(); // the character's
+  t.equal([combat.round, wounds(foe), wounds(hero)], [round + 1, 3, 0], "the character's turn");
+  await next(); // the foe's
+  t.equal(wounds(foe), 6, "the start of its turn");
+  await next();
+  await next(); // two rounds on, the character's turn is over
+  t.equal([held(hero, "talent-se-natures-fury").length, wounds(foe)], [0, 6], "after two rounds");
+});
+
+test("seeker: Soothing Tone gives the beast strain back", async (t) => {
+  const { TalentSeeker, hero, beast, tokens, target } = await seeker(t, { "Soothing Tone": 1 });
+  await TalentSeeker.run(hero, "se-soothingTone");
+  t.ok(t.notices.some((notice) => /Target the beast/.test(notice.message)), "no beast");
+  await target(tokens[2]);
+  const before = { strain: beast.system.stats.strain?.value, wounds: beast.system.stats.wounds.value };
+  await applied(t, () => TalentSeeker.run(hero, "se-soothingTone"), 3);
+  const now = { strain: beast.system.stats.strain?.value, wounds: beast.system.stats.wounds.value };
+  t.equal((before.strain ?? 0) - (now.strain ?? 0) + before.wounds - now.wounds, 3, "recovered");
 });

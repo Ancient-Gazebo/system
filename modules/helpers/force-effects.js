@@ -1162,11 +1162,11 @@ export default class ForceEffects {
       const token = actor ? tokenOf(actor) : null;
       if (token) data.token = token;
     });
-    // Burst of Speed's Evasion: no Immobilized while it is active
+    // Burst of Speed's Evasion: no Immobilized while it is active; Relentless Focus: no Staggered either
     Hooks.on("preCreateActiveEffect", (effect) => {
       const actor = effect.parent;
       if (!(actor instanceof Actor)) return;
-      const immune = holding(actor, "forceImmune").find((held) => flagsOf(held).forceImmune.some((id) => effect.statuses?.has(id)));
+      const immune = holding(actor, "forceImmune").find((held) => flagsOf(held).forceImmune.some((id) => effect.statuses?.has(id) || flagsOf(effect).tool === id));
       if (!immune) return;
       ui.notifications.info(t("Errors.Immune", { name: actor.name, effect: immune.name }));
       return false;

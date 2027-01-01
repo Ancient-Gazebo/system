@@ -957,7 +957,7 @@ export default class GearRules {
       const max = nat(actor.system?.stats?.wounds?.max);
       if (wounds === undefined || !(nat(wounds) > max) || (Number.isFinite(Number(before)) && Number(before) > max)) return;
       const part = worn(actor, /First time wounds exceed threshold in an encounter/i)[0];
-      if (!part || TalentUses.used(actor, slug(part.name), "encounter")) return;
+      if (!part || MedicalItems.refuses(actor, "stim") || TalentUses.used(actor, slug(part.name), "encounter")) return;
       await stampUse(actor, part.name, "encounter");
       await MedicalItems.apply(actor, "stim", actor);
     });

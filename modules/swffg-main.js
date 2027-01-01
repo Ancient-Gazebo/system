@@ -139,6 +139,7 @@ import TalentSpy from "./helpers/talent-spy.js";
 import TalentSwashbuckler from "./helpers/talent-swashbuckler.js";
 import TalentMisc from "./helpers/talent-misc.js";
 import TalentVeterans from "./helpers/talent-veterans.js";
+import TalentSeeker from "./helpers/talent-seeker.js";
 import TalentUpgrades from "./helpers/talent-upgrades.js";
 import GearRules from "./helpers/gear-rules.js";
 import Substances from "./helpers/substances.js";
@@ -2412,6 +2413,7 @@ Hooks.once("ready", async () => {
   TalentSwashbuckler.register();
   TalentMisc.register();
   TalentVeterans.register();
+  TalentSeeker.register();
   TalentUpgrades.register();
   GearRules.register();
   Traits.register();

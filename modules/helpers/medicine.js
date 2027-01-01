@@ -37,6 +37,7 @@ import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
 import { escapeHTML, loc } from "./html.js";
 import { strainTrack } from "./status-effects.js";
 import CheckOutcome from "../dice/check-outcome.js";
+import AnimalCompanion from "./animal-companion.js";
 
 const SETTING = "enableMedicine";
 /** Message flag marking a Medicine check's card. */
@@ -63,6 +64,8 @@ const INORGANIC = /^\s*inorganic\s*$/i;
 const DROID_ABILITY = /^\s*droid\s*$/i;
 /** The PNCA antique droids: anything named Antique (the species, its abilities, an ability item). */
 const METHODS = ["medicine", "mechanics"];
+/** A stat block made by hand may say it in the name only: "Battle Droid 2", but not "Droid Engineer". Zyraitix calls droids Antiques. */
+const DROID_NAME = /\b(droid|antique)s?(\s*\([^)]*\)|\s*#?\d+|\s+[a-z]\b)*\s*$/i;
 
 const n = (value) => Number(value) || 0;
 
@@ -96,8 +99,9 @@ export default class Medicine {
     return !!(this.skillKey(actor) || this.mechanicsKey(actor));
   }
 
-  /** @returns {boolean} whether an actor is a droid: a droid or Antique species, or the Inorganic, Droid or Antique ability */
+  /** @returns {boolean} whether an actor is a droid: a droid or Antique species, or the Inorganic, Droid or Antique ability, or built with the Crafting Wizard */
   static isDroid(actor) {
+    if (actor?.flags?.["swffg-crafting"]?.droid) return true;
     for (const item of actor?.items ?? []) {
       if (item.type === "species") {
         if (DROID_SPECIES.test(item.name ?? "") || ANTIQUE.test(item.name ?? "")) return true;
@@ -113,6 +117,11 @@ export default class Medicine {
   /** @returns {boolean} whether an actor can be healed with Mechanics as well (Engineered Redundancies) */
   static hasRedundancies(actor) {
     return this.talentRanks(actor, "Engineered Redundancies") > 0 || (actor?.items ?? []).some((item) => item.type === "ability" && /engineered redundanc/i.test(item.name ?? ""));
+  }
+
+  /** @returns {boolean} whether an actor is a droid, or an NPC whose name says so */
+  static isOrSoundsDroid(actor) {
+    return !!actor && (this.isDroid(actor) || (actor.type !== "character" && [actor.name, actor.token?.name].some((name) => DROID_NAME.test(name ?? ""))));
   }
 
   /**
@@ -578,7 +587,9 @@ export default class Medicine {
     }
 
     await onRoll?.();
-    const assemble = async (overrides) => DiceHelpers.assemblePool({ actorData: healer.system, baseSkillKey: skill, overrides, baseDifficulty: difficulty });
+    // Animal Companion: a check to heal it is upgraded once
+    const companion = AnimalCompanion.owners(patient).length ? { upgrade: 1, lines: [game.i18n.format("SWFFG.TalentSeeker.Lines.Heal", { name: patient.token?.name ?? patient.name })], warnings: [] } : null;
+    const assemble = async (overrides) => DiceHelpers.assemblePool({ actorData: healer.system, baseSkillKey: skill, overrides, baseDifficulty: difficulty, talentExtras: companion });
     const rolled = await assemble(null);
     const label = game.i18n.localize(rolled.label);
     const patientName = patient.token?.name ?? patient.name;
@@ -598,6 +609,7 @@ export default class Medicine {
       undefined,
       {
         profile: DiceHelpers.buildProfileOptions(healer.system, null, rolled, assemble),
+        rangeNotice: companion,
         messageFlags: { [FLAG]: { healerUuid: healer.uuid, ...plan } },
         outcome: { type: "medicine", data: { actorUuid: healer.uuid, plan } },
       }

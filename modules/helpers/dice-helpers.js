@@ -9,6 +9,7 @@ import RangeBands from "./range-bands.js";
 import AttackModifiers from "./attack-modifiers.js";
 import ShipDefense from "./ship-defense.js";
 import OpposedCheck from "./opposed-check.js";
+import AnimalCompanion from "./animal-companion.js";
 import AttackMinimum from "./attack-minimum.js";
 import { VEHICLE_STATUS, attackUpgradesAgainst, findStatusEffect } from "./status-effects.js";
 import ImprovisedWeapons from "./improvised-weapons.js";
@@ -417,7 +418,7 @@ export default class DiceHelpers {
           }
           const defence = target?.actor?.system?.stats?.defence;
           if (!defence) continue;
-          defenseDice = Math.max(defenseDice, Number(defence[kind]) || 0);
+          defenseDice = Math.max(defenseDice, (Number(defence[kind]) || 0) + AnimalCompanion.defence(target.actor, target));
         }
       }
     }

@@ -32,6 +32,7 @@ import { talentRanks } from "./talent-automation.js";
 import GearRules from "./gear-rules.js";
 import Traits from "./traits.js";
 import Holsters from "./holsters.js";
+import AnimalCompanion from "./animal-companion.js";
 import CheckOutcome from "../dice/check-outcome.js";
 
 const int = (v) => Math.trunc(Number(v)) || 0;
@@ -153,6 +154,7 @@ export default class ItemRules {
     let total = int(flagsOf(actor).incomingCritRating);
     for (const it of actor?.items ?? []) if (working(it)) total += int(flagsOf(it).incomingCritRating);
     total += fromEffects(actor, "incomingCritRating");
+    total += AnimalCompanion.critRating(actor);
     // Center of Being without its Supreme talent is for melee attacks (helpers/talent-veterans.js)
     if (!melee) for (const effect of actor?.effects ?? []) if (!effect.disabled && !effect.isSuppressed && flagsOf(effect).critMeleeOnly) total -= int(flagsOf(effect).incomingCritRating);
     return total;

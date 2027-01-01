@@ -52,6 +52,7 @@ import TalentSpy from "./talent-spy.js";
 import TalentSwashbuckler from "./talent-swashbuckler.js";
 import TalentMisc from "./talent-misc.js";
 import TalentVeterans from "./talent-veterans.js";
+import TalentSeeker from "./talent-seeker.js";
 import TalentUpgrades from "./talent-upgrades.js";
 import Traits from "./traits.js";
 import GearRules from "./gear-rules.js";
@@ -192,6 +193,7 @@ export default class TalentOptions {
     // what an ability has left on them (Poor Standing)
     if (actor.type === "minion") {
       TalentSpy.options({ app, actor, item, skill, add: (option) => add({ ...option, prefix: true }) });
+      TalentSeeker.options({ app, actor, item, skill, add: (option) => add({ ...option, prefix: true }) });
       powers();
       return options;
     }
@@ -283,6 +285,8 @@ export default class TalentOptions {
     TalentMisc.options({ app, actor, item, skill, add: (option) => add({ ...option, prefix: true }) });
     // Crippling Blow, Clanker Killer, Exhaust Port (helpers/talent-veterans.js)
     TalentVeterans.options({ app, actor, item, add: (option) => add({ ...option, prefix: true }) });
+    // Marked for Death (Improved) on the roller, Animal Companion, Cloaked in the Force (helpers/talent-seeker.js)
+    TalentSeeker.options({ app, actor, item, skill, add: (option) => add({ ...option, prefix: true }) });
     TalentUpgrades.options({ app, actor, item, skill, add: (option) => add({ ...option, prefix: true }) });
     // Plot Course (helpers/crew-actions.js)
     CrewActions.options({ app, item, add: (option) => add({ ...option, prefix: true }) });

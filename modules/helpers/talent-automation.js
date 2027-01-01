@@ -137,8 +137,9 @@ export default class TalentAutomation {
     );
   }
 
-  /** Whether an actor is a droid: a droid species, or the Inorganic / Droid ability (see Medicine.isDroid). */
+  /** Whether an actor is a droid: a droid species, or the Inorganic / Droid ability, or built with the Crafting Wizard (see Medicine.isDroid). */
   static isDroid(actor) {
+    if (actor?.flags?.["swffg-crafting"]?.droid) return true;
     for (const item of actor?.items ?? []) {
       const name = String(item.name ?? "");
       if (item.type === "species") {

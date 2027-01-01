@@ -399,7 +399,7 @@ function gearRows(actor) {
     const kind = item.system?.equippable?.carried === false ? null : MedicalItems.kind(item);
     if (!kind || !MedicalItems.enabled(actor, kind)) continue;
     const count = Number(item.system?.quantity?.value) || 0;
-    const heals = MedicalItems.heals(actor, kind);
+    const heals = MedicalItems.refuses(actor, kind, item) ? 0 : MedicalItems.heals(actor, kind);
     recovery.push({
       kind,
       id: `${item.id}_medical`,

@@ -105,8 +105,20 @@ class Context {
       await app.close({ animate: false, submitted: true }).catch(() => null);
     }
     for (const document of this.made.reverse()) {
+      if (document.documentName === "Scene") await endFloatingText();
       if (document.pack || document.collection?.get(document.id)) await document.delete().catch(() => null);
     }
+  }
+}
+
+/** End the text floating over the tokens (wounds, effects): core's animation throws when its scene goes first, into the next test. */
+async function endFloatingText() {
+  const { CanvasAnimation } = foundry.canvas.animation;
+  for (let turn = 0; turn < 20; turn++) {
+    const names = Reflect.ownKeys(CanvasAnimation.animations).filter((name) => CanvasAnimation.animations[name]?.context === canvas.interface);
+    if (!names.length) return;
+    for (const name of names) CanvasAnimation.terminateAnimation(name); // it fades in, then scrolls: two in a row
+    await sleep(10);
   }
 }
 

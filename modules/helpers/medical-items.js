@@ -5,9 +5,12 @@
  * The two are counted apart (`system.stats.medical.uses` and `.patchUses`): a stimpack heals 5, then 4, 3, 2 and 1,
  * a patch a flat 3, and both stop at five uses until the character rests.
  *
+ * A stimpack does nothing for a droid, a patch does (house ruling, 6.0.43).
+ *
  * Stimpack Specialization and Repair Patch Specialization (Talent Automation) add a wound per rank of whoever applies
  * it. The character's own ranks count by themselves; when somebody else at hand has more, the one applying it is asked for.
  */
+import Medicine from "./medicine.js";
 import PcForms from "./pc-forms.js";
 import TalentAutomation from "./talent-automation.js";
 import { activeCombat } from "./combat-turns.js";
@@ -33,10 +36,23 @@ export default class MedicalItems {
     return Number(foundry.utils.getProperty(actor, this.usesPath(kind))) || 0;
   }
 
-  /** Wounds the next use heals when `healer` applies it, 0 once five were used. */
+  /**
+   * Whether it does nothing for this actor: a stimpack for a droid. The healing box counts as stimpacks unless the
+   * sheet calls it something else ("Oil Patches"); `item` is the one used from the inventory, if any.
+   */
+  static refuses(actor, kind, item = null) {
+    if (kind !== "stim" || !Medicine.isOrSoundsDroid(actor)) return false;
+    return !!item || /stim/i.test(this.label(actor, kind));
+  }
+
+  static _warnDroid(actor) {
+    ui.notifications.warn(game.i18n.format(`SWFFG.MedicalItemDroid${this.enabled(actor, "patch") ? "" : "PatchesOff"}`, { name: actor.name }));
+  }
+
+  /** Wounds the next use heals when `healer` applies it, 0 once five were used or when it does nothing for them. */
   static heals(actor, kind, healer = actor) {
     const used = this.used(actor, kind);
-    if (used >= MAX_USES) return 0;
+    if (used >= MAX_USES || this.refuses(actor, kind)) return 0;
     return (kind === "patch" ? PATCH_HEAL : MAX_USES - used) + TalentAutomation.ranks(healer, SPECIALIZATION[kind]);
   }
 
@@ -98,6 +114,7 @@ export default class MedicalItems {
    * @returns {Promise<boolean>} whether one was used
    */
   static async apply(actor, kind, healer = null, { weaker = 0 } = {}) {
+    if (this.refuses(actor, kind)) return this._warnDroid(actor), false;
     if (this.used(actor, kind) >= MAX_USES) return false;
     healer ??= await this.chooseHealer(actor, kind);
     // read again: the question may have stood open for a while
@@ -121,6 +138,7 @@ export default class MedicalItems {
   static async useItem(actor, item) {
     const kind = this.kind(item);
     if (!kind) return;
+    if (this.refuses(actor, kind, item)) return this._warnDroid(actor);
     if (!this.enabled(actor, kind)) {
       return ui.notifications.warn(game.i18n.format("SWFFG.MedicalItemDisabled", { name: this.label(actor, kind) }));
     }

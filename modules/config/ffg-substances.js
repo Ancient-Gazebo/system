@@ -5,6 +5,7 @@
  * Poison: `difficulty` for one dose and for two or more, `upgrades`, `skill` (Resilience when left out), and what a failure does:
  * `wounds`, `strain` (neither is soaked), `stagger` / `immobilize` rounds, `ticks` (one entry a round, from the next turn),
  * `crit` (`{bonus, perThreat}`) or `critItem`, `half` thresholds, `setAside` characteristics counted as 0, `changes`, `flags`.
+ * `affectsAll`: it burns rather than poisons, so droids and whoever is immune to poison are no exception.
  * `perThreat` applies whether the check fails or not (the effort of fighting it). `again`: rounds it must be resisted in turn.
  *
  * Drug: `now` at once, `during` until `lasts` ends (encounter when left out, "session", or a number of rounds), `after` when it
@@ -24,7 +25,7 @@ export const POISONS = {
   "cyanoxis d-570": { difficulty: [3, 3], wounds: 2, strain: 2, note: "daily" },
   sleeppack: { difficulty: [3, 3], strain: 10 },
   skirtopanol: { difficulty: [3, 3], strain: 5, perThreat: { strain: 2 }, flags: { socialWeak: ["charm", "coercion"] } },
-  acid: { difficulty: [3, 3], ticks: [{ wounds: 2 }, { wounds: 2 }, { wounds: 2 }], tickPerThreat: true },
+  acid: { difficulty: [3, 3], ticks: [{ wounds: 2 }, { wounds: 2 }, { wounds: 2 }], tickPerThreat: true, affectsAll: true },
   poison: { difficulty: [2, 2], wounds: 5, perThreat: { strain: 1 } },
   "potion of wills": { difficulty: [2, 2], skill: "Discipline", zero: ["Willpower"], note: "obeys" },
   "weakening potion": { difficulty: [2, 2], half: true },

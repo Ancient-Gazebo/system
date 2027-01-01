@@ -52,6 +52,7 @@ import TalentSpy from "./talent-spy.js";
 import TalentSwashbuckler from "./talent-swashbuckler.js";
 import TalentMisc from "./talent-misc.js";
 import TalentVeterans from "./talent-veterans.js";
+import TalentSeeker from "./talent-seeker.js";
 import TalentUpgrades from "./talent-upgrades.js";
 import Traits from "./traits.js";
 import GearRules from "./gear-rules.js";
@@ -158,7 +159,7 @@ export default class TalentActions {
     // a grabbed minion may still try to break free (Swing 'Em Right Round)
     if (this.enabled && actor?.type === "minion") return PcAbilities.pilotEntries(actor);
     if (!this.enabled || !actor || !["character", "nemesis", "rival"].includes(actor.type)) return [];
-    return [...TalentCombat.pilotEntries(actor), ...TalentUpgrades.pilotEntries(actor), ...Substances.pilotEntries(actor), ...TalentAttacks.pilotEntries(actor), ...this.pilotEntries(actor), ...TalentTactics.pilotEntries(actor), ...TalentReactions.pilotEntries(actor), ...PcAbilities.pilotEntries(actor), ...CharacteristicAbilities.pilotEntries(actor), ...TalentMystic.pilotEntries(actor), ...TalentSpy.pilotEntries(actor), ...TalentSwashbuckler.pilotEntries(actor), ...TalentMisc.pilotEntries(actor), ...TalentVeterans.pilotEntries(actor), ...ForceTalents.pilotEntries(actor), ...SignatureAbilities.pilotEntries(actor), ...GearRules.pilotEntries(actor), ...Traits.pilotEntries(actor), ...TextTalents.pilotEntries(actor)];
+    return [...TalentCombat.pilotEntries(actor), ...TalentUpgrades.pilotEntries(actor), ...Substances.pilotEntries(actor), ...TalentAttacks.pilotEntries(actor), ...this.pilotEntries(actor), ...TalentTactics.pilotEntries(actor), ...TalentReactions.pilotEntries(actor), ...PcAbilities.pilotEntries(actor), ...CharacteristicAbilities.pilotEntries(actor), ...TalentMystic.pilotEntries(actor), ...TalentSpy.pilotEntries(actor), ...TalentSwashbuckler.pilotEntries(actor), ...TalentMisc.pilotEntries(actor), ...TalentVeterans.pilotEntries(actor), ...TalentSeeker.pilotEntries(actor), ...ForceTalents.pilotEntries(actor), ...SignatureAbilities.pilotEntries(actor), ...GearRules.pilotEntries(actor), ...Traits.pilotEntries(actor), ...TextTalents.pilotEntries(actor)];
   }
 
   static pilotEntries(actor) {
@@ -199,6 +200,7 @@ export default class TalentActions {
     if (TalentSwashbuckler.handles(key)) return TalentSwashbuckler.run(actor, key, pilot);
     if (TalentMisc.handles(key)) return TalentMisc.run(actor, key, pilot);
     if (TalentVeterans.handles(key)) return TalentVeterans.run(actor, key, pilot);
+    if (TalentSeeker.handles(key)) return TalentSeeker.run(actor, key, pilot);
     if (TalentUpgrades.handles(key)) return TalentUpgrades.run(actor, key, pilot);
     if (Traits.handles(key)) return Traits.run(actor, key);
     if (GearRules.handles(key)) return GearRules.run(actor, key, pilot);
@@ -496,6 +498,7 @@ export default class TalentActions {
         else if (TalentMisc.handles(flag.key)) done = await TalentMisc.apply(message, actor, flag);
         else if (TextTalents.handles(flag.key)) done = await TextTalents.apply(message, actor, flag);
         else if (TalentVeterans.handles(flag.key)) done = await TalentVeterans.apply(message, actor, flag);
+        else if (TalentSeeker.handles(flag.key)) done = await TalentSeeker.apply(message, actor, flag, ffg);
         else if (Substances.handles(flag.key)) done = { lines: await Substances.applyCheck(actor, Number(ffg.success) > 0) };
         else if (ForceTalents.handles(flag.key)) done = await ForceTalents.apply(message, actor, flag, ffg);
     }

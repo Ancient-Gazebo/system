@@ -55,6 +55,8 @@ import PcAbilities from "./pc-abilities.js";
 import TalentMystic from "./talent-mystic.js";
 import TalentMisc from "./talent-misc.js";
 import TalentVeterans from "./talent-veterans.js";
+import TalentSeeker from "./talent-seeker.js";
+import AnimalCompanion from "./animal-companion.js";
 import TalentUpgrades, { involuntaryStrain } from "./talent-upgrades.js";
 import Substances from "./substances.js";
 import CrewActions from "./crew-actions.js";
@@ -330,6 +332,8 @@ export default class TalentCombat {
         TalentMisc.situation(actor, weapon, kind, targets, skill, out);
         // Encouraging Words, Clanker Killer (Improved) (helpers/talent-veterans.js)
         TalentVeterans.situation(actor, weapon, kind, targets, skill, out);
+        // Animal Companion (helpers/talent-seeker.js)
+        TalentSeeker.situation(actor, weapon, kind, targets, skill, out);
         TalentUpgrades.situation(actor, weapon ?? item, kind, targets, skill, out);
         ForceTalents.situation(actor, weapon, skill, out);
         // effects placed from a talent's text (helpers/text-talents.js)
@@ -450,7 +454,7 @@ export default class TalentCombat {
       const aim = marker(actor, MARK.preciseAim);
       const aimedAt = aim?.flags?.starwarsffg?.targetUuid;
       const amount = aim ? Math.max(0, Number(aim.flags.starwarsffg.amount) || 0) : 0;
-      const defence = (target) => Math.max(0, Number(target.actor.system?.stats?.defence?.[kind]) || 0);
+      const defence = (target) => Math.max(0, Number(target.actor.system?.stats?.defence?.[kind]) || 0) + AnimalCompanion.defence(target.actor, target);
       const aimed = (target) => (target.document?.uuid === aimedAt ? amount : 0);
       const highest = (lower) => Math.max(0, ...targets.map((target) => Math.max(0, defence(target) - lower(target))));
       const before = highest(() => 0);

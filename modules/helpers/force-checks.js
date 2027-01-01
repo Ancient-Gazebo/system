@@ -17,6 +17,7 @@ import RangeBands from "./range-bands.js";
 import TalentCombat, { mayUse, stampUse, targetsOf } from "./talent-combat.js";
 import { charOf, skillKeyOf } from "./talent-tactics.js";
 import CreatureSize from "./creature-size.js";
+import AnimalCompanion from "./animal-companion.js";
 import ForceEffects, { BANDS, askForm, forceFree, forceMax, gainConflict, holding, isCareerSkill, flagsOf, nat, norm, powerKind, t } from "./force-effects.js";
 import { escapeHTML } from "./html.js";
 
@@ -225,7 +226,7 @@ export default class ForceChecks {
     if (id === "illusion" && targets.length) ({ difficulty, upgrades } = hardest(targets, "Vigilance"));
     let defence = 0;
     try {
-      if (id !== "illusion" && game.settings.get("starwarsffg", "useDefense")) defence = Math.max(0, ...targets.map((token) => nat(token.actor.system?.stats?.defence?.ranged)));
+      if (id !== "illusion" && game.settings.get("starwarsffg", "useDefense")) defence = Math.max(0, ...targets.map((token) => nat(token.actor.system?.stats?.defence?.ranged) + AnimalCompanion.defence(token.actor, token)));
     } catch (err) {
       defence = 0;
     }

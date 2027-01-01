@@ -32,6 +32,32 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.43`
+* Acid works on droids, and on creatures immune to poison, both from the flask button and on a weapon. Other poisons and drugs, Stimulant included, still do
+  nothing to them.
+  * An antidote works on a droid that has acid on it.
+  * An NPC whose name says it is a droid ("Battle Droid 2") counts as one here, without the Droid or Inorganic ability.
+* Droids built with the Crafting Wizard, earlier ones included, count as droids everywhere: no poisons or drugs, Mechanics in place of Medicine, and the talents
+  and qualities that work on droids. They counted as organic before.
+* Stimpacks do nothing for droids: from the healing box, the inventory, the action HUD or a Bio-Support Dispenser. None is used up. Emergency repair patches work
+  on them as before, and so does a healing box the sheet calls something other than stimpacks.
+* The Executioner and Hermit folios' talents work with Talent Automation, from the Character Pilot, the talent's Use button and the roll window.
+  * Marked for Death (Improved): a tick box when the marked target rolls, or a button beforehand. The strain is the character's.
+  * Relentless Focus ends Immobilized and Staggered, and keeps both off until the end of the character's next turn.
+  * Sudden Death rolls Vigilance and hits the target with an equipped weapon that reaches it. Tokens are moved by hand.
+  * Cloaked in the Force commits dice up to the ranks in Stealth. Perception and Vigilance checks at the character get the failures by themselves; a Force power
+    has a tick box.
+  * Animal Companion: choose who it is in the Character Pilot. Checks to heal it are upgraded, Improved raises the Critical rating of attacks at it, and Supreme
+    gives it 2 defense within medium range.
+  * Animal Handler: once as a maneuver and, with Improved, once as an incidental each round.
+  * Empowered Companion copies what Force powers, talents and abilities do for the character to the companion, also what comes later, until the end of the
+    character's next turn.
+  * Nature's Fury wounds whoever starts a turn engaged with the character or comes to be, once a round. Needs a running combat.
+  * Soothing Tone: the beast ridden or targeted recovers strain, or wounds without a strain threshold.
+* No Time to Die follows the wording of the Executioner folio (30 December 2026): an incidental, without a Destiny Point. Characters whose copy still has the old
+  text keep the maneuver and the Destiny Point until it is updated.
+* Marked for Death (Improved) and Cloaked in the Force are not offered as dice on the character's own checks: they are about somebody else's.
+
 `6.0.42`
 * Medicines and poisons made with the Crafting Wizard (0.5.54) work when they are used, the same way as stimpacks and the books' poisons: the resist
   check, wounds, strain, lowered characteristics, a chosen Critical Injury, dice on the next check, and what the crafter's improvements and flaws change.

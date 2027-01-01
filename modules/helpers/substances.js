@@ -14,7 +14,8 @@
  * from the next turn), `empowered` (once more the round after), `weaker`, `longer`, `notes` (shown on the card).
  *
  * Talents: Potent Tinctures (+ Improved, Supreme), Blooded (+ Improved), Delayed Dose, Bad Trip, Neutralizer, Spice of Life (+
- * Improved); Just To Take The Edge Off... counts the drugs taken. Droids and whoever is immune cannot be poisoned or drugged.
+ * Improved); Just To Take The Edge Off... counts the drugs taken. Droids and whoever is immune cannot be poisoned or drugged,
+ * but acid (`affectsAll`) spares nobody.
  */
 import { POISONS, DRUGS } from "../config/ffg-substances.js";
 import { characteristicDiceFields } from "../config/ffg-modifiers.js";
@@ -23,6 +24,7 @@ import DiceHelpers from "./dice-helpers.js";
 import RangeBands from "./range-bands.js";
 import TalentAutomation, { talentRanks } from "./talent-automation.js";
 import immune from "./immunities.js";
+import Medicine from "./medicine.js";
 import PcForms from "./pc-forms.js";
 import { askChoices, marker, mayUse, payDestiny, postLines, slug, stampUse, tokenOf, tokensNear } from "./talent-combat.js";
 import { charOf, forceRating, mark, oneTarget, recover, rollTalentCheck, skillChanges, skillKeyOf } from "./talent-tactics.js";
@@ -107,6 +109,13 @@ export default class Substances {
     if (less && spec.daily) spec.daily = { ...spec.daily, amount: Math.max(0, spec.daily.amount - less) };
     for (const field of more ? ["stagger", "immobilize", "lasts"] : []) if (nat(spec[field])) spec[field] += more;
     return { ...found, spec };
+  }
+
+  /** Whether a poison or drug does nothing to an actor: a droid, or someone immune to poison. Acid works on everybody, and so
+   *  does an antidote on whoever has something in (or on) them to cure. */
+  static unaffected(actor, spec) {
+    if (spec?.affectsAll || (spec?.antidote && this.poisoned(actor))) return false;
+    return immune(actor, "poison") || Medicine.isOrSoundsDroid(actor);
   }
 
   /** What a crafter put into an item, or null. */
@@ -202,7 +211,7 @@ export default class Substances {
     const target = await fromUuid(picked.values[0] ?? actor.uuid);
     const weapon = picked.form.weapon ? actor.items.get(picked.form.weapon) : null;
     if (!target && !weapon) return;
-    if (!weapon && immune(target, "poison")) return ui.notifications.warn(t("Errors.Immune", { name: target.name, item: profile.name }));
+    if (!weapon && this.unaffected(target, profile.spec)) return ui.notifications.warn(t("Errors.Immune", { name: target.name, item: profile.name }));
     if (profile.spec.force && !(forceRating(target) > 0)) return ui.notifications.warn(t("Errors.NoForce", { name: target.name }));
     // read again: the question may have stood open
     const fresh = actor.items.get(item.id);
@@ -496,7 +505,7 @@ export default class Substances {
 
   /** Have a character resist a poison: whoever plays them rolls. */
   static async expose(target, poison) {
-    if (immune(target, "poison")) return postLines([t("Errors.Immune", { name: target.name, item: poison.name })], { speaker: speakerOf(target), icon: "fa-solid fa-flask" });
+    if (this.unaffected(target, poison.spec)) return postLines([t("Errors.Immune", { name: target.name, item: poison.name })], { speaker: speakerOf(target), icon: "fa-solid fa-flask" });
     const by = poison.by ? await fromUuid(poison.by) : null;
     const spec = poison.spec;
     const base = spec.difficulty[poison.doses > 1 ? 1 : 0];
@@ -727,7 +736,7 @@ export default class Substances {
     const uuid = flags?.uuid ?? flags?.ffgUuid ?? null;
     const weapon = uuid ? fromUuidSync(uuid, { strict: false }) : null;
     const coat = weapon?.flags?.starwarsffg?.[COATED];
-    if (!this.enabled || !coat || !(wounds > 0) || !target || immune(target, "poison")) return [];
+    if (!this.enabled || !coat || !(wounds > 0) || !target || this.unaffected(target, coat.spec)) return [];
     return [{ reaction: "po-coated", actorUuid: weapon.actor?.uuid ?? target.uuid, victimUuid: target.uuid, weaponUuid: uuid, label: t("React.Coated", { name: target.name, poison: coat.name }) }];
   }
 

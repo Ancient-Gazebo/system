@@ -143,6 +143,7 @@ const COMMITS = {
   reinforceItem: { talent: "Reinforce Item", max: 2, min: 2, tick: 3 },
   healingTrance: { talent: "Healing Trance", max: 1, free: true },
   mentalBond: { talent: "Mental Bond", max: 1, action: true },
+  cloaked: { talent: "Cloaked in the Force", max: "stealth" },
   starsAlign: { talent: "The Stars Align", max: "rating", period: "encounter" },
 };
 
@@ -800,7 +801,7 @@ export default class ForceTalents {
     const { talent } = spec;
     if (spec.period && !(await mayUse(actor, talent, spec.period))) return;
     const free = forceFree(actor);
-    const max = Math.min(free, spec.max === "ranks" ? talentRanks(actor, talent) : spec.max === "rating" ? forceMax(actor) : spec.max);
+    const max = Math.min(free, spec.max === "ranks" ? talentRanks(actor, talent) : spec.max === "rating" ? forceMax(actor) : spec.max === "stealth" ? rankOf(actor, "Stealth") : spec.max);
     if (max < (spec.min ?? 1)) return ui.notifications.warn(game.i18n.localize("SWFFG.Roll.ForcePowers.NoDice"));
     let target = null;
     if (key === "markedForDeath") {
@@ -825,7 +826,13 @@ export default class ForceTalents {
       item = actor.items.get(answer?.item);
       if (!item) return;
     }
-    const dice = max > (spec.min ?? 1) ? await askCount(talent, t("Ask.dice"), max, { initial: 1 }) : spec.min ?? 1;
+    // Cloaked in the Force asks where the character is too
+    const cloak = key === "cloaked" ? await askForm(talent, t("Ask.cloaked"), [
+      { name: "dice", label: t("Ask.dice"), min: 1, max, value: max },
+      { name: "where", label: t("Field.Where"), options: [{ value: "", label: t("Option.Anywhere") }, { value: "wild", label: t("Option.Wilderness") }], value: "" },
+    ]) : null;
+    if (key === "cloaked" && !cloak) return;
+    const dice = cloak ? Math.clamp(nat(cloak.dice), 0, max) : max > (spec.min ?? 1) ? await askCount(talent, t("Ask.dice"), max, { initial: 1 }) : spec.min ?? 1;
     if (!dice) return;
     if (!spec.free && !spec.action && !(await maneuver())) return;
     if (spec.action) await pilot.spendAction?.();
@@ -836,6 +843,10 @@ export default class ForceTalents {
     if (key === "forceProtection") changes = [add("system.stats.soak.value", dice)];
     if (key === "indomitableWill") flags.forceReduction = dice;
     if (key === "dreadPresence") flags.forceSituation = [{ side: "aura", band: "short", attack: true, add: { threat: dice } }];
+    if (cloak) {
+      flags.cloakedInTheForce = { failure: dice, ...(cloak.where === "wild" ? { threat: dice } : {}) };
+      flags.forceSituation = [{ side: "against", skills: ["perception", "vigilance"], add: flags.cloakedInTheForce }];
+    }
     if (key === "overwhelmingAura") {
       changes = skillChanges(actor, "advantage", dice, SOCIAL);
       flags.forceSituation = [{ side: "aura", band: "short", skills: SOCIAL, add: { threat: dice } }];

@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `6.0.41`, compatibility minimum 14 /
+(`system.json`: id `starwarsffg`, version `6.0.42`, compatibility minimum 14 /
 verified `"14.371"` — **V14 only**; V13 support was dropped in 5.0.27). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -503,6 +503,11 @@ on purpose — they are not build output to be regenerated.
     droid brains, chases, jumps, Tables 7-6 / 7-7; markers "talent-crew-..." on the vehicle), `helpers/ship-defense.js` (defense
     zones), `helpers/opposed-check.js`, `helpers/competitive-check.js` (card flag `contestCard`; each roll carries `contest`)
     and `helpers/attachment-fit.js` (what an attachment is made for, flag `fits`; asks, never refuses).
+    Crafted medicines and poisons (6.0.42): an item carries what it does as `flags.starwarsffg.substance` `{kind, spec, extras}`, written by the
+    Crafting Wizard (its `scripts/medicine.js`), which `Substances.profile` reads before the item's name; an item of a known kind has only
+    `extras` (the improvements and flaws, listed in substances.js' header). Every medicine goes to work through `Substances.administer`, stimpacks
+    with extras included. A spec kept in flags has its dotted keys taken apart ("strain.max" becomes nested): flatten before reading. Uses
+    counted by the day are `flags.starwarsffg.dailyUses` (gm-bridge's "daily-use"), and every rest clears them through `MedicalItems.restUpdate`.
     Since 6.0.24: `helpers/spend-panel.js` (the Spend Results list, drawn and answered here for both places it opens in, per user, `spendLayout`: "window" (default, `SpendResultsDialog`) / "card". It only picks:
     options, targets and checks are SpendResults' (who may spend which symbols of a roll is `symbolsFor(user, message)`, an NPC's threat and despair by any
     player included; `canSpend` only says whose roll it is; an option with `by`, the actors whose talent it is, is for their owners, `mayPick`), whose `process` carries a request's `picks` out in order. The report card's flag

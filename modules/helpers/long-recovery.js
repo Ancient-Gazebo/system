@@ -16,6 +16,7 @@
  */
 import DiceHelpers from "./dice-helpers.js";
 import Medicine from "./medicine.js";
+import MedicalItems from "./medical-items.js";
 import RollBuilderFFG from "../dice/roll-builder.js";
 import { skillKeyIn } from "./skill-keys.js";
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
@@ -123,8 +124,7 @@ export default class LongRecovery {
     const night = plan.kind === "week" || plan.hours >= NIGHT;
     const update = { "system.stats.wounds.value": before - healed };
     if (night) {
-      update["system.stats.medical.uses"] = 0;
-      update["system.stats.medical.patchUses"] = 0;
+      Object.assign(update, MedicalItems.restUpdate(actor));
       if (actor.system.stats.strain) update["system.stats.strain.value"] = 0;
     }
     await actor.update(update);

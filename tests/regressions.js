@@ -1,6 +1,6 @@
 /** One test for each bug found, so that none comes back. */
 import { sleep, test, until } from "./harness.js";
-import { duel, gunship, openSheet, roll, rootOf } from "./play.js";
+import { duel, gunship, openSheet, roll, rootOf, windows } from "./play.js";
 
 const load = (path) => import(`../modules/${path}`);
 
@@ -29,6 +29,64 @@ test("substances: a second dose works as the first did", async (t) => {
   await Substances.drug(actor, drug);
   await sleep(100);
   t.equal(actor.system.characteristics.Agility.value, 6, "Agility after two doses");
+});
+
+test("substances: a crafted medicine or poison does what it carries", async (t) => {
+  const { default: Substances } = await load("helpers/substances.js");
+  const actor = await t.actor("character", { system: { characteristics: { Brawn: { value: 3 }, Agility: { value: 3 } }, stats: { wounds: { value: 8, max: 12 }, strain: { value: 8, max: 12 } } } });
+  const at = () => [actor.system.stats.wounds.value, actor.system.stats.strain.value];
+  // its own record goes before the book's poison of the same name
+  const neurotoxin = await t.owned(actor, "gear", { name: "Neurotoxin", flags: { starwarsffg: { substance: { kind: "poison", spec: { difficulty: [4, 4], critName: "Hamstrung" }, extras: { strain: 2, weakening: 2, weaker: 1 } } } } });
+  const own = Substances.profile(neurotoxin);
+  t.equal([own.kind, own.spec.difficulty, own.spec.wounds ?? 0], ["poison", [4, 4], 0], "profile");
+  const poison = { name: own.name, spec: own.spec, doses: 1 };
+  await Substances.land(actor, { poison, failed: false });
+  await sleep(100);
+  t.equal(at(), [8, 10], "Draining on a resisted dose");
+  await Substances.land(actor, { poison, failed: true });
+  await Substances.land(actor, { poison, failed: true });
+  await sleep(200);
+  t.ok(actor.items.some((item) => item.type === "criticalinjury" && item.name === "Hamstrung"), "no Critical Injury");
+  t.equal(actor.effects.filter((effect) => effect.flags.starwarsffg?.weakening).length, 3, "Weakening instances");
+  // an antidote takes off what the poison left
+  await Substances._purge(actor, "Neurotoxin");
+  await sleep(100);
+  t.ok(!Substances.poisoned(actor), "still poisoned");
+  // lowered characteristics, one instance at a time
+  const numb = { name: "Numb", spec: { difficulty: [4, 4], reduce: 1, oneOf: "anesthetic" }, doses: 1, reduce: ["Agility", "Brawn"] };
+  await Substances.land(actor, { poison: numb, failed: true, threat: 3 });
+  await Substances.land(actor, { poison: { ...numb, name: "Another" }, failed: true });
+  await sleep(100);
+  t.equal([actor.system.characteristics.Brawn.value, actor.system.characteristics.Agility.value], [2, 2], "characteristics");
+  // a sedative heals less every time until the next rest
+  await actor.update({ "system.stats.strain.value": 10 });
+  const sedative = { name: "Sedative", kind: "drug", spec: { instant: true, daily: { key: "sedative", amount: 3 } } };
+  for (let i = 0; i < 3; i++) await Substances.administer(actor, sedative);
+  await sleep(100);
+  t.equal(at()[1], 4, "strain after three sedatives");
+  t.ok(!Substances._works(actor, sedative), "a fourth one works");
+});
+
+test("substances: a second poison takes the first one's place whole", async (t) => {
+  const { default: Substances } = await load("helpers/substances.js");
+  const actor = await t.actor("character", { system: { characteristics: { Brawn: { value: 3 } }, stats: { wounds: { value: 0, max: 30 }, strain: { value: 0, max: 30 } } } });
+  // the same name made twice, the second one without the first one's improvements: an antidote goes by the second
+  const strong = { name: "Brew", spec: { difficulty: [3, 3], strain: 1, extras: { resist: { difficulty: 2, upgrades: 1 } } }, doses: 1 };
+  const plain = { name: "Brew", spec: { difficulty: [2, 2], strain: 1 }, doses: 1 };
+  await Substances.land(actor, { poison: strong, failed: true });
+  await Substances.land(actor, { poison: plain, failed: true });
+  await sleep(100);
+  const kept = actor.effects.map((effect) => effect.flags.starwarsffg?.substancePoison).filter(Boolean);
+  t.equal(kept.map((entry) => JSON.parse(entry)), [plain], "the poison kept for an antidote");
+  // and on a weapon
+  const blade = await t.owned(actor, "weapon", { name: "Blade", flags: { starwarsffg: { coated: { name: "Old", spec: { difficulty: [2, 3], wounds: 5 }, doses: 1 } } } });
+  const vial = await t.owned(actor, "gear", { name: "New Vial", flags: { starwarsffg: { substance: { kind: "poison", spec: { difficulty: [4, 4], strain: 2 } } } } });
+  const used = Substances.use(actor, vial);
+  const dialog = await until(() => windows().find((app) => app.constructor.name.includes("Dialog")), "the poison's window");
+  rootOf(dialog).querySelector('select[name="weapon"]').value = blade.id;
+  rootOf(dialog).querySelector("footer button").click();
+  await used;
+  t.equal([blade.flags.starwarsffg.coated.name, blade.flags.starwarsffg.coated.spec], ["New Vial", { difficulty: [4, 4], strain: 2 }], "the new coat");
 });
 
 test("actors: a copy keeps its skill ranks beside a custom skill", async (t) => {

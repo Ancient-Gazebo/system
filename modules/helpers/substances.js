@@ -7,6 +7,12 @@
  * for rounds ticks at the start of the victim's turns, on the active GM. A drug works at once, for as long as it says, and
  * leaves its after-effects when it wears off (never when it was cured).
  *
+ * A crafted one (the Crafting Helper) carries what it does itself, `flags.starwarsffg.substance` `{kind, spec, extras}`, which goes
+ * before its name; an item crafted from a known one has only `extras`. `extras` are the crafter's improvements and flaws:
+ * `heal` / `recover` / `strain` (at once), `next` (dice and symbols on the next check, `{boost: 1}`), `resist` (`{difficulty, upgrades,
+ * ability, advantage, threat}` of the check against it), `weakening` (Critical Injuries +10 each), `painkiller`, `delayed` (works
+ * from the next turn), `empowered` (once more the round after), `weaker`, `longer`, `notes` (shown on the card).
+ *
  * Talents: Potent Tinctures (+ Improved, Supreme), Blooded (+ Improved), Delayed Dose, Bad Trip, Neutralizer, Spice of Life (+
  * Improved); Just To Take The Edge Off... counts the drugs taken. Droids and whoever is immune cannot be poisoned or drugged.
  */
@@ -26,6 +32,7 @@ import { applyToTargetActor } from "./gm-bridge.js";
 import { MARKER, STATUS, strainTrack } from "./status-effects.js";
 import { currentCombatant, turnKey } from "./combat-turns.js";
 import { escapeHTML } from "./html.js";
+import { criticalInjuryData } from "./crit-tables.js";
 import CheckOutcome from "../dice/check-outcome.js";
 
 const nat = (value) => Math.max(0, Math.trunc(Number(value)) || 0);
@@ -35,6 +42,10 @@ const SKILL_DIFFICULTIES = { easy: 1, average: 2, hard: 3, daunting: 4, formidab
 const POISON_IMG = "icons/svg/poison.svg";
 const DRUG_IMG = "icons/svg/pill.svg";
 const COATED = "coated";
+/** Weakening: no more than this many at once on one character. */
+const WEAKENING_MAX = 3;
+const CHARACTERISTICS = ["Brawn", "Agility", "Intellect", "Cunning", "Willpower", "Presence"];
+const CHECK_FIELDS = ["boost", "setback", "advantage", "threat", "triumph", "despair"];
 const nameKey = (name) =>
   String(name ?? "")
     .toLowerCase()
@@ -85,9 +96,31 @@ export default class Substances {
 
   /** @returns {?{name: string, kind: "poison"|"drug", spec: object}} */
   static profile(item) {
+    const found = this._base(item);
+    const extras = found ? this.extrasOf(item) : null;
+    if (!extras) return found;
+    const spec = { ...found.spec, extras };
+    const less = nat(extras.weaker);
+    const more = nat(extras.longer);
+    for (const field of less ? ["wounds", "strain"] : []) if (spec[field]) spec[field] = Math.max(0, spec[field] - less);
+    if (less && Number.isFinite(spec.now?.recover)) spec.now = { ...spec.now, recover: Math.max(0, spec.now.recover - less) };
+    if (less && spec.daily) spec.daily = { ...spec.daily, amount: Math.max(0, spec.daily.amount - less) };
+    for (const field of more ? ["stagger", "immobilize", "lasts"] : []) if (nat(spec[field])) spec[field] += more;
+    return { ...found, spec };
+  }
+
+  /** What a crafter put into an item, or null. */
+  static extrasOf(item) {
+    const extras = item?.flags?.starwarsffg?.substance?.extras;
+    return extras && Object.keys(extras).length ? extras : null;
+  }
+
+  static _base(item) {
     if (item?.type !== "gear") return null;
     const key = nameKey(item.name);
     const name = String(item.name).replace(/\s*\([^)]*\)\s*$/, "").trim();
+    const own = item.flags?.starwarsffg?.substance;
+    if (own?.spec && ["poison", "drug"].includes(own.kind)) return { name, kind: own.kind, spec: own.spec };
     if (POISONS[key]) return { name, kind: "poison", spec: POISONS[key] };
     if (DRUGS[key]) return { name, kind: "drug", spec: DRUGS[key] };
     if (Number(item.flags?.starwarsffg?.config?.medicalType) > 0) return null;
@@ -152,10 +185,13 @@ export default class Substances {
     const targeted = [...(game.user.targets ?? [])].filter((token) => token.actor && token.actor.type !== "vehicle" && token.actor.uuid !== actor.uuid);
     const near = own ? tokensNear(own, { side: "any", band: "engaged" }).filter((token) => token.actor && token.actor.type !== "vehicle" && !targeted.includes(token)) : [];
     const choices = [{ value: actor.uuid, label: actor.name, checked: !poison || !targeted.length }, ...[...targeted, ...near].map((token, index) => ({ value: token.actor.uuid, label: token.name, checked: poison && index === 0 && targeted.length > 0 }))];
-    const weapons = poison && !profile.spec.note ? actor.items.filter((entry) => entry.type === "weapon") : [];
-    const many = available > 1 && (profile.spec.ryll || (poison && profile.spec.difficulty[1] !== profile.spec.difficulty[0]));
     const row = (label, field) => `<div class="form-group"><label>${escapeHTML(label)}</label>${field}</div>`;
+    const weapons = poison && !profile.spec.note ? actor.items.filter((entry) => entry.type === "weapon") : [];
+    // a poison that lowers characteristics: whoever gives it picks which
+    const pick = (field, label, chosen) => row(t(label), `<select name="${field}">${CHARACTERISTICS.map((which) => `<option value="${which}" ${which === chosen ? "selected" : ""}>${escapeHTML(game.i18n.localize(CONFIG.FFG.characteristics[which]?.label ?? which))}</option>`).join("")}</select>`);
+    const many = available > 1 && (profile.spec.ryll || (poison && profile.spec.difficulty[1] !== profile.spec.difficulty[0]));
     const extra = [
+      profile.spec.reduce ? pick("reduce1", "Ask.Reduce", "Brawn") + pick("reduce2", "Ask.ReduceMore", "Agility") : "",
       weapons.length ? row(t("Ask.Weapon"), `<select name="weapon"><option value="">${escapeHTML(t("Ask.NoWeapon"))}</option>${weapons.map((weapon) => `<option value="${weapon.id}">${escapeHTML(weapon.name)}</option>`).join("")}</select>`) : "",
       many ? row(t("Ask.Doses", { count: available }), `<input type="number" name="doses" min="1" max="${available}" value="1" />`) : "",
       poison && TalentAutomation.enabled && talentRanks(actor, "Pick Your Poison") > 0 ? row(t("Ask.Concentrated"), `<select name="concentrated"><option value="">${escapeHTML(t("Ask.No"))}</option><option value="1">${escapeHTML(t("Ask.Yes"))}</option></select>`) : "",
@@ -171,17 +207,128 @@ export default class Substances {
     // read again: the question may have stood open
     const fresh = actor.items.get(item.id);
     if (!fresh || nat(fresh.system?.quantity?.value) < 1) return;
-    const cure = profile.spec.heal || profile.spec.antivenom ? await this._cure(target, profile) : null;
-    if (cure === false) return;
-    await this._take(fresh, doses, opened, perItem);
     const by = actor.uuid;
-    if (cure) return postLines([cure], { speaker: speakerOf(actor), icon: "fa-solid fa-flask" });
+    const given = { name: profile.name, spec: profile.spec, doses, by, concentrated: !!picked.form.concentrated };
+    if (profile.spec.reduce) given.reduce = [picked.form.reduce1, picked.form.reduce2];
+    // one that mends something is used up only once it has
+    if (!poison && !nat(profile.spec.extras?.delayed) && this._mends(profile.spec)) {
+      if ((await this.administer(target, profile, { by, doses })) !== false) await this._take(fresh, doses, opened, perItem);
+      return;
+    }
+    if (!poison && !this._works(target, profile)) return;
+    await this._take(fresh, doses, opened, perItem);
     if (weapon) {
-      await weapon.update({ [`flags.starwarsffg.${COATED}`]: { name: profile.name, spec: profile.spec, doses, by, concentrated: !!picked.form.concentrated } });
+      // updates merge: the coat before it has to go first, or the two become one poison
+      if (weapon.flags?.starwarsffg?.[COATED]) await weapon.unsetFlag("starwarsffg", COATED);
+      await weapon.update({ [`flags.starwarsffg.${COATED}`]: given });
       return postLines([t("Done.Coated", { name: actor.name, poison: profile.name, weapon: weapon.name })], { speaker: speakerOf(actor), icon: "fa-solid fa-flask" });
     }
-    if (poison) return this.expose(target, { name: profile.name, spec: profile.spec, doses, by, concentrated: !!picked.form.concentrated });
-    return this.drug(target, profile, { by, doses });
+    if (poison) return this.expose(target, given);
+    return this.administer(target, profile, { by, doses });
+  }
+
+  static _mends(spec) {
+    return !!(spec.heal || spec.antivenom || spec.antidote);
+  }
+
+  /** Whether a medicine counted by the day still does something. */
+  static _works(target, { name, spec }) {
+    if (!spec.daily || this._daily(target, spec.daily) > 0) return true;
+    ui.notifications.warn(t("Errors.Daily", { name: target.name, item: name }));
+    return false;
+  }
+
+  static _daily(target, { key, amount }) {
+    return Math.max(0, amount - nat(target.flags?.starwarsffg?.dailyUses?.[key]));
+  }
+
+  /** A medicine or drug going to work, with what its crafter put into it. @returns {Promise<false|void>} false when it could do nothing */
+  static async administer(target, profile, { by = null, doses = 1, asker = null } = {}) {
+    const { name, spec } = profile;
+    const extras = spec.extras ?? {};
+    if (nat(extras.delayed)) return this._later(target, { ...profile, spec: { ...spec, extras: { ...extras, delayed: 0 } } }, { by, doses, key: "Delay" });
+    // the same again the round after, for what it does now and not for what later uses would
+    let echo = spec;
+    if (spec.medical) {
+      const { default: MedicalItems } = await import("./medical-items.js");
+      const healer = spec.healer ? await fromUuid(spec.healer) : target;
+      const heal = Math.max(0, MedicalItems.heals(target, spec.medical, healer ?? target) - nat(extras.weaker));
+      if (!(await MedicalItems.apply(target, spec.medical, healer ?? target, { weaker: nat(extras.weaker) }))) return false;
+      echo = { instant: true, now: { wounds: heal }, extras };
+    } else if (this._mends(spec)) {
+      const cure = await this._cure(target, profile, asker);
+      if (cure === false) return false;
+      if (cure) await postLines([cure], { speaker: speakerOf(target), icon: "fa-solid fa-flask" });
+      if (spec.perEncounter) echo = { ...spec, perEncounter: false };
+    } else {
+      let now = spec;
+      if (spec.daily) {
+        const heal = this._daily(target, spec.daily);
+        await applyToTargetActor(target, { type: "daily-use", key: spec.daily.key, count: nat(target.flags?.starwarsffg?.dailyUses?.[spec.daily.key]) + 1 });
+        now = { ...spec, daily: null, now: { ...(spec.now ?? {}), recover: heal } };
+        echo = now;
+      }
+      await this.drug(target, { name, spec: now }, { by, doses });
+    }
+    await this._extras(target, name, extras, asker);
+    if (nat(extras.empowered)) await this._later(target, { ...profile, spec: { ...echo, extras: { ...extras, empowered: 0, notes: [] } } }, { by, doses, key: "Echo" });
+  }
+
+  /** What improvements and flaws add to a medicine, at once and on the next check. */
+  static async _extras(target, name, extras, asker = null) {
+    const lines = [];
+    const healed = nat(extras.heal) ? await recover(target, "wounds", nat(extras.heal)) : 0;
+    if (healed) lines.push(t("Done.HealedWounds", { name: target.name, count: healed }));
+    const calmed = nat(extras.recover) && strainTrack(target, false) === "strain" ? await recover(target, "strain", nat(extras.recover)) : 0;
+    if (calmed) lines.push(t("Done.Recovered", { name: target.name, count: calmed }));
+    const track = nat(extras.strain) ? strainTrack(target, true) : null;
+    if (track) {
+      await applyToTargetActor(target, { type: "damage", path: `system.stats.${track}.value`, delta: nat(extras.strain) });
+      lines.push(t("Done.Strain", { name: target.name, count: nat(extras.strain) }));
+    }
+    lines.push(...(await this._next(target, name, extras.next)));
+    if (nat(extras.painkiller)) {
+      const crits = target.items.filter((item) => item.type === "criticalinjury" && !item.flags?.starwarsffg?.critSuppressed);
+      const picked = crits.length > 1 ? await askChoices({ title: name, hint: t("Ask.Crit"), choices: crits.map((crit, index) => ({ value: crit.id, label: crit.name, checked: !index })), one: true, asker }) : { values: crits.map((crit) => crit.id) };
+      const crit = target.items.get(picked?.values?.[0]);
+      if (crit) {
+        await this._asOwner(target, { ignore: [crit.id] });
+        await mark(target, { key: `talent-drug-painkiller-${foundry.utils.randomID(6)}`, name: t("Marker.Painkiller", { crit: crit.name }), img: DRUG_IMG, flags: { forceCrits: [crit.id] }, life: { encounter: true } });
+        lines.push(t("Done.Painless", { name: target.name, crits: crit.name }));
+      }
+    }
+    lines.push(...(extras.notes ?? []));
+    await postLines(lines, { speaker: speakerOf(target), icon: "fa-solid fa-flask" });
+  }
+
+  /** Who answers for a character whose medicine works on the GM's client (a turn starting): their player. */
+  static _asker(actor) {
+    return game.user.isGM ? playerFor(actor) : null;
+  }
+
+  /** Dice and symbols on a character's next check. @returns {Promise<string[]>} the line for it */
+  static async _next(target, name, dice, flags = {}) {
+    const changes = CHECK_FIELDS.flatMap((field) => (nat(dice?.[field]) ? skillChanges(target, field, nat(dice[field])) : []));
+    if (!changes.length) return [];
+    const what = CHECK_FIELDS.filter((field) => nat(dice[field])).map((field) => `${nat(dice[field])} ${t(`Dice.${field}`)}`).join(", ");
+    await mark(target, { key: `talent-drug-next-${foundry.utils.randomID(6)}`, name: t("Marker.Next", { name }), img: flags.substance ? POISON_IMG : DRUG_IMG, changes, flags, life: { once: true } });
+    return [t("Done.Next", { name: target.name, dice: what })];
+  }
+
+  /** Something that works later: at the start of the character's next turn, or by a button out of combat. `key` words it. */
+  static async _later(target, profile, { by = null, doses = 1, key }) {
+    const tool = `talent-drug-later-${foundry.utils.randomID(6)}`;
+    const waiting = JSON.parse(JSON.stringify({ ...profile, by, doses }));
+    await mark(target, { key: tool, name: t(`Marker.${key}`, { name: profile.name }), img: profile.kind === "poison" ? POISON_IMG : DRUG_IMG, flags: { substance: { kind: profile.kind === "poison" ? "poison" : "waiting", name: profile.name, by }, substanceLater: waiting }, life: { encounter: true } });
+    await postLines([t(`Done.${key}`, { name: target.name, item: profile.name })], { speaker: speakerOf(target), icon: "fa-solid fa-hourglass-half" });
+    if (!game.combat?.started) await postReactions([{ reaction: "po-later", actorUuid: target.uuid, marker: tool, label: t("React.Later", { name: target.name, item: profile.name }) }], { speaker: speakerOf(target) });
+  }
+
+  static async _arrive(target, effect) {
+    const { by, doses, outcome, ...profile } = effect.flags.starwarsffg.substanceLater;
+    await effect.delete();
+    if (outcome) return this.land(target, outcome);
+    return this.administer(target, profile, { by, doses, asker: this._asker(target) });
   }
 
   static async _take(item, doses, opened, perItem) {
@@ -192,8 +339,11 @@ export default class Substances {
     return item.update({ "system.quantity.value": quantity, ...(perItem > 1 ? { "flags.starwarsffg.dosesLeft": left } : {}) });
   }
 
-  /** A potion that mends an injury, an antivenom. @returns {Promise<string|false>} the line, or false when there is nothing to mend */
-  static async _cure(target, { name, spec }) {
+  /** A potion that mends an injury, an antivenom, an antidote. @returns {Promise<string|false>} the line, or false when there is nothing to mend */
+  static async _cure(target, { name, spec }, asker = null) {
+    if (spec.antidote) return this._antidote(target, name, asker);
+    const spent = `talent-drug-spent-${slug(name)}`;
+    if (spec.perEncounter && marker(target, spent)) return void ui.notifications.warn(t("Errors.Spent", { name: target.name, item: name })) ?? false;
     if (spec.antivenom) {
       const wracked = target.items.find((item) => item.type === "criticalinjury" && item.flags?.starwarsffg?.wracking);
       if (wracked) await applyToTargetActor(target, { type: "heal-crit", itemIds: [wracked.id] });
@@ -202,11 +352,43 @@ export default class Substances {
     }
     const crits = target.items.filter((item) => item.type === "criticalinjury" && nat(item.system?.severity) <= spec.heal.severity);
     if (!crits.length) return void ui.notifications.warn(t("Errors.NoCrit", { name: target.name })) ?? false;
-    const picked = crits.length === 1 ? { values: [crits[0].id] } : await askChoices({ title: name, choices: crits.map((crit, index) => ({ value: crit.id, label: crit.name, checked: !index })), one: true });
+    const picked = crits.length === 1 ? { values: [crits[0].id] } : await askChoices({ title: name, choices: crits.map((crit, index) => ({ value: crit.id, label: crit.name, checked: !index })), one: true, asker });
     const crit = target.items.get(picked?.values?.[0]);
     if (!crit) return false;
     await applyToTargetActor(target, { type: "heal-crit", itemIds: [crit.id] });
+    if (spec.perEncounter) await mark(target, { key: spent, name: t("Marker.Spent", { name }), img: DRUG_IMG, life: { encounter: true } });
     return t("Done.Healed", { name: target.name, item: name, crit: crit.name });
+  }
+
+  /** The check a poison was failed with, made again two difficulties lower; its threat and despair do nothing. */
+  static async _antidote(target, name, asker) {
+    const poisons = new Map();
+    for (const { flags } of flagsOf(target)) {
+      if (flags.substance.kind !== "poison") continue;
+      const known = (flags.substancePoison ? JSON.parse(flags.substancePoison) : null) ?? flags.substanceAgain?.poison ?? flags.substanceLater?.outcome?.poison ?? null;
+      const spec = known ?? (POISONS[nameKey(flags.substance.name)] ? { name: flags.substance.name, spec: POISONS[nameKey(flags.substance.name)], doses: 1, by: flags.substance.by } : null);
+      if (spec && !poisons.get(flags.substance.name)) poisons.set(flags.substance.name, spec);
+    }
+    if (!poisons.size) return void ui.notifications.warn(t("Errors.NotPoisoned", { name: target.name })) ?? false;
+    const names = [...poisons.keys()];
+    const picked = names.length === 1 ? names[0] : (await askChoices({ title: name, hint: t("Ask.Which"), choices: names.map((entry, index) => ({ value: entry, label: entry, checked: !index })), one: true, asker }))?.values?.[0];
+    if (!picked) return false;
+    await this.expose(target, { ...poisons.get(picked), antidote: name });
+    return t("Done.Antidote", { name: target.name, item: name, poison: picked });
+  }
+
+  /** A poison is out of a character's system: everything it put on them goes. What it did already stays. */
+  static async _purge(actor, name) {
+    const gone = flagsOf(actor).filter(({ flags }) => flags.substance.kind === "poison" && flags.substance.name === name);
+    const tools = new Set(gone.map(({ flags }) => flags.tool));
+    const statuses = new Set(gone.flatMap(({ flags }) => flags.substanceStatuses ?? []));
+    for (const key of tools) await applyToTargetActor(actor, { type: "remove-marker", key });
+    for (const which of statuses) {
+      const effect = which === "staggered" ? marker(actor, MARKER.staggered) : actor.effects.find((entry) => entry.statuses?.has(STATUS.immobilized));
+      if (!effect) continue;
+      if (which === "immobilized") await applyToTargetActor(actor, { type: "remove-status", statusId: STATUS.immobilized });
+      else if (actor.isOwner) await effect.delete();
+    }
   }
 
   /* -------------------------------------------- */
@@ -223,6 +405,11 @@ export default class Substances {
       const count = await recover(target, "strain", Number.isFinite(spec.now.recover) ? spec.now.recover : nat(target.system?.stats?.strain?.value));
       if (count) lines.push(t("Done.Recovered", { name: target.name, count }));
     }
+    if (spec.now?.wounds) {
+      const count = await recover(target, "wounds", nat(spec.now.wounds));
+      if (count) lines.push(t("Done.HealedWounds", { name: target.name, count }));
+    }
+    lines.push(...(await this._next(target, name, spec.now?.next)));
     const track = strainTrack(target, true);
     if (spec.now?.strain && track) deltas.push({ path: `system.stats.${track}.value`, delta: spec.now.strain });
     if (spec.now?.conflict && target.system?.conflict !== undefined) deltas.push({ path: "system.conflict.value", delta: spec.now.conflict });
@@ -235,7 +422,8 @@ export default class Substances {
       if (value > 0 && without(again, `system.characteristics.${which}.value`, charOf(target, which)) >= 6) lines.push(t("Done.AtSix", { name: target.name, characteristic: which }));
       else changes.push({ key: `system.characteristics.${which}.value`, type: AE_TYPES.ADD, value: String(value) });
     }
-    for (const [path, value] of Object.entries(spec.during?.stats ?? {})) changes.push({ key: `system.stats.${path}`, type: AE_TYPES.ADD, value: String(value) });
+    // a spec kept in flags has its "strain.max" taken apart
+    for (const [path, value] of Object.entries(foundry.utils.flattenObject(spec.during?.stats ?? {}))) changes.push({ key: `system.stats.${path}`, type: AE_TYPES.ADD, value: String(value) });
     if (spec.during?.forceRating && forceRating(target) > 0) changes.push({ key: "system.stats.forcePool.max", type: AE_TYPES.ADD, value: String(spec.during.forceRating) });
 
     const flags = { substance: { kind: "drug", name, by }, ...(spec.flags ?? {}) };
@@ -252,7 +440,8 @@ export default class Substances {
     }
     const lasts = spec.lasts ?? "encounter";
     const life = lasts === "encounter" ? { encounter: true } : lasts === "session" ? { session: true } : lasts === "nextTurn" ? { untilEndOfNextTurn: true, turnOf: target.uuid } : { rounds: lasts };
-    await mark(target, { key, name, img: DRUG_IMG, changes, flags, life });
+    // one that only works at once leaves nobody under its influence
+    if (!spec.instant) await mark(target, { key, name, img: DRUG_IMG, changes, flags, life });
     if (spec.also) await this._session(target, name, spec.also.session, spec.also.flags, by);
     if (spec.note) lines.push(t(`Note.${spec.note}`, { name: target.name }));
     await postLines(lines, { speaker: speakerOf(target), icon: "fa-solid fa-pills" });
@@ -313,12 +502,14 @@ export default class Substances {
     const base = spec.difficulty[poison.doses > 1 ? 1 : 0];
     const foe = foes(by, target);
     const potent = foe && TalentAutomation.enabled ? talentRanks(by, "Potent Tinctures") : 0;
+    const resist = spec.extras?.resist ?? {};
+    const difficulty = Math.max(base, Math.min(5, base + nat(resist.difficulty)));
     const request = {
       actorUuid: target.uuid,
       skill: skillKeyOf(target, spec.skill ?? "Resilience") ?? spec.skill ?? "Resilience",
-      difficulty: base + nat(poison.harder),
-      upgrades: nat(spec.upgrades) + potent,
-      label: t(spec.crash ? "Label.Crash" : "Label.Resist", { name: poison.name }) + (potent ? ` (Potent Tinctures)` : ""),
+      difficulty: Math.max(0, difficulty + nat(poison.harder) - (poison.antidote ? 2 : 0)),
+      upgrades: nat(spec.upgrades) + nat(resist.upgrades) + potent,
+      label: (poison.antidote ? t("Label.Antidote", { name: poison.name, item: poison.antidote }) : t(spec.crash ? "Label.Crash" : "Label.Resist", { name: poison.name })) + (potent ? ` (Potent Tinctures)` : ""),
       hazard: { kind: "poison", poison: { ...poison, spec: JSON.parse(JSON.stringify(spec)) } },
     };
     const player = playerFor(target);
@@ -335,7 +526,7 @@ export default class Substances {
     const poison = request.hazard.poison;
     const help = this._against(actor, poison);
     // an Antidote Set takes two dice off the difficulty, never below Easy
-    const antidote = poison.spec.crash ? null : actor.items.find((item) => item.type === "gear" && /\bantidote set\b/i.test(item.name) && nat(item.system?.quantity?.value) > 0);
+    const antidote = poison.spec.crash || poison.antidote ? null : actor.items.find((item) => item.type === "gear" && /\bantidote set\b/i.test(item.name) && nat(item.system?.quantity?.value) > 0);
     let difficulty = nat(request.difficulty);
     if (antidote) {
       const use = await askChoices({ title: antidote.name, hint: t("Ask.Antidote"), choices: [{ value: "yes", label: t("Ask.UseAntidote"), checked: true }] });
@@ -347,6 +538,10 @@ export default class Substances {
     const rolled = await DiceHelpers.assemblePool({ actorData: actor.system, baseSkillKey: request.skill, baseDifficulty: difficulty });
     rolled.dicePool.upgradeDifficulty(nat(request.upgrades));
     rolled.dicePool.boost += help.boost;
+    const resist = poison.spec.extras?.resist ?? {};
+    if (nat(resist.ability)) rolled.dicePool.upgrade(nat(resist.ability));
+    rolled.dicePool.advantage = nat(rolled.dicePool.advantage) + nat(resist.advantage);
+    rolled.dicePool.threat = nat(rolled.dicePool.threat) + nat(resist.threat);
     if (poison.concentrated) rolled.dicePool.failure += 1;
     const label = game.i18n.localize(rolled.label ?? request.skill);
     await DiceHelpers.displayRollDialog(
@@ -376,6 +571,10 @@ export default class Substances {
       if (strain && track) await applyToTargetActor(actor, { type: "damage", path: `system.stats.${track}.value`, delta: strain });
       return postLines([t("Done.Strain", { name: actor.name, count: strain })], { speaker: speakerOf(actor), icon: "fa-solid fa-face-dizzy" });
     }
+    if (poison.antidote) {
+      if (!failed) await this._purge(actor, poison.name);
+      return postLines([t(failed ? "Done.AntidoteFailed" : "Done.AntidoteWorked", { name: actor.name, poison: poison.name })], { speaker: speakerOf(actor), icon: "fa-solid fa-flask" });
+    }
     const outcome = { poison, failed, threat, despair, checkId: message.id };
     const by = poison.by ? await fromUuid(poison.by) : null;
     const talents = TalentAutomation.enabled && by && by.uuid !== actor.uuid;
@@ -395,13 +594,18 @@ export default class Substances {
     const shorter = TalentAutomation.enabled ? talentRanks(actor, "Blooded") : 0;
     const long = (rounds) => Math.max(1, rounds - shorter);
     const lines = [t(failed ? "Done.Failed" : "Done.Resisted", { name: actor.name, poison: name })];
-    const wounds = (failed ? nat(spec.wounds) : 0) + threat * nat(spec.perThreat?.wounds);
-    const inflicted = (failed ? nat(spec.strain) : 0) + threat * nat(spec.perThreat?.strain);
+    const extras = spec.extras ?? {};
+    const felt = spec.threatOnFail && !failed ? 0 : threat;
+    const wounds = (failed ? nat(spec.wounds) : 0) + felt * nat(spec.perThreat?.wounds);
+    // Draining works on whoever takes it, resisted or not
+    const inflicted = (failed ? nat(spec.strain) : 0) + felt * nat(spec.perThreat?.strain) + nat(extras.strain);
     await this._harm(actor, wounds, inflicted, lines);
     const rows = [];
     const crit = (bonus, why) => rows.push({ reaction: "po-crit", actorUuid: actor.uuid, bonus, group: why ? "despair" : undefined, label: t("React.Crit", { name: actor.name, bonus, why: why ? ` (${why})` : "" }) });
     if (failed) {
-      const flags = { substance: { kind: "poison", name, by: poison.by ?? null }, ...(spec.flags ?? {}) };
+      const mine = { substance: { kind: "poison", name, by: poison.by ?? null } };
+      // kept for an antidote, which has the same check made again; as text, since a second dose's marker is updated, which merges
+      const flags = { ...mine, substancePoison: JSON.stringify(poison), ...(spec.flags ?? {}) };
       const changes = changesFor(actor, spec.changes);
       const again = marker(actor, `talent-drug-${slug(name)}`);
       for (const which of spec.zero ?? []) {
@@ -409,12 +613,35 @@ export default class Substances {
         changes.push({ key, type: AE_TYPES.ADD, value: String(-without(again, key, charOf(actor, which))) });
       }
       if (spec.half) for (const track of ["wounds", "strain"]) if (nat(actor.system?.stats?.[track]?.max)) changes.push({ key: `system.stats.${track}.max`, type: AE_TYPES.ADD, value: String(-Math.floor(without(again, `system.stats.${track}.max`, nat(actor.system.stats[track].max)) / 2)) });
+      const already = spec.oneOf && flagsOf(actor).some(({ flags: other }) => other.oneOf === spec.oneOf);
+      if (spec.reduce && already) lines.push(t("Done.Already", { name: actor.name, poison: name }));
+      else if (spec.reduce) {
+        const [first, second] = [poison.reduce?.[0] ?? "Brawn", poison.reduce?.[1] ?? "Agility"];
+        const both = threat >= 3 || despair > 0;
+        const which = both ? [first, second] : [first];
+        flags.oneOf = spec.oneOf;
+        for (const one of which) changes.push({ key: `system.characteristics.${one}.value`, type: AE_TYPES.ADD, value: String(-nat(spec.reduce)) });
+        lines.push(t("Done.Reduced", { name: actor.name, count: nat(spec.reduce), characteristics: which.map((one) => game.i18n.localize(CONFIG.FFG.characteristics[one]?.label ?? one)).join(", ") }));
+      }
+      const held = [spec.stagger && "staggered", spec.immobilize && "immobilized"].filter(Boolean);
+      if (held.length) flags.substanceStatuses = held;
       let ticks = spec.ticks ? [...spec.ticks] : null;
       if (ticks && spec.tickPerThreat) for (let i = 0; i < threat; i++) ticks.push({ ...ticks.at(-1) });
       if (ticks) ticks = ticks.slice(0, long(ticks.length));
       if (ticks) flags.substanceTicks = ticks;
       if (spec.again) flags.substanceAgain = { poison: { ...poison, spec: { ...spec, again: 0 } }, rounds: long(spec.again) };
-      await mark(actor, { key: `talent-drug-${slug(name)}`, name: t("Marker.Poisoned", { name }), img: POISON_IMG, changes, flags, life: { encounter: true } });
+      // a second dose of one that works only once must not take the first one's marker over
+      if (!(spec.reduce && already)) await mark(actor, { key: `talent-drug-${slug(name)}`, name: t("Marker.Poisoned", { name }), img: POISON_IMG, changes, flags, life: { encounter: true } });
+      for (const dice of [spec.next, extras.next]) lines.push(...(await this._next(actor, name, dice, mine)));
+      const weak = Math.min(nat(extras.weakening), WEAKENING_MAX - flagsOf(actor).filter(({ flags: other }) => other.weakening).length);
+      for (let i = 0; i < weak; i++) await mark(actor, { key: `talent-drug-weakening-${foundry.utils.randomID(6)}`, name: t("Marker.Weakening", { name }), img: POISON_IMG, flags: { ...mine, weakening: true, incomingCritRoll: 10 }, life: { encounter: true } });
+      if (weak > 0) lines.push(t("Done.Weakened", { name: actor.name, count: weak * 10 }));
+      if (spec.critName) {
+        const injury = criticalInjuryData(spec.critName);
+        if (injury) await applyToTargetActor(actor, { type: "crit", items: [injury] });
+        lines.push(t(injury ? "Done.Injured" : "Done.InjuredByHand", { name: actor.name, crit: spec.critName }));
+      }
+      lines.push(...(extras.notes ?? []));
       if (spec.stagger) await this._status(actor, "staggered", long(spec.stagger), lines);
       if (spec.immobilize) await this._status(actor, "immobilized", long(spec.immobilize), lines);
       if (spec.crit) crit(nat(spec.crit.bonus) + threat * nat(spec.crit.perThreat));
@@ -432,12 +659,14 @@ export default class Substances {
     }
     if (despair) {
       if (spec.perDespair?.immobilize) await this._status(actor, "immobilized", spec.perDespair.immobilize, lines);
-      else rows.push({ reaction: "po-again", actorUuid: actor.uuid, group: "despair", poison, label: t("React.Again", { name: actor.name, poison: name }) });
+      // the despair is spent already where the poison says what it does
+      else if (!spec.reduce) rows.push({ reaction: "po-again", actorUuid: actor.uuid, group: "despair", poison, label: t("React.Again", { name: actor.name, poison: name }) });
       if (talents && talentRanks(by, "Potent Tinctures (Improved)") > 0) crit(10 * charOf(by, "Cunning") * despair, "Potent Tinctures");
     }
     if (!failed && talents && foes(by, actor) && talentRanks(by, "Potent Tinctures (Supreme)") > 0) rows.push({ reaction: "po-reroll", actorUuid: by.uuid, victimUuid: actor.uuid, poison, label: t("React.Reroll", { name: actor.name }) });
     await postLines(lines, { speaker: speakerOf(actor), icon: "fa-solid fa-flask" });
     await postReactions(rows, { speaker: speakerOf(actor) });
+    if (failed && nat(extras.empowered)) await this._later(actor, { name, kind: "poison", outcome: { poison: { ...poison, spec: { ...spec, extras: { ...extras, empowered: 0, notes: [] } } }, failed, threat, despair } }, { by: poison.by ?? null, key: "Echo" });
   }
 
   /** Wounds and strain a poison does: no soak. */
@@ -469,6 +698,10 @@ export default class Substances {
   static async tick(actor) {
     for (const { effect, flags } of flagsOf(actor)) {
       const lines = [];
+      if (flags.substanceLater) {
+        await this._arrive(actor, effect);
+        continue;
+      }
       if (flags.drain) {
         await this._harm(actor, 0, nat(flags.drain.strain), lines);
       }
@@ -517,6 +750,12 @@ export default class Substances {
       case "po-tick":
         await this.tick(actor);
         return [];
+      case "po-later": {
+        const effect = marker(actor, row.marker);
+        if (!effect) return false;
+        await this._arrive(actor, effect);
+        return [];
+      }
       case "po-again":
         if (game.combat?.started) await mark(actor, { key: `talent-drug-again-${foundry.utils.randomID(6)}`, name: t("Marker.Again", { name: row.poison.name }), img: POISON_IMG, flags: { substance: { kind: "poison", name: row.poison.name }, substanceAgain: { poison: row.poison, rounds: 1 } }, life: { encounter: true } });
         else await this.expose(actor, row.poison);

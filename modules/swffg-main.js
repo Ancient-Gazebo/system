@@ -67,7 +67,7 @@ import IonRules from "./helpers/ion.js";
 import { registerChatFollow, registerChatFollowSettings } from "./helpers/chat-follow.js";
 import { registerGMBridge, applyToTargetActor } from "./helpers/gm-bridge.js";
 import { migrateLegacyScope, promptLegacyScopeMigration } from "./helpers/legacy-scope-migration.js";
-import { repairCriticalTables, setupCriticalTables } from "./helpers/crit-tables.js";
+import { criticalInjuriesUpTo, repairCriticalTables, setupCriticalTables } from "./helpers/crit-tables.js";
 import { registerGlitchSmithIntegration } from "./integrations/glitchsmith.js";
 import { registerAutoAnimationsShim } from "./integrations/autoanimations.js";
 import { registerCinematicCutInsShim } from "./integrations/cinematic-cut-ins.js";
@@ -313,6 +313,10 @@ Hooks.once("init", async function () {
     // {kind: "fire", rating: 4})`, `game.ffg.ForceDuel.start()` (two tokens selected or targeted).
     FearCheck,
     Hazards,
+    // poisons, drugs and crafted medicine: `game.ffg.Substances.expose(actor, {name, spec, doses: 1})`;
+    // `game.ffg.criticalInjuriesUpTo(2)` names the Critical Injuries of Average severity or lower (Crafting Helper)
+    Substances,
+    criticalInjuriesUpTo,
     // checks that apply their own result, taken back and applied anew on a reroll: modules name theirs with
     // `game.ffg.CheckOutcome.define(type, fn)` and open the roll dialog with `outcome: {type, data}` (Crafting Helper).
     CheckOutcome,

@@ -32,6 +32,14 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.42`
+* Medicines and poisons made with the Crafting Wizard (0.5.54) work when they are used, the same way as stimpacks and the books' poisons: the resist
+  check, wounds, strain, lowered characteristics, a chosen Critical Injury, dice on the next check, and what the crafter's improvements and flaws change.
+  * An antidote lets the patient make the check against the poison again, two difficulties lower, and takes the poison's lasting effects off.
+  * Sedatives heal one strain less each time, as stimpacks do, until the next night's rest.
+* The books' poisons and items made before work as they did.
+* Coating a weapon that already had a poison on it mixed the two. The new one now takes the old one's place.
+
 `6.0.41`
 * The weapon damage on an open character sheet follows Wookiee Rage at once when wounds are taken or healed. It used to stay at the old number until
   something else redrew the sheet.

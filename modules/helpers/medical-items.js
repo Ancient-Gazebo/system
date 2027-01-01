@@ -70,6 +70,13 @@ export default class MedicalItems {
     return others.find((other) => other.uuid === answer.values[0]) ?? actor;
   }
 
+  /** What a night's rest sets back: the uses of both, and of medicines counted by the day (helpers/substances.js). */
+  static restUpdate(actor) {
+    const update = { "system.stats.medical.uses": 0, "system.stats.medical.patchUses": 0 };
+    for (const key of Object.keys(actor?.flags?.starwarsffg?.dailyUses ?? {})) update[`flags.starwarsffg.dailyUses.${key}`] = 0;
+    return update;
+  }
+
   static label(actor, kind) {
     if (kind === "patch") return game.i18n.localize("SWFFG.DefaultPatchItemName");
     return actor?.flags?.starwarsffg?.config?.medicalItemName || game.i18n.localize("SWFFG.DefaultMedicalItemName");
@@ -86,15 +93,17 @@ export default class MedicalItems {
    * @param {Actor} actor
    * @param {"stim"|"patch"} kind
    * @param {?Actor} [healer]  who applies it, when that was asked already
+   * @param {object} [options]
+   * @param {number} [options.weaker]  wounds fewer (a crafted one that came out Watered Down)
    * @returns {Promise<boolean>} whether one was used
    */
-  static async apply(actor, kind, healer = null) {
+  static async apply(actor, kind, healer = null, { weaker = 0 } = {}) {
     if (this.used(actor, kind) >= MAX_USES) return false;
     healer ??= await this.chooseHealer(actor, kind);
     // read again: the question may have stood open for a while
     const used = this.used(actor, kind);
     if (!healer || used >= MAX_USES) return false;
-    const heal = this.heals(actor, kind, healer);
+    const heal = Math.max(0, this.heals(actor, kind, healer) - weaker);
     const by = TalentAutomation.ranks(healer, SPECIALIZATION[kind]) > 0 ? ` - ${foundry.utils.escapeHTML(healer.uuid === actor.uuid ? SPECIALIZATION[kind] : `${healer.name}, ${SPECIALIZATION[kind]}`)}` : "";
     const wounds = Number(actor.system?.stats?.wounds?.value) || 0;
     ChatMessage.create({
@@ -120,12 +129,16 @@ export default class MedicalItems {
     if (this.used(actor, kind) >= MAX_USES) {
       return ui.notifications.info(game.i18n.format("SWFFG.MedicalItemMaxed", { name: this.label(actor, kind) }));
     }
+    // what a crafter put into it (helpers/substances.js)
+    const { default: Substances } = await import("./substances.js");
+    const extras = Substances.enabled ? Substances.extrasOf(item) : null;
     const healer = await this.chooseHealer(actor, kind);
     // read again: the question may have stood open while others were used
     const left = Number(actor.items.get(item.id)?.system?.quantity?.value) || 0;
     if (!healer || left <= 0 || this.used(actor, kind) >= MAX_USES) return;
     if (left === 1) await item.delete();
     else await item.update({ "system.quantity.value": left - 1 });
+    if (extras) return Substances.administer(actor, { name: item.name, kind: "drug", spec: { medical: kind, healer: healer.uuid, extras } }, { by: actor.uuid });
     await this.apply(actor, kind, healer);
   }
 }

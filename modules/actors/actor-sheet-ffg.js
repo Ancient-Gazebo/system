@@ -1314,11 +1314,9 @@ export class ActorSheetFFG extends FFGActorSheet {
         }
         const before = Math.max(0, Number(actor.system.stats.wounds?.value) || 0);
         const after = Math.max(0, before - healed);
-        let updateData = {};
-        foundry.utils.setProperty(updateData, `system.stats.medical.uses`, 0);
-        foundry.utils.setProperty(updateData, `system.stats.medical.patchUses`, 0);
-        if (actor.system.stats.strain) foundry.utils.setProperty(updateData, `system.stats.strain.value`, 0);
-        foundry.utils.setProperty(updateData, `system.stats.wounds.value`, after);
+        const updateData = MedicalItems.restUpdate(actor);
+        if (actor.system.stats.strain) updateData["system.stats.strain.value"] = 0;
+        updateData["system.stats.wounds.value"] = after;
         await actor.update(updateData);
         ChatMessage.create({
           speaker: { alias: actor.name },

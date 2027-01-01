@@ -106,7 +106,8 @@ const APPLY_EVENT = "ffgApplyToTarget";
  * @param {object} [op.status]  For "status": the spec handed to applyStatusLocal.
  * @param {string} [op.statusId] For "remove-status": a registered status to take off (statuses only, so
  *   nothing else on the actor can be deleted this way).
- * @param {string} [op.key]     For "remove-marker": a talent marker's tool key ("talent-..." only).
+ * @param {string} [op.key]     For "remove-marker": a talent marker's tool key ("talent-..." only). For "daily-use": the medicine.
+ * @param {number} [op.count]   For "daily-use": how often it was taken since the last rest.
  * @param {object} [op.state]   For "vehicle-pilot": a vehicle's turn record (`flags.starwarsffg.vehiclePilot`,
  *   apps/vehicle-pilot.js). Ignored for anything but a vehicle.
  * @param {boolean} [op.onceEffects] For "roll-costs": delete the actor's one-time statuses.
@@ -169,6 +170,10 @@ async function performApply(actor, op) {
       if (op.caretaker) update["flags.starwarsffg.recovery.caretaker"] = encounter;
     }
     if (Object.keys(update).length) await actor.update(update);
+  } else if (op.type === "daily-use") {
+    // how often a medicine was taken since the last night's rest (helpers/substances.js); only that count
+    const key = String(op.key ?? "");
+    if (/^[a-z-]+$/.test(key)) await actor.update({ [`flags.starwarsffg.dailyUses.${key}`]: Math.max(0, Math.trunc(Number(op.count)) || 0) });
   } else if (op.type === "grant-maneuver") {
     // looked up at call time: the Pilot imports this file
     await game.ffg.CharacterPilot?.grantManeuver(actor, { withinLimit: !!op.withinLimit });

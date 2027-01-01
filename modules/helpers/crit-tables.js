@@ -60,6 +60,31 @@ const CRITICAL_INJURIES = [
   { min: 151, max: 999, severity: 0, name: "Dead", description: "<p>The target dies instantly.</p>" },
 ];
 
+/**
+ * The Critical Injuries a healing check of at most this severity treats, the world's own items first.
+ * @returns {{name: string, severity: number}[]}
+ */
+export function criticalInjuriesUpTo(severity) {
+  const own = game.items.filter((item) => item.type === "criticalinjury").map((item) => ({ name: item.name, severity: Number(item.system?.severity) || 0 }));
+  const names = new Set(own.map((entry) => entry.name.toLowerCase()));
+  return [...own, ...CRITICAL_INJURIES.filter((entry) => !names.has(entry.name.toLowerCase())).map(({ name, severity: rank }) => ({ name, severity: rank }))]
+    .filter((entry) => entry.severity >= 1 && entry.severity <= severity)
+    .sort((a, b) => a.severity - b.severity || a.name.localeCompare(b.name));
+}
+
+/** Item data for a Critical Injury by name: the world's item, else this table's wording. Null for an unknown name. */
+export function criticalInjuryData(name) {
+  const key = String(name ?? "").trim().toLowerCase();
+  const item = game.items.find((entry) => entry.type === "criticalinjury" && entry.name.trim().toLowerCase() === key);
+  if (item) {
+    const data = item.toObject();
+    for (const field of ["_id", "folder", "sort", "ownership", "_stats"]) delete data[field];
+    return data;
+  }
+  const entry = CRITICAL_INJURIES.find((row) => row.name.toLowerCase() === key);
+  return entry ? { name: entry.name, type: "criticalinjury", system: { description: entry.description, severity: entry.severity, min: entry.min, max: entry.max } } : null;
+}
+
 // Vehicle / starship Critical Hit results.
 const CRITICAL_HITS = [
   { min: 1, max: 9, severity: 1, name: "Mechanical Stress", description: "<p>The vehicle suffers 1 system strain.</p>" },

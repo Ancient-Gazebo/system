@@ -172,6 +172,10 @@ const lifeless = ["expiry", "talentEncounter", "duration"];
 const EACH = ["imbueexhaust", "conjure"];
 const isDuration = (name, kind = null) => /^duration|^trailingnexus/.test(norm(name)) || (kind === "burstofspeed" && norm(name) === "mastery");
 
+/** The condition of that id somebody has, and whether a power or a signature ability put it there as it stands now. */
+const conditionOf = (actor, statusId) => [...actor.effects].find((effect) => flagsOf(effect).tool === statusId || effect.statuses?.has(statusId)) ?? null;
+const isOurs = (effect) => Boolean(flagsOf(effect).forceFx || flagsOf(effect).signatureFx);
+
 /**
  * Put an effect on a target, until the end of the user's next turn unless `life` says otherwise, or for as long as the
  * dice committed to the power's Duration stay committed.
@@ -191,14 +195,17 @@ export async function put(ctx, target, { key, statusId = null, name, img = null,
     life: hold ? {} : life ?? { untilEndOfNextTurn: true, turnOf: ctx.actor.uuid },
   });
   if (!done) throw new Error(game.i18n.localize("SWFFG.GMBridge.NoGM"));
+  // a condition they already had for longer (applyStatusLocal) is not this power's to take off again
+  const held = statusId ? conditionOf(target.actor, statusId) : null;
+  if (held && !isOurs(held)) return null;
   return { uuid: target.actor.uuid, ...(statusId ? { statusId } : { key: tool }), ...(hold ? { sustain: hold } : {}) };
 }
 
-/** The same effect on several targets. */
+/** The same effect on several targets. @returns {Promise<object[]>} the marks that are this power's to end */
 export async function putAll(ctx, targets, spec) {
   const marks = [];
   for (const target of targets) marks.push(await put(ctx, target, typeof spec === "function" ? spec(target) : spec));
-  return marks;
+  return marks.filter(Boolean);
 }
 
 /** Take marks off again. */
@@ -207,7 +214,11 @@ export async function takeBack(marks) {
   for (const entry of [...(marks ?? [])].reverse()) {
     const actor = await fromUuid(entry.uuid).catch(() => null);
     if (!actor) continue;
-    if (entry.statusId) await applyToTargetActor(actor, { type: "remove-status", statusId: entry.statusId });
+    if (entry.statusId) {
+      // something else may have put the condition on for longer since: then it is not the power's any more
+      const held = conditionOf(actor, entry.statusId);
+      if (!held || isOurs(held)) await applyToTargetActor(actor, { type: "remove-status", statusId: entry.statusId });
+    }
     else if (entry.key) await applyToTargetActor(actor, { type: "remove-marker", key: entry.key });
   }
 }
@@ -665,6 +676,17 @@ export default class ForceEffects {
     const sheet = fromUuidSync(uuid, { strict: false })?.sheet;
     if (sheet?.rendered && sheet.element?.querySelector?.(".ffg-force-tab")) sheet.render(false);
   }, 150);
+
+  /**
+   * The cards an item was conjured from: what they offer for it goes by its marker, which the GM's client puts on for a
+   * player. On the player's own client it lands only after the card was drawn.
+   */
+  static _redrawItemCards = foundry.utils.debounce(() => {
+    for (const message of game.messages.contents.slice(-50)) {
+      const applied = message.flags?.starwarsffg?.[FLAG]?.applied;
+      if (Array.isArray(applied) && applied.some((entry) => entry.key === "conjure")) ui.chat?.updateMessage?.(message);
+    }
+  }, 100);
 
   /* -------------------------------------------- */
   /*  Committed dice                              */
@@ -1176,6 +1198,7 @@ export default class ForceEffects {
       Hooks.on(hook, (effect) => {
         const user = flagsOf(effect).forceFx?.user;
         if (user && user !== effect.parent?.uuid) this._refresh(user);
+        if (hook !== "updateActiveEffect" && flagsOf(effect).forceItem?.uuid) this._redrawItemCards();
       });
     }
     // a conjured item given up ends the effect that kept it, and frees the dice committed to it

@@ -75,6 +75,7 @@ import {
   stackCount,
   statusLabel,
   strainTrack,
+  isCounterIcon,
   temporaryStatusEffects,
 } from "../helpers/status-effects.js";
 import { activeCombat, combatantDisposition, currentCombatant, isActorsTurn, turnKey, usesSlots } from "../helpers/combat-turns.js";
@@ -1196,7 +1197,7 @@ export default class CharacterPilot extends ApplicationV2 {
       return applyStatusLocal(target, { statusId });
     }
     if (action === "target-clear") {
-      const effects = temporaryStatusEffects(target);
+      const effects = temporaryStatusEffects(target).filter((effect) => !isCounterIcon(effect));
       if (!effects.length) return;
       const confirmed = await DialogV2.confirm({
         window: { title: game.i18n.localize("SWFFG.Pilot.Target.Clear") },

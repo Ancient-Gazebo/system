@@ -32,6 +32,33 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.45`
+* **Changing a check's result after the roll changes what it did**
+  * A Bond Invocation, According to My Design, the GM's Voice in My Head and every other way of adding symbols to a card that is already rolled now carry
+    through to checks that apply their own result: a poison resisted after all is taken back, a fear check or a Medicine check that now succeeds does its
+    work, strain recovery gives one strain more. What the old result did is undone and its report is greyed out, as with a reroll; what the check cost is
+    not paid again. What a talent added to the check stays, also when it was the GM's client that carried it out for a player.
+* **Conditions**
+  * Staggered, Immobilized, Disoriented and Blinded keep the longer of two durations. A one-turn stagger no longer ends one that had rounds to go, or one
+    that lasts until it is healed or released.
+  * A condition put on again no longer keeps parts of its old duration (extra turns, whose turn ends it).
+  * The stagger of Force powers (Bind, Disable Droid) was called "Effect", stacked beside a Staggered that was already there and stayed when the power was
+    ended. Ending a power also leaves alone a condition the target already had for longer.
+  * A condition put on again for longer, by something else, is no longer taken off when the power, poison or injury that first caused it ends.
+  * Heal and Endure, the GM's Destiny contest and the Character Pilot's Clear Statuses no longer offer or remove the counter icons of FFG Star Wars
+    Enhancements (Stimpacks used, Adversary), which are no conditions.
+* **Force powers**
+  * Conjure: a player's card offers Improve Conjured Item as soon as the item is there. It showed up only when the card was drawn again.
+* **Poisons**
+  * Wracking Venom's 2 extra also apply when a poison does strain only.
+  * Blooded (Improved) ends the Staggered / Immobilized a poison left, as an antidote does. Neither takes off one that came from something else.
+* **Social checks**
+  * A talent that uses another skill in place of a social one (Voice of Reason, Under The Gun) keeps the target's opposing skill; the difficulty fell back to
+    Average. The "Opposed By" list still changes it.
+* **Talents**
+  * Toughened (Improved) and Flows Through All Things are no longer used up when there is nothing to recover, and recovery cards name only what was recovered.
+  * Bloodlust is announced once when a hit and its Critical Injury both earn it.
+
 `6.0.44`
 * Cosmetic cybernetics no longer count toward the cybernetics cap: Balance Tail, Cat Claws, Chameleon Skin, Follicle Control, Geno-Sculpted Body (also called
   Geno-Sculpted Physique), Nighteyes and Tooth Buds.

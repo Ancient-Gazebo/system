@@ -309,10 +309,14 @@ export default class TalentMisc {
   /*  A foe defeated, or critically injured       */
   /* -------------------------------------------- */
 
-  /** @returns {Promise<?string>} the line to post */
-  static async _bloodlust(actor) {
+  /**
+   * @param {Actor} actor
+   * @param {{quiet?: boolean}} [options]  say nothing when the dice already wait: a hit and its Critical are two occasions
+   * @returns {Promise<?string>} the line to post
+   */
+  static async _bloodlust(actor, { quiet = false } = {}) {
     const count = talentRanks(actor, BLOODLUST);
-    if (!count) return null;
+    if (!count || (quiet && marker(actor, XMARK.bloodlust))) return null;
     await mark(actor, { key: XMARK.bloodlust, name: t("Marker.Bloodlust", { count }), img: "icons/svg/blood.svg", changes: skillChanges(actor, "boost", count), life: { once: true, encounter: true } });
     return t("Done.Bloodlust", { name: nameOf(actor), count });
   }
@@ -337,7 +341,7 @@ export default class TalentMisc {
   static async afterDamage({ message = null, attacker, target, applied, pool }) {
     const foe = target?.actor;
     if (!this.enabled || !attacker || !foe || foe.uuid === attacker.uuid || !this.tookDown(foe, applied, pool)) return [];
-    const line = await this._bloodlust(attacker);
+    const line = await this._bloodlust(attacker, { quiet: true });
     if (line) await postLines([line], { speaker: speakerOf(attacker), icon: "fa-solid fa-droplet" });
     await TalentUpgrades.felled(message, attacker);
     return this._downRows(attacker, target, true);
@@ -353,7 +357,7 @@ export default class TalentMisc {
     if (!this.enabled || !attacker || !target?.actor || target.actor.uuid === attacker.uuid) return;
     // Hunter (Improved) (helpers/talent-upgrades.js)
     await TalentUpgrades.felled(message, attacker);
-    const line = await this._bloodlust(attacker);
+    const line = await this._bloodlust(attacker, { quiet: true });
     if (line) await postLines([line], { speaker: speakerOf(attacker), icon: "fa-solid fa-droplet" });
     const rows = this._downRows(attacker, target, defeated);
     // the damage card of the same attack may have offered it already

@@ -8,7 +8,6 @@
  */
 import ItemRules from "./item-rules.js";
 import GearRules from "./gear-rules.js";
-import Traits from "./traits.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import IonRules from "./ion.js";
 import { attackTarget, ownTargetsOnly, playersMayApply } from "./attack-target.js";

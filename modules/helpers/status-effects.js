@@ -20,6 +20,7 @@
  *     back in these functions on the GM's client.
  */
 import { currentCombatant, turnKey } from "./combat-turns.js";
+import { markDeleted, markRemovedKeys } from "./update-operators.js";
 
 /** Next-check kinds -> the status effect that implements them. */
 export const NEXT_CHECK = Object.freeze({
@@ -326,8 +327,29 @@ function roundsDuration(rounds) {
   return { value: rounds, units: "rounds" };
 }
 
+/** Conditions that several things can put on somebody at once: the one that lasts longest decides when they end. */
+const CONDITIONS = [MARKER.staggered, STATUS.disoriented, STATUS.immobilized, STATUS.blinded];
+
+/** Flags that say what put a condition on somebody, and take it off again when that ends. */
+const SOURCES = ["forceFx", "forceKeeps", "forceSustain", "signatureFx", "substanceHeld", "critSource"];
+
+/** About when a lifetime ends, in rounds of its combat. */
+function endsAt(expiry, round) {
+  if (expiry.type === "rounds") return expiry.endRound + 0.9;
+  if (expiry.type === "afterNextTurn") return round + (expiry.armed ? 0 : 1) + (Number(expiry.extra) || 0) + 0.5;
+  return expiry.type === "untilTurnStart" ? round + 1 : round + 0.4;
+}
+
+/** Whether a condition somebody has outlasts a new one: nothing ends it by itself (held, until healed, by hand), or only later. */
+function outlasts(effect, expiry, combat) {
+  const own = effect.flags?.starwarsffg?.expiry;
+  if (!own) return true;
+  return own.combatId === combat.id && endsAt(own, combat.round) > endsAt(expiry, combat.round);
+}
+
 /**
- * Apply a status to an actor the current client can modify, optionally with a lifetime.
+ * Apply a status to an actor the current client can modify, optionally with a lifetime. A condition (Staggered, Immobilized ...)
+ * somebody already has for longer keeps its lifetime.
  *
  * @param {Actor} actor
  * @param {object} spec
@@ -353,6 +375,12 @@ function roundsDuration(rounds) {
  */
 export async function applyStatusLocal(actor, { statusId = null, key = null, name = null, img = null, rounds = null, untilEndOfNextTurn = false, untilNextTurnStart = false, untilEndOfTurn = false, thisRound = false, extraTurns = 0, turnOf = null, untilEndOfEncounter = false, changes = null, flags = null } = {}) {
   if (!actor) return null;
+  // Staggered is a marker, whichever way it is asked for (the Force powers name it like a status)
+  if (statusId === MARKER.staggered) [key, statusId] = [statusId, null];
+  if (key === MARKER.staggered) {
+    name ??= game.i18n.localize("SWFFG.Status.Staggered");
+    img ??= "icons/svg/daze.svg";
+  }
   const combat = game.combat;
   const data = {};
   if (name) data.name = name;
@@ -384,10 +412,18 @@ export async function applyStatusLocal(actor, { statusId = null, key = null, nam
     ? findStatusEffect(actor, statusId)
     : actor.effects.find((effect) => effect.flags?.starwarsffg?.tool === key) ?? null;
   if (existing) {
+    // a shorter stagger never ends a longer one, nor does it become its own: what put the longer one on takes it off
+    if (expiry && !existing.disabled && CONDITIONS.includes(key ?? statusId) && outlasts(existing, expiry, combat)) return existing;
     const update = { ...data };
     // a marker re-applied with new changes (Willbreaker's growing penalty) takes the new list
     if (!statusId && Array.isArray(changes)) update.changes = changes;
+    // updates merge: what only the old lifetime had (`extra` turns, whose turn it counted) must not stay in the new one
+    if (expiry) markRemovedKeys(existing.flags?.starwarsffg?.expiry, expiry);
     for (const [flag, value] of Object.entries(toolFlags)) update[`flags.starwarsffg.${flag}`] = value;
+    // a condition taken over is the new one's: what put the old one on no longer takes it off
+    if (CONDITIONS.includes(key ?? statusId)) {
+      for (const flag of SOURCES) if (!(flag in toolFlags) && existing.flags?.starwarsffg?.[flag] !== undefined) markDeleted(update, `flags.starwarsffg.${flag}`);
+    }
     await existing.update(update);
     // An effect re-applied WITHOUT a lifetime must stop expiring on the old one.
     if (!expiry && existing.flags?.starwarsffg?.expiry) await existing.unsetFlag("starwarsffg", "expiry");
@@ -426,7 +462,7 @@ export async function applyStatusLocal(actor, { statusId = null, key = null, nam
  * @returns {Promise<boolean>} whether anything was removed
  */
 export async function removeStatusLocal(actor, statusId) {
-  const effect = findStatusEffect(actor, statusId);
+  const effect = findStatusEffect(actor, statusId) ?? (statusId === MARKER.staggered ? findMarkerEffect(actor, statusId) : null);
   if (!effect) return false;
   await effect.delete();
   return true;
@@ -442,6 +478,13 @@ export async function removeStatusLocal(actor, statusId) {
 export function temporaryStatusEffects(actor) {
   return actor?.effects?.filter?.((effect) => (effect.statuses?.size ?? 0) > 0 || !!effect.flags?.starwarsffg?.tool) ?? [];
 }
+
+/**
+ * An icon FFG Star Wars Enhancements draws to show a count (stimpacks and patches used, Adversary ranks): no condition,
+ * so nothing that ends conditions may offer it or take it off.
+ * @param {ActiveEffect} effect
+ */
+export const isCounterIcon = (effect) => effect?.flags?.["ffg-star-wars-enhancements"]?.statusIcon !== undefined;
 
 /* -------------------------------------------- */
 /*  Expiry                                      */

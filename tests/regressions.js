@@ -1,6 +1,6 @@
 /** One test for each bug found, so that none comes back. */
 import { sleep, test, until } from "./harness.js";
-import { duel, gunship, openSheet, roll, rootOf, windows } from "./play.js";
+import { HERO, duel, gunship, openSheet, roll, rootOf, windows } from "./play.js";
 
 const load = (path) => import(`../modules/${path}`);
 
@@ -409,7 +409,9 @@ test("importer: compendium folders are not mistaken for item folders of the same
 test("importer: adversary stat blocks find skills by their closest name", async (t) => {
   const { default: SWAImporter } = await load("importer/swa-importer.js");
   t.ok(typeof SWAImporter._bestKey === "function", "no name matching");
-  t.equal(SWAImporter._resolveWeaponSkill?.("Ranged [Light]", CONFIG.FFG.skills) ?? "Ranged: Light", "Ranged: Light", "a weapon skill");
+  // the key of the world's own skill list: "Ranged: Light", or "Ranged-Light" in the GOCK one
+  const own = Object.keys(CONFIG.FFG.skills).find((key) => key.toLowerCase().replace(/[^a-z]/g, "") === "rangedlight");
+  t.equal(SWAImporter._resolveWeaponSkill?.("Ranged [Light]", CONFIG.FFG.skills) ?? own, own, "a weapon skill");
 });
 
 test("stacks: no more is moved than the stack holds, and names cannot carry markup", async (t) => {
@@ -2232,4 +2234,134 @@ test("seeker: Soothing Tone gives the beast strain back", async (t) => {
   await applied(t, () => TalentSeeker.run(hero, "se-soothingTone"), 3);
   const now = { strain: beast.system.stats.strain?.value, wounds: beast.system.stats.wounds.value };
   t.equal((before.strain ?? 0) - (now.strain ?? 0) + before.wounds - now.wounds, 3, "recovered");
+});
+
+test("conditions: a shorter one never cuts a longer one short", async (t) => {
+  const { applyStatusLocal, removeStatusLocal, MARKER, STATUS } = await load("helpers/status-effects.js");
+  const { hero, enemy, own, other } = await duel(t);
+  const combat = await fight(t, own, other);
+  const held = (actor) => actor.effects.filter((effect) => effect.flags?.starwarsffg?.tool === MARKER.staggered);
+  const expiry = () => held(enemy)[0]?.flags.starwarsffg.expiry;
+  await applyStatusLocal(enemy, { key: MARKER.staggered, name: "Staggered", rounds: 3, flags: { from: "first" } });
+  await applyStatusLocal(enemy, { key: MARKER.staggered, name: "Staggered", untilEndOfTurn: true, flags: { from: "second" } });
+  t.equal([held(enemy).length, expiry().type, held(enemy)[0].flags.starwarsffg.from], [1, "rounds", "first"], "the shorter stagger");
+  await applyStatusLocal(enemy, { key: MARKER.staggered, name: "Staggered", rounds: 5 });
+  t.equal(expiry().endRound > combat.round + 3, true, "the longer one");
+  // Force powers name it like a status: the same marker, with its name and picture
+  await held(enemy)[0].delete();
+  await applyStatusLocal(enemy, { statusId: MARKER.staggered, untilEndOfNextTurn: true, extraTurns: 2, turnOf: hero.uuid });
+  t.equal([held(enemy).length, held(enemy)[0].name, expiry().extra], [1, game.i18n.localize("SWFFG.Status.Staggered"), 2], "asked for as a status");
+  // what only the old lifetime had does not stay in the new one
+  await applyStatusLocal(enemy, { key: MARKER.staggered, name: "Staggered", rounds: 9 });
+  t.equal([expiry().type, expiry().extra, expiry().turnOf], ["rounds", undefined, undefined], "a new lifetime");
+  t.equal([await removeStatusLocal(enemy, MARKER.staggered), held(enemy).length], [true, 0], "taken off");
+  // held until somebody takes it off
+  await applyStatusLocal(enemy, { statusId: STATUS.immobilized });
+  await applyStatusLocal(enemy, { statusId: STATUS.immobilized, untilEndOfTurn: true });
+  const effect = enemy.effects.find((one) => one.statuses.has(STATUS.immobilized));
+  t.ok(effect && !effect.flags?.starwarsffg?.expiry, "a lasting Immobilized got an end");
+});
+
+test("force powers: ending one leaves a stagger somebody already had for longer", async (t) => {
+  const { applyStatusLocal, MARKER } = await load("helpers/status-effects.js");
+  const { putAll, takeBack } = await load("helpers/force-effects.js");
+  const { hero, enemy, own, other } = await duel(t);
+  await fight(t, own, other);
+  const held = () => enemy.effects.filter((effect) => effect.flags?.starwarsffg?.tool === MARKER.staggered).length;
+  const ctx = { actor: hero, power: { name: "Test Power", id: null }, list: [], kind: "test" };
+  const spec = { statusId: MARKER.staggered, life: { untilEndOfNextTurn: true, turnOf: enemy.uuid }, sustain: false };
+  const marks = await putAll(ctx, [{ actor: enemy, name: enemy.name }], spec);
+  t.equal([held(), marks.length], [1, 1], "the power's own");
+  await takeBack(marks);
+  t.equal(held(), 0, "taken back");
+  await applyStatusLocal(enemy, { key: MARKER.staggered, name: "Staggered", rounds: 6 });
+  await takeBack(await putAll(ctx, [{ actor: enemy, name: enemy.name }], spec));
+  t.equal(held(), 1, "the longer stagger");
+  // a longer one put on after the power's: the power ending leaves that one too
+  await enemy.deleteEmbeddedDocuments("ActiveEffect", enemy.effects.map((effect) => effect.id));
+  const shorter = await putAll(ctx, [{ actor: enemy, name: enemy.name }], spec);
+  await applyStatusLocal(enemy, { key: MARKER.staggered, name: "Staggered", rounds: 6 });
+  t.equal(enemy.effects.contents[0].flags.starwarsffg.forceFx, undefined, "whose stagger it is");
+  await takeBack(shorter);
+  t.equal(held(), 1, "the stagger that took over");
+});
+
+test("substances: Wracking Venom adds to strain alone, and Blooded (Improved) ends what a poison holds", async (t) => {
+  const { default: Substances } = await load("helpers/substances.js");
+  const { applyStatusLocal, MARKER } = await load("helpers/status-effects.js");
+  const actor = await t.actor("character", { system: { characteristics: { Brawn: { value: 3 } }, stats: { wounds: { value: 0, max: 20 }, strain: { value: 0, max: 20 } } } });
+  await t.owned(actor, "criticalinjury", { name: "Wracking Venom", flags: { starwarsffg: { wracking: true } } });
+  const at = () => [actor.system.stats.wounds.value, actor.system.stats.strain.value];
+  await Substances.land(actor, { poison: { name: "Strain Poison", spec: { strain: 3 } }, failed: true });
+  t.equal(at(), [0, 5], "strain alone");
+  await Substances.land(actor, { poison: { name: "Both Poison", spec: { wounds: 2, strain: 1 } }, failed: true });
+  t.equal(at(), [4, 6], "wounds and strain: two more once");
+  const staggered = () => actor.effects.filter((effect) => effect.flags?.starwarsffg?.tool === MARKER.staggered).length;
+  await Substances.land(actor, { poison: { name: "Stagger Poison", spec: { stagger: 2 } }, failed: true });
+  t.equal(staggered(), 1, "staggered by it");
+  await Substances.applyCheck(actor, true);
+  t.equal(staggered(), 0, "cured");
+  await applyStatusLocal(actor, { key: MARKER.staggered, name: "Staggered" });
+  await Substances.applyCheck(actor, true);
+  t.equal(staggered(), 1, "a stagger of another kind");
+});
+
+test("rolls: a skill used in place of a social one meets what the social one would have", async (t) => {
+  const { default: OpposedCheck } = await load("helpers/opposed-check.js");
+  const foe = await t.actor("nemesis", { system: { characteristics: { Willpower: { value: 4 }, Presence: { value: 3 } } } });
+  const opponents = [{ actor: foe, name: foe.name, document: { disposition: -1 } }];
+  const check = (...skills) => {
+    const state = { opponents, choice: undefined };
+    return skills.map((skill) => OpposedCheck.dice(state, skill, 2).difficulty);
+  };
+  t.equal(check("Coercion", "Ranged-Light"), [4, 4], "Under The Gun");
+  t.equal(check("Charm", "Coercion"), [3, 4], "a social skill brings its own");
+  t.equal(check("Athletics", "Stealth"), [2, 2], "nothing social about it");
+});
+
+test("talents: a recovery with nothing to recover is not used up", async (t) => {
+  const { default: TalentTactics } = await load("helpers/talent-tactics.js");
+  const actor = await t.actor("character", { system: { stats: { wounds: { value: 0, max: 12 }, strain: { value: 0, max: 12 } } } });
+  await actor.createEmbeddedDocuments("Item", [{ name: "Toughened", type: "talent", system: { ranks: { ranked: true, current: 2 } } }, { name: "Toughened (Improved)", type: "talent" }]);
+  const said = new Set(game.messages.keys());
+  await TalentTactics.run(actor, "tc-toughenedImproved");
+  t.ok(!Object.keys(actor.flags?.starwarsffg?.talentUses ?? {}).length, "the use was spent on nothing");
+  await actor.update({ "system.stats.wounds.value": 5 });
+  await TalentTactics.run(actor, "tc-toughenedImproved");
+  t.equal(actor.system.stats.wounds.value, 3, "wounds");
+  const line = game.messages.find((message) => !said.has(message.id))?.content ?? "";
+  t.ok(/2 wounds/.test(line) && !/strain/.test(line), line);
+});
+
+test("conditions: an icon that only shows a count is none to end", async (t) => {
+  const { endStatuses } = await load("helpers/force-rules.js");
+  const { applyStatusLocal, STATUS } = await load("helpers/status-effects.js");
+  const hero = await t.actor("character", HERO);
+  await hero.createEmbeddedDocuments("ActiveEffect", [{ name: "Stimpacks used", img: "icons/svg/regen.svg", statuses: ["abcdefghij012345"], flags: { "ffg-star-wars-enhancements": { statusIcon: "icons/svg/regen.svg" } } }]);
+  t.equal(await endStatuses({ actor: hero, name: hero.name }, 1, "Test"), null, "with nothing but the icon");
+  await applyStatusLocal(hero, { statusId: STATUS.immobilized });
+  const ended = endStatuses({ actor: hero, name: hero.name }, 1, "Test");
+  const dialog = await until(() => windows().find((app) => app.title === "Test"), "the conditions to choose from");
+  t.equal(rootOf(dialog).querySelectorAll("input[type=checkbox], input[type=radio]").length, 1, "conditions offered");
+  await dialog.close();
+  await ended;
+});
+
+test("Force powers: a conjuring card is drawn again once the item's marker is there (6.0.45)", async (t) => {
+  const actor = await t.actor("character", HERO);
+  const item = await t.owned(actor, "gear", { name: "Conjured Tool" });
+  // as on a player's client: the card says what was conjured before the marker the GM put on has arrived
+  const message = await ChatMessage.create({ content: "Conjure", flags: { starwarsffg: { forceActivations: { applied: [{ id: "one", key: "conjure", line: "Conjured", marks: [{ uuid: actor.uuid, key: "talent-fx-conjure-test" }] }] } } } });
+  const drawn = [];
+  const draw = ui.chat.updateMessage;
+  ui.chat.updateMessage = function (one, ...rest) {
+    drawn.push(one.id);
+    return draw.call(this, one, ...rest);
+  };
+  try {
+    await actor.createEmbeddedDocuments("ActiveEffect", [{ name: "Conjured", flags: { starwarsffg: { tool: "talent-fx-conjure-test", forceItem: { uuid: item.uuid } } } }]);
+    await until(() => drawn.includes(message.id), "the card to be drawn again");
+  } finally {
+    ui.chat.updateMessage = draw;
+  }
 });

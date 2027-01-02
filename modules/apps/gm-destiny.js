@@ -29,7 +29,7 @@ import PcForms from "../helpers/pc-forms.js";
 import TalentTactics from "../helpers/talent-tactics.js";
 import SpecialAmmo from "../integrations/special-ammo.js";
 import { critKey, isCrit, turnRestrictions } from "../helpers/crit-automation.js";
-import { ATTACK_UPGRADE, STATUS, findStatusEffect, temporaryStatusEffects } from "../helpers/status-effects.js";
+import { ATTACK_UPGRADE, STATUS, findStatusEffect, isCounterIcon, temporaryStatusEffects } from "../helpers/status-effects.js";
 import { activeCombat, combatantHidden, currentCombatant, slotClaimant, usesSlots } from "../helpers/combat-turns.js";
 import { escapeHTML, loc } from "../helpers/html.js";
 import { GuardedDialogV2 as DialogV2 } from "../helpers/dialog-helpers.js";
@@ -116,7 +116,7 @@ function freeForceDice(actor) {
 /** The effects a contest may be about: conditions and markers, less Burn and Ensnare and anything helpful. */
 function contestable(actor) {
   return temporaryStatusEffects(actor).filter((effect) => {
-    if (effect.disabled || effect.statuses?.has?.(CONFIG.specialStatusEffects?.DEFEATED)) return false;
+    if (effect.disabled || isCounterIcon(effect) || effect.statuses?.has?.(CONFIG.specialStatusEffects?.DEFEATED)) return false;
     if ([...(effect.statuses ?? [])].some((id) => NOT_AN_AFFLICTION.has(id))) return false;
     return !effect.statuses?.has?.(STATUS.burning) && !NOT_CONTESTABLE.has(effect.flags?.starwarsffg?.quality);
   });

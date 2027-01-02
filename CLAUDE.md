@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `6.0.44`, compatibility minimum 14 /
+(`system.json`: id `starwarsffg`, version `6.0.45`, compatibility minimum 14 /
 verified `"14.371"` — **V14 only**; V13 support was dropped in 5.0.27). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -642,6 +642,16 @@ npx eslint modules
   path that posts a reroll calls `CheckOutcome.replay(original, created)` and gives the new card `rerollFlags(message)` (dice/reroll.js).
   The table's own modules rely on both: the Crafting Helper defines its kinds ("swffg-crafting.*") through `game.ffg.CheckOutcome`, and
   Netrunning, whose results are on the scene (never recorded here), reads `flags.starwarsffg.rerollOf` as the new card lands.
+  Since 6.0.45 a card whose symbols are changed where they stand (Bond Invocation, `_rewrite`) has the dialog's own outcome, the part with `symbols`, taken
+  back and applied again by the roller's client (`_again`, `ctx.rerolled` and `symbolsKept` true); the talents' parts stay. So a kind must not change its own
+  card's symbols after it has returned. Each chunk of the record says whose it is (`part`, the kind's type); gm-bridge sends it along (`outcomePart`), and
+  anything else that writes for a check on another client has to hand it to `CheckOutcome.extend` as well.
+- **A condition keeps the longer of two lifetimes** (`applyStatusLocal`: Staggered, Disoriented, Immobilized, Blinded). It then returns the effect that was
+  there, WITHOUT the new flags: code that takes off later what it put on checks a flag of its own first (`forceFx`, `substanceHeld`).
+  A longer one takes the effect over and drops the old source's flags (`SOURCES`): a new flag by which something finds its condition again belongs there.
+  Code that offers conditions to end leaves out `isCounterIcon` effects (the Enhancements module's "Stimpacks used").
+- **What the GM's client does for a player reaches the player AFTER the query's answer.** A card the player writes next can be drawn before the new effect
+  or item is there; if what it shows goes by that, redraw it from the document's own hook (`ForceEffects._redrawItemCards`).
 - **There is one roll dialog at a time.** Every `RollBuilderFFG` has the id "roll-builder", so opening a second one
   takes the first off the screen unrolled, and `displayRollDialog` resolves when the dialog is drawn, not when it is
   rolled. Code that opens several puts `await RollBuilderFFG.whenFree()` between them (fear checks, falls).

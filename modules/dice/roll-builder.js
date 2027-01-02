@@ -11,7 +11,6 @@ import AttackBoosts from "../helpers/attack-boosts.js";
 import TalentOptions from "../helpers/talent-options.js";
 import TalentCombat from "../helpers/talent-combat.js";
 import TalentActions from "../helpers/talent-actions.js";
-import TalentTactics from "../helpers/talent-tactics.js";
 import TwoWeapon from "../helpers/two-weapon.js";
 import IonRules from "../helpers/ion.js";
 import FirstStrike from "../helpers/first-strike.js";
@@ -772,7 +771,7 @@ export default class RollBuilderFFG extends HandlebarsApplicationMixin(Applicati
       let settled;
       if (this.outcome && message) {
         try {
-          settled = await CheckOutcome.settle(message, this.outcome.type, this.outcome.data);
+          settled = await CheckOutcome.settle(message, this.outcome.type, this.outcome.data, { main: true });
         } catch (error) {
           CONFIG.logger.warn("Applying the check's result failed", error);
         }

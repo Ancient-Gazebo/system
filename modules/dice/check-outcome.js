@@ -11,9 +11,11 @@
  * client makes to an actor, an item or an effect is written down, and so are those the GM makes for it (gm-bridge.js).
  * The card keeps that list with the kind and its data in `flags.starwarsffg.outcome`:
  *
- *     { parts: [{ type, data, memo }], undo: { <id>: { at, entries, cards } }, of, replacedBy, undone }
+ *     { parts: [{ type, data, memo, symbols }], undo: { <id>: { at, entries, cards, part } }, of, replacedBy, undone }
  *
- * {@link CheckOutcome.replay} is called by everything that rerolls a card. What a check COST (a Destiny Point, a use per
+ * {@link CheckOutcome.replay} is called by everything that rerolls a card. A card whose symbols are changed where they
+ * stand (a Bond Invocation, According to My Design, a despair of the GM's) has the check's own result, the part with
+ * `symbols`, taken back and applied again with what the card says now ({@link CheckOutcome._again}). What a check COST (a Destiny Point, a use per
  * session, a maneuver) is not part of its result: pay it in `onRolled`, or inside `ctx.once`.
  *
  * This file imports nothing but small helpers, so that every rule can import it.
@@ -43,6 +45,8 @@ const isPlain = (value) => value !== null && typeof value === "object" && [Objec
 const same = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
 const outcomeOf = (message) => message?.flags?.starwarsffg?.[FLAG] ?? null;
 const rollOf = (message) => message?.rolls?.find?.((roll) => roll?.ffg) ?? null;
+/** A roll's net symbols, as they are kept with the result applied for them. */
+const symbolsOf = (roll) => Object.fromEntries(["success", "failure", "advantage", "threat", "triumph", "despair", "light", "dark"].map((key) => [key, Number(roll?.ffg?.[key]) || 0]));
 
 /** The actor a document belongs to. */
 function actorOf(document) {
@@ -98,6 +102,11 @@ export default class CheckOutcome {
     return recordingFor(actor)?.messageId ?? null;
   }
 
+  /** The part of the result being applied for that card, so that what the GM does for it is taken back with that part. */
+  static recordingPart(actor) {
+    return recordingFor(actor)?.part ?? null;
+  }
+
   /* -------------------------------------------- */
   /*  Applying                                    */
   /* -------------------------------------------- */
@@ -107,11 +116,12 @@ export default class CheckOutcome {
    * @param {?ChatMessage} message
    * @param {string} type
    * @param {object} data  plain data (uuids, numbers): it is stored on the card
+   * @param {{main?: boolean}} [options]  `main`: what the check was made for, which follows the card's symbols when they change
    * @returns {Promise<any>}  what the kind's function returned
    */
-  static async settle(message, type, data) {
+  static async settle(message, type, data, { main = false } = {}) {
     if (!message) return undefined;
-    const work = this._apply(message, { type, data: foundry.utils.deepClone(data), memo: {} });
+    const work = this._apply(message, { type, data: foundry.utils.deepClone(data), memo: {}, ...(main ? { symbols: {} } : {}) });
     const all = Promise.allSettled([pending.get(message.id), work]);
     pending.set(message.id, all);
     all.then(() => pending.get(message.id) === all && pending.delete(message.id));
@@ -124,7 +134,7 @@ export default class CheckOutcome {
     const apply = kinds.get(part.type);
     if (!apply) throw new Error(`Unknown kind of check result: ${part.type}`);
     const memo = foundry.utils.deepClone(part.memo ?? {});
-    const recording = this._open(message.id, part.data);
+    const recording = this._open(message.id, part.data, part.type);
     const ctx = {
       message,
       roll,
@@ -142,7 +152,7 @@ export default class CheckOutcome {
     try {
       return await apply(part.data, ctx);
     } finally {
-      await this._store(message, recording, { type: part.type, data: part.data, memo });
+      await this._store(message, recording, { type: part.type, data: part.data, memo, ...(part.symbols ? { symbols: symbolsOf(roll) } : {}) });
     }
   }
 
@@ -160,11 +170,13 @@ export default class CheckOutcome {
    * Run something that belongs to the result of a check rolled earlier (a button on the card that reported it), so that a
    * reroll takes it back too.
    * @param {?string} messageId  the check's card
+   * @param {Function} fn
+   * @param {?string} [part]  the kind of the part it belongs to, when it is known
    */
-  static async extend(messageId, fn) {
+  static async extend(messageId, fn, part = null) {
     const message = messageId ? game.messages.get(messageId) : null;
     if (!message) return fn();
-    const recording = this._open(messageId, {});
+    const recording = this._open(messageId, {}, part);
     try {
       return await fn();
     } finally {
@@ -176,8 +188,8 @@ export default class CheckOutcome {
   /*  Writing down                                */
   /* -------------------------------------------- */
 
-  static _open(messageId, data) {
-    const recording = { messageId, about: JSON.stringify(data ?? {}), entries: [], cards: [], known: new Map(), paused: false };
+  static _open(messageId, data, part = null) {
+    const recording = { messageId, part, about: JSON.stringify(data ?? {}), entries: [], cards: [], known: new Map(), paused: false };
     recordings.push(recording);
     return recording;
   }
@@ -186,7 +198,7 @@ export default class CheckOutcome {
   static async _store(message, recording, part = null) {
     const index = recordings.indexOf(recording);
     if (index >= 0) recordings.splice(index, 1);
-    const chunk = recording.entries.length || recording.cards.length ? { at: Date.now(), entries: recording.entries, cards: recording.cards } : null;
+    const chunk = recording.entries.length || recording.cards.length ? { at: Date.now(), entries: recording.entries, cards: recording.cards, ...(recording.part ? { part: recording.part } : {}) } : null;
     if (!chunk && !part) return;
     try {
       if (message.isOwner) await this._note(message, chunk, part);
@@ -245,22 +257,37 @@ export default class CheckOutcome {
   /*  Taking back                                 */
   /* -------------------------------------------- */
 
-  /** Take back everything written down on a card, the last change first. */
-  static async _undo(message) {
-    const chunks = Object.values(outcomeOf(message)?.undo ?? {}).sort((a, b) => a.at - b.at);
+  /** What is written down on a card: all of it, or only what one part of the result did, with what its cards' buttons did after. */
+  static _chunks(message, only = null) {
+    return Object.entries(outcomeOf(message)?.undo ?? {})
+      .filter(([, chunk]) => !only || !chunk.part || chunk.part === only)
+      .sort(([, a], [, b]) => a.at - b.at);
+  }
+
+  /**
+   * Take back what is written down on a card, the last change first.
+   * @param {ChatMessage} message
+   * @param {?string} [only]  the kind of the one part to take back, when the card stays (see {@link _again})
+   */
+  static async _undo(message, only = null) {
+    const chunks = this._chunks(message, only).map(([, chunk]) => chunk);
     const entries = chunks.flatMap((chunk) => chunk.entries ?? []);
     const cards = chunks.flatMap((chunk) => chunk.cards ?? []).map((id) => game.messages.get(id)).filter(Boolean);
     const documents = await Promise.all(entries.map((entry) => fromUuid(entry.op === "delete" ? entry.parentUuid : entry.uuid).catch(() => null)));
     if (!game.user.isGM && [message, ...cards, ...documents].some((document) => document && !document.isOwner)) {
       const gm = game.users.activeGM;
       if (!gm) throw new Error(game.i18n.localize("SWFFG.GMBridge.NoGM"));
-      return gm.query(UNDO_QUERY, { messageId: message.id }, { timeout: 30000 });
+      return gm.query(UNDO_QUERY, { messageId: message.id, only }, { timeout: 30000 });
     }
-    return this._undoLocal(message, entries, cards);
+    return this._undoLocal(message, entries, cards, only);
   }
 
-  static async _undoLocal(message, entries, cards) {
-    await message.update({ [`flags.starwarsffg.${FLAG}.undone`]: true });
+  static async _undoLocal(message, entries, cards, only = null) {
+    if (only) {
+      const undo = {};
+      for (const [id] of this._chunks(message, only)) markDeleted(undo, id);
+      await message.update({ flags: { starwarsffg: { [FLAG]: { undo } } } });
+    } else await message.update({ [`flags.starwarsffg.${FLAG}.undone`]: true });
     for (const entry of [...entries].reverse()) {
       try {
         await this._revert(entry);
@@ -268,7 +295,7 @@ export default class CheckOutcome {
         CONFIG.logger?.warn?.("Could not take back a change a check made", entry, err);
       }
     }
-    for (const card of cards) await card.update({ [`flags.starwarsffg.${UNDONE}`]: true });
+    for (const card of cards) await card.update({ [`flags.starwarsffg.${UNDONE}`]: only ? "changed" : true });
   }
 
   static async _revert(entry) {
@@ -388,6 +415,33 @@ export default class CheckOutcome {
     }
   }
 
+  /* -------------------------------------------- */
+  /*  Symbols changed on the card itself          */
+  /* -------------------------------------------- */
+
+  /** A roll card was updated: the roller's client, or the GM's without them, sees to its result. */
+  static _onRollChanged(message) {
+    if (!outcomeOf(message)?.parts?.some((part) => part.symbols)) return;
+    const author = message.author?.active ? message.author : game.users.activeGM;
+    // a result that changes its own card's symbols while it is applied is not applied again for it
+    if (!author?.isSelf || recordings.some((recording) => recording.messageId === message.id)) return;
+    const work = queue.then(() => this._again(message));
+    queue = work.catch((err) => {
+      console.error("Star Wars FFG | Applying a changed check's result failed", err);
+      ui.notifications.error(game.i18n.localize("SWFFG.CheckOutcome.FailedChange"));
+    });
+  }
+
+  /** Take back what the check itself did and apply what its card says now, as a reroll would; the talents around it stay. */
+  static async _again(message) {
+    await pending.get(message.id);
+    const { parts = [], undone, replacedBy } = outcomeOf(game.messages.get(message.id)) ?? {};
+    const part = parts.find((entry) => entry.symbols);
+    if (!part || undone || replacedBy || foundry.utils.objectsEqual(part.symbols, symbolsOf(rollOf(message)))) return;
+    await this._undo(message, part.type);
+    await this._apply(message, part, { previous: part.symbols, symbolsKept: true });
+  }
+
   /** Whether a card's result was replaced by a reroll's. */
   static replaced(message) {
     return Boolean(outcomeOf(message)?.replacedBy);
@@ -412,13 +466,14 @@ export default class CheckOutcome {
     const strip = document.createElement("div");
     strip.className = "ffg-destiny-reroll-strip replaced";
     strip.innerHTML = `<i class="fa-solid fa-rotate"></i> <span></span>`;
-    strip.querySelector("span").textContent = game.i18n.localize(flags[UNDONE] ? "SWFFG.CheckOutcome.Undone" : "SWFFG.CheckOutcome.Rerolled");
+    strip.querySelector("span").textContent = game.i18n.localize(`SWFFG.CheckOutcome.${flags[UNDONE] === "changed" ? "Changed" : flags[UNDONE] ? "Undone" : "Rerolled"}`);
     content.append(strip);
   }
 
   /** The hooks and the queries players' rerolls go through. Call once at ready. */
   static register() {
     this._watch();
+    Hooks.on("updateChatMessage", (message, changes) => "rolls" in changes && this._onRollChanged(message));
     CONFIG.queries ??= {};
     const may = (user, message) => Boolean(message && user && (user.isGM || message.testUserPermission(user, "OWNER")));
     CONFIG.queries[REPLAY_QUERY] = async ({ originalId, createdId } = {}, { user } = {}) => {
@@ -433,16 +488,16 @@ export default class CheckOutcome {
       await this.replay(game.messages.get(originalId), game.messages.get(createdId));
       return true;
     };
-    CONFIG.queries[UNDO_QUERY] = async ({ messageId } = {}, { user } = {}) => {
+    CONFIG.queries[UNDO_QUERY] = async ({ messageId, only = null } = {}, { user } = {}) => {
       const message = game.messages.get(messageId);
       if (!may(user, message) || outcomeOf(message)?.undone) throw new Error("Not allowed");
-      await this._undo(message);
+      await this._undo(message, typeof only === "string" ? only : null);
       return true;
     };
     CONFIG.queries[NOTE_QUERY] = async ({ messageId, chunk } = {}) => {
       const message = game.messages.get(messageId);
       if (!message || !Array.isArray(chunk?.entries)) throw new Error("Not allowed");
-      await this._note(message, { at: Number(chunk.at) || Date.now(), entries: chunk.entries, cards: chunk.cards ?? [] });
+      await this._note(message, { at: Number(chunk.at) || Date.now(), entries: chunk.entries, cards: chunk.cards ?? [], ...(typeof chunk.part === "string" ? { part: chunk.part } : {}) });
       return true;
     };
   }

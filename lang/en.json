@@ -4361,6 +4361,7 @@
   "SWFFG.TalentTactics.Errors.TooMuch": "Too much given out: at most {rows} plus {extra}.",
   "SWFFG.TalentTactics.Errors.NoRanks": "The character has no ranks to recover with.",
   "SWFFG.TalentTactics.Errors.NoStrain": "{name} has no strain to recover.",
+  "SWFFG.TalentTactics.Errors.NoWounds": "{name} has no wounds to recover.",
   "SWFFG.TalentTactics.Errors.Already": "{talent} is already active.",
   "SWFFG.TalentTactics.Done.RhetoricHealed": "{name} heals {count} strain.",
   "SWFFG.TalentTactics.Done.RhetoricImproved": "Those allies add a boost to their checks for {count} round(s).",
@@ -4418,6 +4419,8 @@
   "SWFFG.TalentTactics.Done.HeroicChargeWounds": "{name} charges, for 2 wounds.",
   "SWFFG.TalentTactics.Done.HeroicChargeImproved": "Ranged attacks at them are upgraded once until their next turn.",
   "SWFFG.TalentTactics.Done.Recovered": "{name} recovers {strain} strain and {wounds} wounds ({talent}).",
+  "SWFFG.TalentTactics.Done.RecoveredStrain": "{name} recovers {strain} strain ({talent}).",
+  "SWFFG.TalentTactics.Done.RecoveredWounds": "{name} recovers {wounds} wounds ({talent}).",
   "SWFFG.TalentTactics.Done.IchorWounds": "{name} heals {count} wounds and suffers {cost} strain.",
   "SWFFG.TalentTactics.Done.IchorStrain": "{name} heals {count} strain and suffers {cost} wounds.",
   "SWFFG.TalentTactics.Done.CritIgnore": "{name} ignores their Critical Injuries on {list} checks for the encounter ({talent}).",
@@ -7286,6 +7289,8 @@
   "SWFFG.CrewPilot": "Pilot",
   "SWFFG.CheckOutcome.Failed": "The reroll's result could not be applied by itself. Check the old result and apply the new one by hand.",
   "SWFFG.CheckOutcome.Lost": "The card this check was rolled on is gone, so its result could not be replaced by the reroll's.",
+  "SWFFG.CheckOutcome.FailedChange": "The check's result changed, but the new one could not be applied by itself. Check what the old one did and apply the new one by hand.",
   "SWFFG.CheckOutcome.Undone": "Taken back: the check was rerolled",
+  "SWFFG.CheckOutcome.Changed": "Taken back: the check's result changed",
   "SWFFG.CheckOutcome.Rerolled": "Rerolled: the new roll's result counts"
 }

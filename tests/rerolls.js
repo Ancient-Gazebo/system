@@ -290,3 +290,73 @@ test("reroll: a Destiny Reroll applies its own result too", async (t) => {
     for (const [key, value] of kept) await game.settings.set("starwarsffg", key, value);
   }
 });
+
+/** Change a card's net symbols where they stand, as a Bond Invocation does. */
+async function rewrite(message, symbols) {
+  const rolls = message._source.rolls.map((source) => {
+    const data = typeof source === "string" ? JSON.parse(source) : foundry.utils.deepClone(source);
+    if (data.hasFFG) Object.assign(data.ffg, symbols);
+    return JSON.stringify(data);
+  });
+  await message.update({ rolls });
+}
+
+test("changed result: poison follows the symbols added to its card, and so does a later reroll", async (t) => {
+  const { default: Substances } = await load("helpers/substances.js");
+  const hero = await t.actor("character", HERO);
+  const poison = { name: "Test Poison", doses: 1, spec: { difficulty: [2, 2], wounds: 4 } };
+  const before = wounds(hero);
+  const first = await check(t, BLANK, () => Substances.openRoll({ actorUuid: hero.uuid, skill: "Resilience", difficulty: 2, hazard: { kind: "poison", poison } }));
+  t.equal(wounds(hero), before + 4, "wounds after a failure");
+  const reports = () => game.messages.filter((message) => message.flags?.starwarsffg?.outcomeUndone === "changed").length;
+  const said = reports();
+  await rewrite(first, { success: 2, failure: 0 });
+  await until(() => wounds(hero) === before, "the poison to be resisted after all");
+  await until(() => reports() - said === 1, "the old report to be greyed out");
+  const settled = (success) => until(() => outcome(first).parts.find((part) => part.symbols)?.symbols.success === success, "the new result to be written down");
+  await settled(2);
+  t.ok(!outcome(first).undone, "the card itself was marked undone");
+  // the same symbols again change nothing
+  const cards = game.messages.size;
+  await rewrite(first, { success: 2, failure: 0 });
+  await sleep(200);
+  t.equal(game.messages.size, cards, "cards after an update that changed no symbol");
+  await rewrite(first, { success: 0, failure: 1 });
+  await until(() => wounds(hero) === before + 4, "the poison to land again");
+  await settled(0);
+  await reroll(first, GOOD);
+  t.equal(wounds(hero), before, "wounds after a reroll");
+  await rewrite(first, { success: 0, failure: 3 });
+  await sleep(200);
+  t.equal(wounds(hero), before, "a card that was rerolled counts no more");
+});
+
+test("changed result: strain recovery gives more with a success added", async (t) => {
+  const { default: StrainRecovery } = await load("helpers/strain-recovery.js");
+  const hero = await t.actor("character", HERO);
+  await hero.update({ "system.stats.strain.value": 9 });
+  const first = await check(t, GOOD, () => StrainRecovery.roll(hero, "Cool"));
+  const left = strain(hero);
+  const ffg = first.rolls[0].ffg;
+  await rewrite(first, { success: ffg.success + 1 });
+  await until(() => strain(hero) === left - 1, "one more strain to go");
+});
+
+test("changed result: what the GM did for a talent's part of a check stays", async (t) => {
+  const { default: CheckOutcome } = await load("dice/check-outcome.js");
+  const hero = await t.actor("character", HERO);
+  const change = (path, delta) => hero.update({ [path]: foundry.utils.getProperty(hero, path) + delta });
+  // as gm-bridge.js forwards a player's changes: written down from another client, by the part they belong to
+  CheckOutcome.define("testMain", ({ actorUuid }, { message, ffg }) => CheckOutcome.extend(message.id, () => ffg.success && change("system.stats.wounds.value", 2), CheckOutcome.recordingPart({ uuid: actorUuid })));
+  CheckOutcome.define("testTalent", (_data, { message }) => CheckOutcome.extend(message.id, () => change("system.stats.strain.value", 1), "testTalent"));
+  const [hurt, tired] = [wounds(hero), strain(hero)];
+  const { DiceHelpers } = game.ffg;
+  const { dicePool } = await DiceHelpers.assemblePool({ actorData: hero.system, baseSkillKey: "Discipline", baseDifficulty: 2 });
+  const sheetData = await hero.sheet.getData();
+  const first = await check(t, GOOD, () => DiceHelpers.displayRollDialog(sheetData, dicePool, "Test", "Discipline", { name: "Test", type: "skill" }, "Test", undefined, { outcome: { type: "testMain", data: { actorUuid: hero.uuid } } }));
+  await CheckOutcome.settle(first, "testTalent", { actorUuid: hero.uuid });
+  t.equal([wounds(hero), strain(hero)], [hurt + 2, tired + 1], "after the check");
+  await rewrite(first, { success: 0, failure: 1 });
+  await until(() => wounds(hero) === hurt, "the check's own wounds to be taken back");
+  t.equal(strain(hero), tired + 1, "the talent's strain");
+});

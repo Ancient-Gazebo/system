@@ -285,7 +285,7 @@ export async function applyToTargetActor(actor, op) {
     return false;
   }
   // part of a check's result: written down on the check's card, so a reroll can take it back
-  game.socket.emit(FFG_SOCKET, { event: APPLY_EVENT, actorUuid: actor.uuid, ...op, outcomeOf: CheckOutcome.recordingId(actor) });
+  game.socket.emit(FFG_SOCKET, { event: APPLY_EVENT, actorUuid: actor.uuid, ...op, outcomeOf: CheckOutcome.recordingId(actor), outcomePart: CheckOutcome.recordingPart(actor) });
   return "forwarded";
 }
 
@@ -310,7 +310,7 @@ export function registerGMBridge() {
     try {
       const actor = await fromUuid(data.actorUuid);
       if (!actor) return;
-      await CheckOutcome.extend(data.outcomeOf, () => performApply(actor, data));
+      await CheckOutcome.extend(data.outcomeOf, () => performApply(actor, data), data.outcomePart ?? null);
       // Posted GM-side so a GM-only whisper is authored by the GM, not the
       // forwarding player (who would otherwise see their own whisper).
       if (data.gmChat) {

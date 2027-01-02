@@ -384,6 +384,11 @@ const CHECKS = {
   fearlessDiversion: ["Fearless Diversion", ["Cool"], 3, "session"],
 };
 
+/** "X recovers 3 strain (Talent).": only what was recovered is named. */
+function recovered(actor, talent, strain = 0, wounds = 0) {
+  return t(strain && wounds ? "Done.Recovered" : wounds ? "Done.RecoveredWounds" : "Done.RecoveredStrain", { name: actor.name, talent, strain, wounds });
+}
+
 /**
  * Use `count` Force points of a talent check's pips: the user's own side first (light, or dark for a
  * dark side Force user), then the other, charged as the card's Use Force Points charges them (strain /
@@ -693,7 +698,7 @@ export default class TalentTactics {
         const strain = await recover(actor, "strain", split.strain);
         const wounds = await recover(actor, "wounds", split.wounds);
         await stampUse(actor, talent, "session");
-        return say([t("Done.Recovered", { name: actor.name, talent, strain, wounds }), paid && DestinySession.spentText(paid.side, paid.pool)], "fa-solid fa-heart-pulse");
+        return say([recovered(actor, talent, strain, wounds), paid && DestinySession.spentText(paid.side, paid.pool)], "fa-solid fa-heart-pulse");
       }
       case "mindOverMatter":
       case "intensePresence": {
@@ -702,20 +707,22 @@ export default class TalentTactics {
         if (!(Number(actor.system?.stats?.strain?.value) > 0)) return ui.notifications.warn(t("Errors.NoStrain", { name: actor.name }));
         const paid = await payDestiny(actor);
         const strain = await recover(actor, "strain", amount);
-        return say([t("Done.Recovered", { name: actor.name, talent, strain, wounds: 0 }), DestinySession.spentText(paid.side, paid.pool)], "fa-solid fa-brain");
+        return say([recovered(actor, talent, strain), DestinySession.spentText(paid.side, paid.pool)], "fa-solid fa-brain");
       }
       case "flowsThroughAllThings": {
         if (!(await mayUse(actor, "Flows Through All Things", "round"))) return;
+        if (!(Number(actor.system?.stats?.strain?.value) > 0)) return ui.notifications.warn(t("Errors.NoStrain", { name: actor.name }));
         if (!(await spendManeuver())) return;
         const strain = await recover(actor, "strain", forceRating(actor));
         await stampUse(actor, "Flows Through All Things", "round");
-        return say([t("Done.Recovered", { name: actor.name, talent: "Flows Through All Things", strain, wounds: 0 })], "fa-solid fa-water");
+        return say([recovered(actor, "Flows Through All Things", strain)], "fa-solid fa-water");
       }
       case "toughenedImproved": {
         if (!(await mayUse(actor, "Toughened (Improved)", "session"))) return;
+        if (!(Number(actor.system?.stats?.wounds?.value) > 0)) return ui.notifications.warn(t("Errors.NoWounds", { name: actor.name }));
         const wounds = await recover(actor, "wounds", talentRanks(actor, "Toughened"));
         await stampUse(actor, "Toughened (Improved)", "session");
-        return say([t("Done.Recovered", { name: actor.name, talent: "Toughened (Improved)", strain: 0, wounds })], "fa-solid fa-heart");
+        return say([recovered(actor, "Toughened (Improved)", 0, wounds)], "fa-solid fa-heart");
       }
       case "ichorTransfusion": {
         if (!(await mayUse(actor, "Ichor Transfusion", "encounter"))) return;

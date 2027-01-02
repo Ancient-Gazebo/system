@@ -22,7 +22,7 @@ import { askChoices, askCount, chargeStrain, targetsOf, tokenOf, tokensNear } fr
 import { charOf, rankOf, skillChanges, skillKeyOf } from "./talent-tactics.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { CONCEALED } from "./attack-modifiers.js";
-import { MARKER, STATUS, findStatusEffect, temporaryStatusEffects } from "./status-effects.js";
+import { MARKER, STATUS, findStatusEffect, isCounterIcon, temporaryStatusEffects } from "./status-effects.js";
 import { AE_TYPES } from "../config/ffg-active-effect-types.js";
 import { getGroupCount } from "./minions.js";
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
@@ -58,7 +58,7 @@ async function affected(ctx, ...keys) {
 /** The one or several statuses of a target to end. */
 export async function endStatuses(target, max, title) {
   const effects = temporaryStatusEffects(target.actor).filter((effect) => !String(flagsOf(effect).tool ?? "").match(/^talent-f[px]-/) || flagsOf(effect).forceFx?.user !== target.actor.uuid);
-  const list = effects.filter((effect) => !String(flagsOf(effect).tool ?? "").startsWith("talent-fp-"));
+  const list = effects.filter((effect) => !isCounterIcon(effect) && !String(flagsOf(effect).tool ?? "").startsWith("talent-fp-"));
   if (!list.length) return ui.notifications.warn(t("Errors.NoStatus", { name: target.name })) && null;
   const answer = await askChoices({ title, hint: t("Ask.Status", { name: target.name, max }), max, choices: list.map((effect, index) => ({ value: effect.id, label: effect.name, checked: index === 0 && list.length === 1 })) });
   if (!answer?.values.length) return null;

@@ -65,12 +65,12 @@ export default class OpposedCheck {
     return best;
   }
 
-  /** The opposing skill a check starts with: null for a set difficulty. */
   /** Of several skills a talent names ("Cool, Deception or Discipline"), the one hardest to beat. */
   static hardest(opponents, skills) {
     return skills.map((name) => this.best(opponents, name)).reduce((best, dice) => (!best || harder(dice, best) > 0 ? dice : best), null)?.key ?? skills[0];
   }
 
+  /** The opposing skill a check starts with: null for a set difficulty. */
   static defaultFor(opponents, skill) {
     const entry = OPPOSING[normalize(skill)];
     if (!entry || entry.offered) return null;
@@ -99,8 +99,10 @@ export default class OpposedCheck {
    */
   static dice(state, skill, set) {
     if (!state) return { difficulty: set, upgrades: 0 };
-    // until somebody picks one, the opposing skill follows the skill rolled
-    const opposing = state.choice === undefined ? this.defaultFor(state.opponents, skill) : state.choice;
+    // until somebody picks one, the opposing skill follows the skill rolled; a skill used in place of a social one (Voice
+    // of Reason, Under The Gun) that nothing opposes by itself meets what the social one would have
+    state.first ??= skill;
+    const opposing = state.choice === undefined ? this.defaultFor(state.opponents, skill) ?? this.defaultFor(state.opponents, state.first) : state.choice;
     state.skill = skill;
     state.current = opposing ? this.best(state.opponents, opposing) : null;
     return state.current ? { difficulty: state.current.difficulty, upgrades: state.current.upgrades } : { difficulty: set, upgrades: 0 };

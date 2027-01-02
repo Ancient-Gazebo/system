@@ -394,7 +394,8 @@ export default class Substances {
     for (const key of tools) await applyToTargetActor(actor, { type: "remove-marker", key });
     for (const which of statuses) {
       const effect = which === "staggered" ? marker(actor, MARKER.staggered) : actor.effects.find((entry) => entry.statuses?.has(STATUS.immobilized));
-      if (!effect) continue;
+      // one somebody has for longer, from something else, never became the poison's
+      if (effect?.flags?.starwarsffg?.substanceHeld !== name) continue;
       if (which === "immobilized") await applyToTargetActor(actor, { type: "remove-status", statusId: STATUS.immobilized });
       else if (actor.isOwner) await effect.delete();
     }
@@ -651,8 +652,8 @@ export default class Substances {
         lines.push(t(injury ? "Done.Injured" : "Done.InjuredByHand", { name: actor.name, crit: spec.critName }));
       }
       lines.push(...(extras.notes ?? []));
-      if (spec.stagger) await this._status(actor, "staggered", long(spec.stagger), lines);
-      if (spec.immobilize) await this._status(actor, "immobilized", long(spec.immobilize), lines);
+      if (spec.stagger) await this._status(actor, "staggered", long(spec.stagger), lines, name);
+      if (spec.immobilize) await this._status(actor, "immobilized", long(spec.immobilize), lines, name);
       if (spec.crit) crit(nat(spec.crit.bonus) + threat * nat(spec.crit.perThreat));
       if (spec.critItem) {
         await applyToTargetActor(actor, { type: "crit", items: [{ name: t("Wracking.Name"), type: "criticalinjury", img: POISON_IMG, system: { description: t("Wracking.Text"), severity: 3 }, flags: { starwarsffg: { wracking: true } } }] });
@@ -681,10 +682,12 @@ export default class Substances {
   /** Wounds and strain a poison does: no soak. */
   static async _harm(actor, wounds, strain, lines) {
     const deltas = [];
+    // wounds and strain of one dose are suffered together: two more once
     const more = strain || wounds ? this.wracked(actor) : 0;
     if (wounds) deltas.push({ path: "system.stats.wounds.value", delta: wounds + more });
     const track = strain ? strainTrack(actor, true) : null;
     const suffered = strain ? involuntaryStrain(actor, strain) : { amount: 0 };
+    if (!wounds && suffered.amount > 0) suffered.amount += more;
     if (track) deltas.push({ path: `system.stats.${track}.value`, delta: suffered.amount });
     if (!deltas.length) return;
     await applyToTargetActor(actor, { type: "damage", deltas });
@@ -697,9 +700,11 @@ export default class Substances {
     return 2 * [...(actor?.items ?? [])].filter((item) => item.type === "criticalinjury" && item.flags?.starwarsffg?.wracking && !item.flags.starwarsffg.critSuppressed).length;
   }
 
-  static async _status(actor, which, rounds, lines) {
-    if (which === "staggered") await mark(actor, { key: MARKER.staggered, name: game.i18n.localize("SWFFG.Status.Staggered"), img: "icons/svg/daze.svg", life: { rounds } });
-    else await mark(actor, { statusId: STATUS.immobilized, life: { rounds } });
+  /** @param {?string} [poison]  the poison it is from: an antidote ends it then */
+  static async _status(actor, which, rounds, lines, poison = null) {
+    const flags = poison ? { substanceHeld: poison } : {};
+    if (which === "staggered") await mark(actor, { key: MARKER.staggered, name: game.i18n.localize("SWFFG.Status.Staggered"), img: "icons/svg/daze.svg", flags, life: { rounds } });
+    else await mark(actor, { statusId: STATUS.immobilized, flags, life: { rounds } });
     lines.push(t(which === "staggered" ? "Done.Staggered" : "Done.Immobilized", { name: actor.name, count: rounds }));
   }
 
@@ -842,6 +847,8 @@ export default class Substances {
   /** The Apply button on Blooded (Improved)'s check: every poison and drug's side effect is over. */
   static async applyCheck(actor, success) {
     if (!success) return [];
+    // like an antidote, and the Staggered / Immobilized a poison left go with it
+    for (const name of new Set(flagsOf(actor).filter(({ flags }) => flags.substance.kind === "poison").map(({ flags }) => flags.substance.name))) await this._purge(actor, name);
     const ids = flagsOf(actor).filter(({ flags }) => ["poison", "after"].includes(flags.substance.kind)).map(({ effect }) => effect.id);
     if (ids.length) await actor.deleteEmbeddedDocuments("ActiveEffect", ids, { ffgCured: true });
     return [t("Done.Cured", { name: actor.name })];

@@ -190,6 +190,47 @@ test("actors: an effect on a skill the actor does not have is ignored", async (t
   t.ok(actor.talentList && actor.system.stats.cybernetics, "the actor was not fully prepared");
 });
 
+test("actors: cosmetic cybernetics take no room in the cap", async (t) => {
+  const actor = await t.actor("character", { system: { characteristics: { Brawn: { value: 2 } } } });
+  const implant = (name, flags = {}) => t.owned(actor, "gear", { name, system: { equippable: { equipped: true }, quantity: { value: 1 } }, flags: { starwarsffg: { config: { countsAsCybernetic: true }, ...flags } } });
+  for (const name of ["Balance Tail", "Cat Claws", "Chameleon Skin", "Follicle Control", "Geno-Sculpted Body", "Geno-Sculpted Physique", "Nighteyes", "Tooth Buds"]) await implant(name);
+  await implant("My Fangs", { ffgimportid: "TOOTHBUDS" });
+  await implant("Whiskers", { cosmeticCybernetic: true }); // crafted as Cat Claws and given a name
+  await sleep(50);
+  t.equal(actor.system.stats.cybernetics.value, 0, "cosmetic ones only");
+  // Magical Imbalance does not take them for cybernetics
+  const { default: PcAbilities } = await load("helpers/pc-abilities.js");
+  const feared = await t.actor("character");
+  await t.owned(feared, "ability", { name: "Magical Imbalance" });
+  const messages = game.messages.size;
+  t.equal([await PcAbilities.fearFailed(actor, feared.uuid, null), game.messages.size], [null, messages], "Magical Imbalance");
+  await implant("Cybernetic Arm");
+  await sleep(50);
+  const { value, max, overCap } = actor.system.stats.cybernetics;
+  t.equal([value, max, overCap], [1, 2, false], "with an arm");
+  // no rule takes them for cybernetics
+  const { default: IonRules } = await load("helpers/ion.js");
+  t.equal(IonRules.candidates(actor).map((item) => item.name), ["Cybernetic Arm"], "what Ion can hit");
+  t.equal(IonRules.calledShotTargets(actor).map((item) => item.name), ["Cybernetic Arm"], "called shots");
+  // an NPC wearing nothing else counts as one with nothing marked equipped
+  const rival = await t.actor("rival");
+  await t.owned(rival, "gear", { name: "Tooth Buds", system: { equippable: { equipped: true } }, flags: { starwarsffg: { config: { countsAsCybernetic: true } } } });
+  await t.owned(rival, "weapon", { name: "Loose Pistol" });
+  t.equal(IonRules.candidates(rival).map((item) => item.name), ["Loose Pistol"], "what Ion can hit on an NPC");
+  await implant("Cybernetic Leg");
+  await implant("Nighteyes", { cosmeticCybernetic: false }); // a chart implant its crafter called that
+  for (const name of ["Stronger Than Flesh (Supreme)", "More Machine Than Man (Improved)"]) await t.owned(actor, "talent", { name });
+  await sleep(50);
+  const { default: TalentReactions } = await load("helpers/talent-reactions.js");
+  const flesh = TalentReactions.damageTalents(actor).filter((entry) => entry.key === "strongerThanFlesh");
+  t.equal(flesh.map((entry) => entry.soak), [2], "Stronger Than Flesh's soak");
+  const { default: TalentOptions } = await load("helpers/talent-options.js");
+  const weapon = await t.owned(actor, "weapon", { name: "Pistol", system: { skill: { value: "Gunnery" }, damage: { value: 5 }, crit: { value: 3 } } });
+  let offered = null;
+  await roll(t, () => game.ffg.DiceHelpers.rollItem(weapon.id, actor.id), { look: (app) => (offered = TalentOptions.optionsFor(app).filter((option) => option.key === "moreMachine")) });
+  t.equal(offered.map((option) => option.max), [2], "More Machine Than Man's boosts");
+});
+
 test("actors: the sheet's own talent sorting is used", async (t) => {
   const actor = await t.actor("character");
   for (const [name, value] of [["Alpha", "Passive"], ["Beta", "Active (Out-of-Turn)"]]) await t.owned(actor, "talent", { name, system: { activation: { value } } });

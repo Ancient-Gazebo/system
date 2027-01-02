@@ -130,6 +130,7 @@ import Ingenuity from "./helpers/ingenuity.js";
 import SharedMemories from "./helpers/shared-memories.js";
 import VoiceInMyHead from "./helpers/voice-in-my-head.js";
 import { hasAbility } from "./helpers/unique-abilities.js";
+import { isCosmeticCybernetic } from "./config/ffg-cosmetic-cybernetics.js";
 import TalentAutomation from "./helpers/talent-automation.js";
 import TalentCombat, { payDestiny } from "./helpers/talent-combat.js";
 import TalentActions from "./helpers/talent-actions.js";
@@ -341,6 +342,8 @@ Hooks.once("init", async function () {
     // unique abilities automated by name: `game.ffg.hasUniqueAbility(actor, "Knick Knacks")`,
     // `game.ffg.Ingenuity.prompt(actor, item)` (Add Hard Point)
     hasUniqueAbility: hasAbility,
+    // the cosmetic cybernetics, which the Crafting Wizard crafts without its improvements table
+    isCosmeticCybernetic,
     CharacteristicAbilities,
     PcAbilities,
     PcForms,

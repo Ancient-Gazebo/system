@@ -30,7 +30,7 @@
  *   Brace, Grapple, Iron-Willed, Power of Darkness, To The Last, Contingency Plan, Energy Transfer, Inner Peace, Fortune
  *   Favors the Bold, Will of the Force, Ambush, Ambusher, Speaks Binary, Tinkerer: the Character Pilot
  *   Bring It Down, Embrace Your Hate, Drive By, Ride Down, Ambush, Ambusher, Pressure Point: Apply Damage
- *   Blending In, Clever Solution, Cutting Question, Knowledge In Action, More Machine Than Man (I), Overcharged Battery,
+ *   Blending In, Clever Solution, Cutting Question, Knowledge In Action, Overcharged Battery,
  *   Rapid Fire: the Talents panel
  *   Disciplined Soul, Smooth Operator: "Use a Talent on This Roll"
  *   Full Tilt             Pierce by the mount's speed; Combined Arms: setback up to the vehicle's defence
@@ -533,11 +533,6 @@ export default class TalentUpgrades {
     if (has(actor, "Double or Nothing")) {
       const level = has(actor, supreme("Double or Nothing")) ? 2 : has(actor, improved("Double or Nothing")) ? 1 : 0;
       offer({ key: "doubleOrNothing", talent: "Double or Nothing", label: label(`doubleOrNothing${level}`), strain: 2, after: "doubleOrNothing", data: { level: has(actor, improved("Double or Nothing")) ? level : level ? 3 : 0 }, apply: (pool) => (pool.difficulty = nat(pool.difficulty) + 1) });
-    }
-    if (has(actor, improved("More Machine Than Man"))) {
-      const installed = (actor.items ?? []).filter((entry) => entry.flags?.starwarsffg?.config?.countsAsCybernetic && entry.system?.equippable?.equipped).length;
-      const max = Math.ceil(installed / 2);
-      if (max) offer({ key: "moreMachine", talent: improved("More Machine Than Man"), label: label("moreMachine"), kind: "count", max, strainPer: 1, apply: (pool, count) => (pool.boost = nat(pool.boost) + count) });
     }
     if (swaps) {
       if (has(actor, "Clever Solution")) offer({ key: "cleverSolution", talent: "Clever Solution", label: label("characteristic", { name: this._characteristic("Cunning") }), period: "session", swap: { skill, characteristic: "Cunning" } });

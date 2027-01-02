@@ -8,7 +8,7 @@
  *
  * Characters (and NPCs):
  *   - One of the target's equipped items is hit: weapons, armour, gear and cybernetics (gear flagged
- *     "Counts as a Cybernetic"). It is picked with 1d(number of items), or by a Called Shot.
+ *     "Counts as a Cybernetic"; the cosmetic ones are never hit). It is picked with 1d(number of items), or by a Called Shot.
  *   - An item with the "Ion Resistant" Sheet Option can still be rolled, but then nothing happens.
  *   - Otherwise the character makes a check or the item shuts down: Resilience for a cybernetic,
  *     Mechanics for anything else, Computers (Sysops) instead of either for a character whose program
@@ -48,6 +48,7 @@ import { strainTrack } from "./status-effects.js";
 import { escapeHTML } from "./html.js";
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
 import CheckOutcome from "../dice/check-outcome.js";
+import { countsAsCybernetic, isCosmeticCybernetic } from "../config/ffg-cosmetic-cybernetics.js";
 
 const SETTING = "enableIonRules";
 const STATE_FLAG = "ion";
@@ -138,7 +139,7 @@ export default class IonRules {
   /* -------------------------------------------- */
 
   static isCybernetic(item) {
-    return Boolean(item?.flags?.starwarsffg?.config?.countsAsCybernetic);
+    return countsAsCybernetic(item);
   }
 
   /** The sheet's Ion Resistant option, or an Ion-Shielded item (flags.starwarsffg.ionShielded, helpers/item-rules.js): the hit lands and does nothing. */
@@ -170,13 +171,14 @@ export default class IonRules {
 
   /**
    * What an Ion hit can affect: the equipped weapons, armour, gear and cybernetics that are still
-   * working. An NPC with nothing marked equipped (an imported stat block) counts everything it has.
+   * working. An NPC with nothing marked equipped (an imported stat block) counts everything it has. Cosmetic cybernetics
+   * are left out.
    * @returns {Item[]}
    */
   static candidates(actor, { exclude = [] } = {}) {
     // an Ion-Shielded item stays a target: "does not shut down" means the hit lands on it and does nothing (isResistant),
     // not that the hit moves to another item
-    const all = (actor?.items?.contents ?? []).filter((item) => ITEM_TYPES.includes(item.type) && !item.flags?.starwarsffg?.[DISABLED_FLAG] && !exclude.includes(item.id));
+    const all = (actor?.items?.contents ?? []).filter((item) => ITEM_TYPES.includes(item.type) && !item.flags?.starwarsffg?.[DISABLED_FLAG] && !exclude.includes(item.id) && !isCosmeticCybernetic(item));
     const equipped = all.filter((item) => item.system?.equippable?.equipped);
     if (equipped.length || actor?.type === "character") return equipped;
     return all;

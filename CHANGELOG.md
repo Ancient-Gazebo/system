@@ -32,6 +32,14 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.44`
+* Cosmetic cybernetics no longer count toward the cybernetics cap: Balance Tail, Cat Claws, Chameleon Skin, Follicle Control, Geno-Sculpted Body (also called
+  Geno-Sculpted Physique), Nighteyes and Tooth Buds.
+  * Ion hits and the Force powers that shut down a cybernetic pass them by, and talents and abilities that count cybernetics (More Machine Than Man
+    (Improved), Stronger Than Flesh (Supreme), Magical Imbalance) leave them out.
+  * With Crafting Wizard 0.5.57 they can be crafted as Named Items, without the two difficulty upgrades and without improvements from the crafting table.
+* More Machine Than Man (Improved) was listed twice in the roll window's Talents panel, and ticking both gave twice the boost dice. It is there once now.
+
 `6.0.43`
 * Acid works on droids, and on creatures immune to poison, both from the flask button and on a weapon. Other poisons and drugs, Stimulant included, still do
   nothing to them.

@@ -32,6 +32,7 @@ import { activeCombat, currentCombatant } from "./combat-turns.js";
 import { STATUS, findStatusEffect } from "./status-effects.js";
 import { DicePoolFFG } from "../dice/pool.js";
 import { escapeHTML } from "./html.js";
+import { countsAsCybernetic } from "../config/ffg-cosmetic-cybernetics.js";
 import { involuntaryStrain } from "./talent-upgrades.js";
 
 const { DialogV2 } = foundry.applications.api;
@@ -1076,7 +1077,7 @@ export default class PcAbilities {
     const source = this.enabled && sourceUuid ? await fromUuid(sourceUuid).catch(() => null) : null;
     if (!source || !has(source, "imbalance")) return null;
     const { default: IonRules } = await import("./ion.js");
-    const cybernetics = (actor.items ?? []).filter((item) => item.flags?.starwarsffg?.config?.countsAsCybernetic && item.system?.equippable?.equipped);
+    const cybernetics = (actor.items ?? []).filter((item) => countsAsCybernetic(item) && item.system?.equippable?.equipped);
     const antique = IonRules.isAntique(actor);
     if (!antique && !cybernetics.length) return null;
     const items = IonRules.candidates(actor);

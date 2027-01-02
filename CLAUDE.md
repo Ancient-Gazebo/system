@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `6.0.43`, compatibility minimum 14 /
+(`system.json`: id `starwarsffg`, version `6.0.44`, compatibility minimum 14 /
 verified `"14.371"` — **V14 only**; V13 support was dropped in 5.0.27). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -503,6 +503,7 @@ on purpose — they are not build output to be regenerated.
     not choose goes through), `helpers/gear-rules.js` ("gr-...": rule lines of items and attachments, by wording),
     `helpers/traits.js` ("sp-...": species and adversary abilities, by wording), `helpers/substances.js` +
     `config/ffg-substances.js` (poisons and drugs), `helpers/immunities.js` (`immune(actor, "poison" | "breath" | "vacuum" | "water")`),
+    `config/ffg-cosmetic-cybernetics.js` (6.0.44: cosmetic cybernetics, by name or OggDude key, which no rule counts: code that counts or targets cybernetics asks `countsAsCybernetic(item)`, never the flag alone; the Crafting Wizard reads `game.ffg.isCosmeticCybernetic`),
     `helpers/scene-conditions.js` (gravity and concealment, scene flag `conditions`), `helpers/crew-actions.js` (crew actions, barrages,
     droid brains, chases, jumps, Tables 7-6 / 7-7; markers "talent-crew-..." on the vehicle), `helpers/ship-defense.js` (defense
     zones), `helpers/opposed-check.js`, `helpers/competitive-check.js` (card flag `contestCard`; each roll carries `contest`)

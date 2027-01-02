@@ -41,6 +41,7 @@ import { activeCombat } from "./combat-turns.js";
 import { MARKER, VEHICLE_STATUS, crewActors, findStatusEffect, strainTrack } from "./status-effects.js";
 import { pilotSkillKey } from "./crew.js";
 import { AE_TYPES } from "../config/ffg-active-effect-types.js";
+import { countsAsCybernetic } from "../config/ffg-cosmetic-cybernetics.js";
 import { escapeHTML } from "./html.js";
 import CharacteristicAbilities from "./characteristic-abilities.js";
 import PcAbilities from "./pc-abilities.js";
@@ -747,7 +748,7 @@ export default class TalentReactions {
     const resilience = rankOf(targetActor, "Resilience");
     if (talentRanks(targetActor, "Heroic Resilience") > 0 && resilience > 0) out.push({ key: "heroicResilience", talent: "Heroic Resilience", payer: targetActor.uuid, soak: resilience, label: t("Damage.Soak", { talent: "Heroic Resilience", count: resilience }) });
     if (talentRanks(targetActor, "Stronger Than Flesh (Supreme)") > 0) {
-      const cybernetics = (targetActor.items ?? []).filter((item) => item.flags?.starwarsffg?.config?.countsAsCybernetic).length;
+      const cybernetics = (targetActor.items ?? []).filter(countsAsCybernetic).length;
       const soak = Math.ceil(cybernetics / 2);
       if (soak > 0) out.push({ key: "strongerThanFlesh", talent: "Stronger Than Flesh (Supreme)", payer: targetActor.uuid, soak, label: t("Damage.Soak", { talent: "Stronger Than Flesh (Supreme)", count: soak }) });
     }

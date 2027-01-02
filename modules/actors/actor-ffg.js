@@ -1,4 +1,5 @@
 import ItemDamage from "../helpers/item-damage.js";
+import { countsAsCybernetic } from "../config/ffg-cosmetic-cybernetics.js";
 import ItemRules from "../helpers/item-rules.js";
 import ModifierHelpers from "../helpers/modifiers.js";
 import { skillKeyIn } from "../helpers/skill-keys.js";
@@ -1036,7 +1037,7 @@ export class ActorFFG extends Actor {
    *
    * installed - the total quantity of EQUIPPED owned items flagged to count as a cybernetic.
    *             Carrying a cybernetic is not the same as having it implanted, so unequipped ones
-   *             do not consume a slot.
+   *             do not consume a slot. Nor do the cosmetic ones (config/ffg-cosmetic-cybernetics.js).
    * @private
    */
   _prepareCyberneticsData(actorData) {
@@ -1062,7 +1063,7 @@ export class ActorFFG extends Actor {
     // flaggable type that lacks an equip control and would be silently excluded by this.
     let installed = 0;
     for (const item of items) {
-      if (!item?.flags?.starwarsffg?.config?.countsAsCybernetic) continue;
+      if (!countsAsCybernetic(item)) continue;
       if (!item.system?.equippable?.equipped) continue;
       const qty = parseInt(item.system?.quantity?.value, 10);
       installed += Number.isFinite(qty) ? Math.max(0, qty) : 1;

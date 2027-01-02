@@ -36,7 +36,7 @@ import { askChoices, askCount, chargeStrain, encounterLifetime, marker, mayUse, 
 import { forceRating, mark, oneTarget, recover, rollTalentCheck, skillChanges, warnBand } from "./talent-tactics.js";
 import { ridden } from "./talent-upgrades.js";
 import { harm, holding, targetOf } from "./force-effects.js";
-import { activeCombat, currentCombatant, turnKey } from "./combat-turns.js";
+import { activeCombat, atTurnStart, currentCombatant, turnKey } from "./combat-turns.js";
 import { MARKER, STATUS, strainTrack } from "./status-effects.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 
@@ -495,7 +495,9 @@ export default class TalentSeeker {
     this._turn = key;
     const uuid = currentCombatant(combat)?.token?.uuid;
     if (!uuid) return;
-    for (const { token, engaged } of this._raging()) await this._rage(token, engaged.filter((other) => other.document.uuid === uuid));
+    await atTurnStart(async () => {
+      for (const { token, engaged } of this._raging()) await this._rage(token, engaged.filter((other) => other.document.uuid === uuid));
+    });
   }
 
   /* -------------------------------------------- */

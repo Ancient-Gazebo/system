@@ -42,6 +42,7 @@ export class ActorFFG extends Actor {
       return super.create(createData, options);
     }
 
+    const given = createData.prototypeToken;
     switch (createData.type) {
       case "minion":
         createData.prototypeToken = {
@@ -101,6 +102,8 @@ export class ActorFFG extends Actor {
         };
         break;
     }
+    // what was asked for goes before the defaults
+    if (given && given !== createData.prototypeToken) foundry.utils.mergeObject(createData.prototypeToken, given);
     return super.create(createData, options);
   }
 

@@ -38,7 +38,7 @@ import { askChoices, askCount, chargeStrain, marker, mayUse, payDestiny, postLin
 import { charOf, mark, oneTarget, rankOf, recover, rollTalentCheck, skillChanges, spendForcePips, warnBand } from "./talent-tactics.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { MARKER, STATUS, findStatusEffect } from "./status-effects.js";
-import { activeCombat, currentCombatant, isActorsTurn, turnKey } from "./combat-turns.js";
+import { activeCombat, atTurnStart, currentCombatant, isActorsTurn, turnKey } from "./combat-turns.js";
 import { AE_TYPES } from "../config/ffg-active-effect-types.js";
 import { DicePoolFFG } from "../dice/pool.js";
 import { escapeHTML } from "./html.js";
@@ -1179,9 +1179,11 @@ export default class TalentMystic {
     if (effect.flags.starwarsffg.turn === key || this._healedAt.get(actor.uuid) === key) return;
     // two combat updates in quick succession both see the turn as new before the flag lands
     this._healedAt.set(actor.uuid, key);
-    await effect.update({ "flags.starwarsffg.turn": key });
-    const count = await recover(actor, "wounds", nat(effect.flags.starwarsffg.ranks));
-    if (count) await postLines([t("Done.NaturopathTurn", { name: combatant.name ?? actor.name, count })], { speaker: speakerOf(actor), icon: "fa-solid fa-mortar-pestle" });
+    await atTurnStart(async () => {
+      await effect.update({ "flags.starwarsffg.turn": key });
+      const count = await recover(actor, "wounds", nat(effect.flags.starwarsffg.ranks));
+      if (count) await postLines([t("Done.NaturopathTurn", { name: combatant.name ?? actor.name, count })], { speaker: speakerOf(actor), icon: "fa-solid fa-mortar-pestle" });
+    });
   }
 
   static _healedAt = new Map();

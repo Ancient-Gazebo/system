@@ -294,6 +294,7 @@ export default class ForceDuel {
     }
     const payload = { messageId: message.id, index, action, power };
     if (game.user.isGM) return this._onAct(payload);
+    if (!game.users.activeGM) return void ui.notifications.warn(game.i18n.localize("SWFFG.GMBridge.NoGM"));
     game.socket.emit(SOCKET, { event: ACT_EVENT, ...payload });
   }
 

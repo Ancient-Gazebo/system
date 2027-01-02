@@ -35,7 +35,7 @@ import WeaponQualities, { CRIT_ACTIVATION_MAX } from "./weapon-qualities.js";
 import TwoWeapon, { SECOND_CRIT_OPTION } from "./two-weapon.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { NEXT_CHECK, STATUS, applyNextCheckLocal, findStatusEffect, nextCheckCount, removeNextCheckLocal, removeStatusLocal, statusLabel, strainTrack, crewActors } from "./status-effects.js";
-import { activeCombat, combatantDisposition, isActorsTurn, slotClaimant, usesSlots } from "./combat-turns.js";
+import { activeCombat, combatantDisposition, isActorsTurn, slotClaimant, slotIndex, slotKey, usesSlots } from "./combat-turns.js";
 import { escapeHTML, loc } from "./html.js";
 import ImprovisedWeapons from "./improvised-weapons.js";
 import TalentOptions from "./talent-options.js";
@@ -1151,7 +1151,7 @@ export default class SpendResults {
     if (!game.user.isGM) throw new Error(game.i18n.localize("SWFFG.GMBridge.NoGM"));
     const pending = foundry.utils.deepClone(slot.combat.getFlag("starwarsffg", PENDING_FLAG) ?? []);
     const id = foundry.utils.randomID();
-    pending.push({ id, kind, slotId: slot.turn.id, round: slot.round, index: slot.index, side: slot.side, by: this.rollerActor(message)?.uuid ?? null });
+    pending.push({ id, kind, slotId: slotKey(slot.turn), round: slot.round, index: slot.index, side: slot.side, by: this.rollerActor(message)?.uuid ?? null });
     await slot.combat.setFlag("starwarsffg", PENDING_FLAG, pending);
     return { undo: { type: "pending", combatId: slot.combat.id, id }, summary: game.i18n.format("SWFFG.Spend.Summary.NextAllyQueued", { effect }) };
   }
@@ -1162,15 +1162,16 @@ export default class SpendResults {
    * @returns {?Combatant}
    */
   static _pendingClaimant(combat, entry) {
+    const place = this._pendingIndex(combat, entry);
     const claimantOf = (round, slotId) => {
       const claimant = combat.combatants.get(combat.getSlotClaims(round, slotId));
       return claimant?.actor && !claimant.isDefeated ? claimant : null;
     };
-    const exact = claimantOf(entry.round, entry.slotId);
-    if (exact || !Number.isFinite(entry.index)) return exact;
+    const exact = claimantOf(entry.round, combat.turns[slotIndex(combat, entry.slotId)]?.id ?? entry.slotId);
+    if (exact || !Number.isFinite(place)) return exact;
     for (let round = entry.round; round <= combat.round; round++) {
       const last = round === combat.round ? combat.turn : combat.turns.length - 1;
-      for (let index = round === entry.round ? entry.index : 0; index <= last; index++) {
+      for (let index = round === entry.round ? place : 0; index <= last; index++) {
         const turn = combat.turns[index];
         if (!turn || this._slotSide(combat, turn) !== entry.side) continue;
         const claimant = claimantOf(round, turn.id);
@@ -1178,6 +1179,12 @@ export default class SpendResults {
       }
     }
     return null;
+  }
+
+  /** Where a queued grant's slot stands now: units that joined or left since have moved it. */
+  static _pendingIndex(combat, entry) {
+    const index = slotIndex(combat, entry.slotId);
+    return index >= 0 ? index : entry.index;
   }
 
   static async _givePending(entry, actor, name) {
@@ -1210,7 +1217,7 @@ export default class SpendResults {
     return (combat.getFlag("starwarsffg", PENDING_FLAG) ?? []).filter((entry) => {
       // an ally's check: not another one of whoever passed it on
       if (entry.side !== side || !Number.isFinite(entry.index) || entry.by === actor.uuid) return false;
-      return combat.round > entry.round || (combat.round === entry.round && combat.turn >= entry.index);
+      return combat.round > entry.round || (combat.round === entry.round && combat.turn >= this._pendingIndex(combat, entry));
     });
   }
 
@@ -1239,14 +1246,16 @@ export default class SpendResults {
     if (this._locks.has(combat.id)) return;
     this._locks.add(combat.id);
     try {
-      const keep = [];
+      const given = new Set();
       for (const entry of pending) {
         // it waits, over the end of the round too, until someone of that side acts
         const claimant = this._pendingClaimant(combat, entry);
-        if (claimant) await this._givePending(entry, claimant.actor, claimant.name);
-        else keep.push(entry);
+        if (!claimant) continue;
+        await this._givePending(entry, claimant.actor, claimant.name);
+        given.add(entry.id);
       }
-      if (keep.length !== pending.length) await combat.setFlag("starwarsffg", PENDING_FLAG, keep);
+      // from the list as it is now: another result may have been passed on meanwhile
+      if (given.size) await combat.setFlag("starwarsffg", PENDING_FLAG, (combat.getFlag("starwarsffg", PENDING_FLAG) ?? []).filter((entry) => !given.has(entry.id)));
     } catch (err) {
       CONFIG.logger?.warn?.("Spend Results: failed to resolve a queued next-check grant", err);
     } finally {

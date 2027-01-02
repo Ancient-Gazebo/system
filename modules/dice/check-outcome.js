@@ -152,7 +152,7 @@ export default class CheckOutcome {
     try {
       return await apply(part.data, ctx);
     } finally {
-      await this._store(message, recording, { type: part.type, data: part.data, memo, ...(part.symbols ? { symbols: symbolsOf(roll) } : {}) });
+      await this._store(message, recording, { type: part.type, data: part.data, memo, ...(part.apart ? { apart: true } : {}), ...(part.symbols ? { symbols: symbolsOf(roll) } : {}) });
     }
   }
 
@@ -172,15 +172,17 @@ export default class CheckOutcome {
    * @param {?string} messageId  the check's card
    * @param {Function} fn
    * @param {?string} [part]  the kind of the part it belongs to, when it is known
+   * @param {{follows?: boolean}} [options]  `follows`: a part of its own, taken back when the card's symbols change, after which
+   *   the kind's function runs (a talent check's Apply button, which is offered again)
    */
-  static async extend(messageId, fn, part = null) {
+  static async extend(messageId, fn, part = null, { follows = false } = {}) {
     const message = messageId ? game.messages.get(messageId) : null;
     if (!message) return fn();
     const recording = this._open(messageId, {}, part);
     try {
       return await fn();
     } finally {
-      await this._store(message, recording);
+      await this._store(message, recording, follows ? { type: part, data: {}, memo: {}, apart: true, symbols: symbolsOf(rollOf(message)) } : null);
     }
   }
 
@@ -257,10 +259,14 @@ export default class CheckOutcome {
   /*  Taking back                                 */
   /* -------------------------------------------- */
 
-  /** What is written down on a card: all of it, or only what one part of the result did, with what its cards' buttons did after. */
+  /**
+   * What is written down on a card: all of it, or only what one part of the result did, with what its cards' buttons did after
+   * (not for a part that is a button's own).
+   */
   static _chunks(message, only = null) {
+    const apart = Boolean(only && outcomeOf(message)?.parts?.some((part) => part.type === only && part.apart));
     return Object.entries(outcomeOf(message)?.undo ?? {})
-      .filter(([, chunk]) => !only || !chunk.part || chunk.part === only)
+      .filter(([, chunk]) => !only || chunk.part === only || (!chunk.part && !apart))
       .sort(([, a], [, b]) => a.at - b.at);
   }
 
@@ -436,10 +442,12 @@ export default class CheckOutcome {
   static async _again(message) {
     await pending.get(message.id);
     const { parts = [], undone, replacedBy } = outcomeOf(game.messages.get(message.id)) ?? {};
-    const part = parts.find((entry) => entry.symbols);
-    if (!part || undone || replacedBy || foundry.utils.objectsEqual(part.symbols, symbolsOf(rollOf(message)))) return;
-    await this._undo(message, part.type);
-    await this._apply(message, part, { previous: part.symbols, symbolsKept: true });
+    if (undone || replacedBy) return;
+    for (const part of parts) {
+      if (!part.symbols || foundry.utils.objectsEqual(part.symbols, symbolsOf(rollOf(message)))) continue;
+      await this._undo(message, part.type);
+      await this._apply(message, part, { previous: part.symbols, symbolsKept: true });
+    }
   }
 
   /** Whether a card's result was replaced by a reroll's. */

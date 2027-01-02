@@ -27,7 +27,7 @@
  * point is read from the movement Foundry reports, and kept only in memory.
  */
 import PcAbilities from "./pc-abilities.js";
-import { activeCombat } from "./combat-turns.js";
+import { activeCombat, slotKey } from "./combat-turns.js";
 import { escapeHTML, loc } from "./html.js";
 
 const BANDS = ["engaged", "short", "medium", "long", "extreme"];
@@ -294,7 +294,7 @@ export default class RangeBands {
    */
   static _turnKey() {
     const combat = activeCombat();
-    return combat ? `${combat.id}:${combat.round}:${combat.turn}` : null;
+    return combat ? `${combat.id}:${combat.round}:${slotKey(combat.turns?.[combat.turn])}` : null;
   }
 
   /** @returns {?{x: number, y: number}} where the token started moving this turn */

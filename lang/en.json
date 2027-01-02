@@ -1353,6 +1353,7 @@
   "SWFFG.Notifications.Combat.Claim.UnClaimShort": "Un-claim Slot",
   "SWFFG.Notifications.Combat.Claim.NotYours": "You can only un-claim an initiative slot your own character has claimed",
   "SWFFG.Notifications.Combat.Claim.NeedsGM": "A GM must be online to un-claim an initiative slot",
+  "SWFFG.Notifications.Combat.Claim.ClaimNeedsGM": "A GM must be online to claim an initiative slot",
   "SWFFG.Notifications.Combat.Claim.ReleaseFailed": "The initiative slot could not be un-claimed",
   "SWFFG.Notifications.Combat.Claim.RemoveSlot": "Remove Initiative Slot",
   "SWFFG.Notifications.Combat.Claim.Claim": "Claim Slot",

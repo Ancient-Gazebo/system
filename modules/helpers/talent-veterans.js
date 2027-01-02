@@ -47,7 +47,7 @@ import { AE_TYPES } from "../config/ffg-active-effect-types.js";
 import { vehiclePilots } from "./talent-reactions.js";
 import { askChoices, chargeStrain, marker, mayUse, payDestiny, postLines, slug, stampUse, targetsOf, tokenOf, tokensNear } from "./talent-combat.js";
 import { mark, rankOf, recover, rollTalentCheck, skillChanges } from "./talent-tactics.js";
-import { activeCombat, isActorsTurn } from "./combat-turns.js";
+import { activeCombat, isActorsTurn, slotKey } from "./combat-turns.js";
 import { skillKeyIn } from "./skill-keys.js";
 import { STATUS } from "./status-effects.js";
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
@@ -664,7 +664,7 @@ export default class TalentVeterans {
     const actor = document.actor;
     const combat = activeCombat();
     if (!combat?.started || !marker(actor, VMARK.crippled)) return;
-    const turn = `${combat.id}:${combat.round}:${combat.turn}`;
+    const turn = `${combat.id}:${combat.round}:${slotKey(combat.turns?.[combat.turn])}`;
     if (this._moved.get(actor.uuid) === turn) return;
     this._moved.set(actor.uuid, turn);
     await chargeStrain(actor, 1);

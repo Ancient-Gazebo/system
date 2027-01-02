@@ -499,7 +499,9 @@ function expiringEffects(actor, predicate) {
 
 async function deleteEffects(actor, effects) {
   const ids = effects.map((effect) => effect.id).filter((id) => actor.effects.has(id));
-  if (ids.length) await actor.deleteEmbeddedDocuments("ActiveEffect", ids);
+  if (!ids.length) return;
+  // something else may end one of them at the same moment: that must not leave everybody else's in place
+  await actor.deleteEmbeddedDocuments("ActiveEffect", ids).catch((err) => CONFIG.logger?.warn?.(`Could not end effects on ${actor.name}`, err));
 }
 
 /** The combat's actors, the crew of any vehicle in it, and bystanders holding effects timed by it. */
@@ -537,6 +539,18 @@ function turnHolders(combat, actor) {
   return [...holders.values()];
 }
 
+/**
+ * Whether a turn lifetime should have ended by now. Everybody has a turn in every round, so "the end of your next turn" is over
+ * with the round after this one, whether that turn was seen or not: the GM may run an NPC without claiming its slot, and
+ * whoever's turn it waits for may be dead or not in the tracker at all.
+ */
+function overdue(expiry, combat) {
+  if (expiry.combatId !== combat.id || !["afterNextTurn", "untilTurnStart", "endOfTurn"].includes(expiry.type)) return false;
+  const made = Number(String(expiry.createdTurnKey ?? "").split(":")[1]);
+  if (!Number.isFinite(made)) return false;
+  return combat.round > made + (expiry.type === "endOfTurn" ? 0 : 1) + (Number(expiry.extra) || 0);
+}
+
 /** Whose turn an "afterNextTurn" lifetime is counted on: its own `turnOf`, else the holder's. */
 function turnOwner(expiry, holder) {
   return expiry.turnOf ?? holder.uuid;
@@ -554,7 +568,7 @@ function turnOwner(expiry, holder) {
  *    the talent user's turn), so a turn looks at every combatant's effects and its crew's.
  */
 export function registerStatusExpiry() {
-  // combat id -> { key, combatantId } of the turn last seen; in memory only, so a GM reload simply
+  // combat id -> { key, actorUuid } of the turn last seen; in memory only, so a GM reload simply
   // misses one "turn ended" edge rather than expiring something early.
   const lastTurn = new Map();
 
@@ -563,21 +577,23 @@ export function registerStatusExpiry() {
     if (!combat?.started) return;
 
     const acting = currentCombatant(combat);
-    const current = { key: turnKey(combat), combatantId: acting?.id ?? null };
+    const current = { key: turnKey(combat), actorUuid: acting?.actor?.uuid ?? null };
     const previous = lastTurn.get(combat.id) ?? null;
     if (previous?.key === current.key) return;
     lastTurn.set(combat.id, current);
 
     try {
       // the turn that just ended
-      const leaving = previous?.combatantId ? combat.combatants.get(previous.combatantId)?.actor : null;
-      if (leaving) {
+      const leftUuid = previous?.actorUuid ?? null;
+      if (leftUuid) {
+        // it may have been taken out of the combat, or off the scene, during its turn
+        const leaving = fromUuidSync(leftUuid, { strict: false });
         // the actor's own effects and its crew's, and anyone's held with a `turnOf` naming it (Pin on the foe)
-        for (const holder of turnHolders(combat, leaving)) {
+        for (const holder of leaving ? turnHolders(combat, leaving) : combatActors(combat)) {
           const ending = expiringEffects(
             holder,
             (expiry) =>
-              turnOwner(expiry, holder) === leaving.uuid &&
+              turnOwner(expiry, holder) === leftUuid &&
               ((expiry.type === "afterNextTurn" && expiry.armed) || (expiry.type === "endOfTurn" && expiry.createdTurnKey === previous.key))
           );
           // an "afterNextTurn" lifetime with turns to spare (Pin's triumph) waits for the next one
@@ -612,11 +628,11 @@ export function registerStatusExpiry() {
         }
       }
 
-      // round-based lifetimes
+      // round-based lifetimes, and turns that never came
       for (const actor of combatActors(combat)) {
         await deleteEffects(
           actor,
-          expiringEffects(actor, (expiry) => expiry.type === "rounds" && expiry.combatId === combat.id && combat.round > expiry.endRound)
+          expiringEffects(actor, (expiry) => overdue(expiry, combat) || (expiry.type === "rounds" && expiry.combatId === combat.id && combat.round > expiry.endRound))
         );
       }
     } catch (err) {

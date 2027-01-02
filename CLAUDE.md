@@ -6,7 +6,7 @@ before editing.
 ## What this is
 
 `starwarsffg` — the **Star Wars FFG** game system for **Foundry VTT**
-(`system.json`: id `starwarsffg`, version `6.0.45`, compatibility minimum 14 /
+(`system.json`: id `starwarsffg`, version `6.0.46`, compatibility minimum 14 /
 verified `"14.371"` — **V14 only**; V13 support was dropped in 5.0.27). Note `verified` is a full
 build string, not a bare generation: Foundry only compares generations when the
 value is an integer, so a build string must be bumped on each core patch release
@@ -644,7 +644,7 @@ npx eslint modules
   Netrunning, whose results are on the scene (never recorded here), reads `flags.starwarsffg.rerollOf` as the new card lands.
   Since 6.0.45 a card whose symbols are changed where they stand (Bond Invocation, `_rewrite`) has the dialog's own outcome, the part with `symbols`, taken
   back and applied again by the roller's client (`_again`, `ctx.rerolled` and `symbolsKept` true); the talents' parts stay. So a kind must not change its own
-  card's symbols after it has returned. Each chunk of the record says whose it is (`part`, the kind's type); gm-bridge sends it along (`outcomePart`), and
+  card's symbols after it has returned. A part with `apart` is a button's own (`extend(..., {follows: true})`, a talent check's Apply): taken back alone, its kind then offers the button again. Each chunk of the record says whose it is (`part`, the kind's type); gm-bridge sends it along (`outcomePart`), and
   anything else that writes for a check on another client has to hand it to `CheckOutcome.extend` as well.
 - **A condition keeps the longer of two lifetimes** (`applyStatusLocal`: Staggered, Disoriented, Immobilized, Blinded). It then returns the effect that was
   there, WITHOUT the new flags: code that takes off later what it put on checks a flag of its own first (`forceFx`, `substanceHeld`).
@@ -681,6 +681,13 @@ npx eslint modules
   `combat.turns[combat.turn]` is whoever rolled that initiative; the unit acting
   is the slot's claimant. Go through `helpers/combat-turns.js` rather than
   `combat.combatant`.
+- **Never tell a turn by its index** (`combat.turn`): it moves when somebody joins or leaves above it. Compare `turnKey()`, name a slot with
+  `slotKey(turn)` and find it again with `slotIndex(combat, key)`; a slot that replaces a removed unit's carries the old one's name (`slotOf`).
+  What happens at the start of a turn asks a `TurnWatch` (made at ready, asked on every client BEFORE checking for the active GM), which also knows
+  about the turn a reload fell into, and does its writing inside `atTurnStart(work)`, which runs those one after another (side by side they lose each
+  other's wounds); work out whose turn it is before queueing. A turn lifetime ends with the round it was due in even if the turn is never seen (`overdue`, status-effects.js).
+- **Deleting a token or actor fires no hook for its effects.** What they held up on others is ended by `ForceEffects._onGone`, and by
+  `_outOfTheFight` for an adversary whose actor stays (last token gone, or Defeated). A new effect kept up by somebody else belongs there.
 - **V14 `combat.previous` only moves when the turn does.** An update that leaves
   the round and turn alone (a slot claim, any flag) keeps it pointing at the
   turn before, so "`previous.combatantId` differs from the current combatant"

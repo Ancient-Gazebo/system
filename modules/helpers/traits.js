@@ -22,7 +22,7 @@ import TalentAutomation from "./talent-automation.js";
 import { alwaysOf } from "./gear-rules.js";
 import RangeBands from "./range-bands.js";
 import { readable } from "./talent-text.js";
-import { activeCombat, currentCombatant, turnKey } from "./combat-turns.js";
+import { activeCombat, atTurnStart, TurnWatch } from "./combat-turns.js";
 import { postLines, skillKind, slug, targetsOf, tokenOf } from "./talent-combat.js";
 import { recover, skillKeysOf } from "./talent-tactics.js";
 import { strainTrack } from "./status-effects.js";
@@ -506,17 +506,10 @@ export default class Traits {
 
   /** Regeneration at the start of turns, on the active GM. Call once at ready. */
   static register() {
-    const seen = new Map();
-    for (const combat of game.combats ?? []) if (combat.started) seen.set(combat.id, new Set([turnKey(combat)]));
+    const turns = new TurnWatch();
     Hooks.on("updateCombat", (combat) => {
-      if (!this.enabled || !game.users.activeGM?.isSelf || !combat?.started) return;
-      const key = turnKey(combat);
-      const done = seen.get(combat.id) ?? new Set();
-      seen.set(combat.id, done);
-      if (!key || done.has(key)) return;
-      done.add(key);
-      const actor = currentCombatant(combat)?.actor;
-      if (actor) this._turnStart(actor).catch((err) => CONFIG.logger?.warn?.("Traits: the turn's start failed", err));
+      const actor = turns.begins(combat);
+      if (actor && this.enabled && game.users.activeGM?.isSelf) atTurnStart(() => this._turnStart(actor)).catch((err) => CONFIG.logger?.warn?.("Traits: the turn's start failed", err));
     });
   }
 }

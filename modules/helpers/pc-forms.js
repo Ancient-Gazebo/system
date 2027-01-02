@@ -34,7 +34,7 @@ import { askChoices, chargeStrain, marker, mayUse, payDestiny, postLines, slug, 
 import { charOf, mark, rankOf, recover, skillChanges, skillKeyOf } from "./talent-tactics.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { STATUS, findStatusEffect, strainTrack } from "./status-effects.js";
-import { activeCombat, currentCombatant, turnKey } from "./combat-turns.js";
+import { activeCombat, atTurnStart, currentCombatant, turnKey } from "./combat-turns.js";
 import { AE_TYPES } from "../config/ffg-active-effect-types.js";
 import { escapeHTML } from "./html.js";
 import TalentUpgrades from "./talent-upgrades.js";
@@ -631,7 +631,7 @@ export default class PcForms {
       }
       if (!actor || state.seen.has(key)) return;
       state.seen.add(key);
-      await this._turnStart(actor);
+      await atTurnStart(() => this._turnStart(actor));
     } catch (err) {
       CONFIG.logger?.warn?.("Unique abilities: the turn's start failed", err);
     }

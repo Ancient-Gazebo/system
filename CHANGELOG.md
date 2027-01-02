@@ -32,6 +32,24 @@
 * Installing as a separate system id offers a one-time import of a duplicated world's
   flags and settings from the original id (`game.ffg.migrateLegacyScope()`).
 
+`6.0.46`
+* **A turn stays the same turn when somebody joins or leaves the fight**
+  * A turn was told apart by its slot's place in the list, so reinforcements with a higher initiative, or a removed unit above the acting one, began it a
+    second time: fire, poison and bleeding hurt twice, the Character Pilot gave the action and the maneuvers back, talents once per turn could be used
+    again, and "until the end of the turn" ended at once. It now goes by the slot itself, also when a removed unit's slot is replaced during the turn.
+  * Everything that hurts or heals at the start of a turn is counted. Fire 2 and a poison dealing 3 in the same turn came to 3 wounds instead of 5, since
+    each added to the figure it had read before the other was written.
+  * After the GM reloads, poisons, drugs and Force powers that work at the start of a turn no longer do so a second time in the turn under way.
+  * Dice passed on to the next ally follow their slot when it moves. Two results passed on at the same moment no longer lose one.
+* **Conditions and powers that never ended**
+  * "Until the end of your next turn" ends with the round that turn was due in, also when nobody claimed the slot (an NPC the GM runs without claiming),
+    or when whoever it waits for was removed from the fight. It used to stay until the encounter was over.
+  * What an adversary keeps up with committed Force dice ends when its token is deleted or it is marked Defeated: a character stayed bound by an
+    Inquisitor who was no longer there. Player characters keep their dice committed, since their tokens go from scene to scene.
+* A talent check whose Apply button was already used follows symbols added to its card: what it did is taken back, and the button is offered again.
+* With no GM online, claiming a slot, putting out a fire and acting in a Force duel say so instead of doing nothing.
+* A new actor created by another module with token settings of its own keeps them beside the system's defaults.
+
 `6.0.45`
 * **Changing a check's result after the roll changes what it did**
   * A Bond Invocation, According to My Design, the GM's Voice in My Head and every other way of adding symbols to a card that is already rolled now carry

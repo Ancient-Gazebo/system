@@ -43,7 +43,7 @@ import {
   statusLabel,
   strainTrack,
 } from "./status-effects.js";
-import { activeCombat, combatantDisposition, currentCombatant, isActorsTurn, turnKey, usesSlots } from "./combat-turns.js";
+import { activeCombat, atTurnStart, combatantDisposition, currentCombatant, isActorsTurn, turnKey, usesSlots } from "./combat-turns.js";
 import DestinySession from "./destiny-session.js";
 import { escapeHTML, loc } from "./html.js";
 import { GuardedDialogV2 as DialogV2 } from "./dialog-helpers.js";
@@ -1204,8 +1204,7 @@ async function countBleedThreshold(actor) {
   });
 }
 
-async function onCombatAdvance(combat) {
-  if (!isEnabled() || !game.users.activeGM?.isSelf || !combat?.started) return;
+async function onCombatAdvance(combat, acting, key) {
   try {
     // The End is Nigh / Breaking Up, due after the last slot of their round
     for (const actor of combatActorList(combat)) {
@@ -1223,9 +1222,7 @@ async function onCombatAdvance(combat) {
     }
 
     // Bleeding Out, at the start of the turn that just began
-    const acting = currentCombatant(combat)?.actor;
     if (!acting) return;
-    const key = turnKey(combat);
     for (const item of critItems(acting)) {
       if (critKey(item) !== "bleedingout" || isSuppressed(item)) continue;
       const state = critState(item);
@@ -1285,7 +1282,13 @@ export function registerCritAutomation() {
       if (member.sheet?.rendered) member.sheet.render();
     }
   });
-  Hooks.on("updateCombat", (combat) => onCombatAdvance(combat));
+  Hooks.on("updateCombat", (combat) => {
+    if (!isEnabled() || !game.users.activeGM?.isSelf || !combat?.started) return;
+    // whose turn it is now: it may have passed on by the time the others are done
+    const acting = currentCombatant(combat)?.actor;
+    const key = turnKey(combat);
+    atTurnStart(() => onCombatAdvance(combat, acting, key));
+  });
   Hooks.on("deleteCombat", (combat) => onCombatEnded(combat));
   Hooks.on("updateActor", (actor, changed) => {
     if (!isEnabled() || !game.users.activeGM?.isSelf) return;

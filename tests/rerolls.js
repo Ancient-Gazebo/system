@@ -360,3 +360,25 @@ test("changed result: what the GM did for a talent's part of a check stays", asy
   await until(() => wounds(hero) === hurt, "the check's own wounds to be taken back");
   t.equal(strain(hero), tired + 1, "the talent's strain");
 });
+
+test("changed result: a talent check's Apply is taken back and offered again", async (t) => {
+  const { default: TalentActions } = await load("helpers/talent-actions.js");
+  const hero = await t.actor("character", HERO);
+  const first = await check(t, GOOD, async () => {
+    const { dicePool } = await game.ffg.DiceHelpers.assemblePool({ actorData: hero.system, baseSkillKey: "Medicine", baseDifficulty: 2 });
+    return game.ffg.DiceHelpers.displayRollDialog(await hero.sheet.getData(), dicePool, "Test", "Medicine", { name: "Test", type: "skill" }, "Test");
+  });
+  await first.update({ "flags.starwarsffg.talentAction": { key: "doNoHarm", talent: "Do No Harm", actorUuid: hero.uuid } });
+  const marks = () => hero.effects.filter((effect) => effect.flags?.starwarsffg?.tool).length;
+  const due = () => Boolean(TalentActions._cardAction(first));
+  t.ok(due(), "no Apply button to start with");
+  await TalentActions._onCardButton(first, "apply");
+  t.equal([marks(), due()], [1, false], "marker and button after Apply");
+  await rewrite(first, { success: 0, failure: 1 });
+  await until(() => marks() === 0, "the marker to be taken back");
+  t.equal(due(), false, "the button on a failure");
+  await rewrite(first, { success: 2, failure: 0 });
+  await until(due, "the button to be offered again");
+  await TalentActions._onCardButton(first, "apply");
+  t.equal([marks(), due()], [1, false], "marker and button after applying again");
+});

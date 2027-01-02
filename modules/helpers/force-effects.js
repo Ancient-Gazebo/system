@@ -37,7 +37,7 @@ import DestinySession from "./destiny-session.js";
 import { askChoices, chargeStrain, postLines, stampUse, targetsOf, tokenOf, tokensNear } from "./talent-combat.js";
 import { charOf, mark } from "./talent-tactics.js";
 import { applyToTargetActor } from "./gm-bridge.js";
-import { activeCombat, currentCombatant, isActorsTurn, turnKey } from "./combat-turns.js";
+import { activeCombat, atTurnStart, isActorsTurn, turnKey, TurnWatch } from "./combat-turns.js";
 import { CONCEALED } from "./attack-modifiers.js";
 import { findStatusEffect, stackCount, temporaryStatusEffects } from "./status-effects.js";
 import { DicePoolFFG } from "../dice/pool.js";
@@ -717,8 +717,25 @@ export default class ForceEffects {
     }
   }
 
-  /** Active GM: committed dice were taken back, or a marker went: what hung on it goes too. */
-  static async _onDeleted(effect) {
+  /**
+   * Active GM: somebody was taken off the scene or out of the world. Their effects go without a word, so what they kept up on
+   * others is ended here, and dice others had committed for an effect that ends with theirs are given back.
+   */
+  static async _onGone(actor) {
+    for (const effect of [...(actor?.effects ?? [])]) await this._letGo(effect);
+  }
+
+  /**
+   * Active GM: an adversary was defeated, or its last token taken away, and its actor is still there: the dice it had committed
+   * come back, which ends what they kept up. Player characters keep theirs, since their tokens go from scene to scene.
+   */
+  static async _outOfTheFight(actor) {
+    if (!actor || actor.type === "character" || actor.hasPlayerOwner) return;
+    for (const effect of ForcePowers.commitments(actor)) await ForcePowers._release(actor, flagsOf(effect).tool);
+  }
+
+  /** What an effect held up elsewhere: everything sustained by its committed dice, and the rest of its power. */
+  static async _letGo(effect) {
     const flags = flagsOf(effect);
     const tool = String(flags.tool ?? "");
     if (tool.startsWith(HOLD)) {
@@ -731,6 +748,12 @@ export default class ForceEffects {
       for (const entry of flags.forceEnds.release ?? []) await GM_WORK.release({ ...entry, dice: 1 });
       await this._endPower(flags.forceFx);
     }
+  }
+
+  /** Active GM: committed dice were taken back, or a marker went: what hung on it goes too. */
+  static async _onDeleted(effect) {
+    const flags = flagsOf(effect);
+    await this._letGo(effect);
     if (flags.forceHazard && effect.parent instanceof Actor && !effect.parent.effects.some((other) => flagsOf(other).forceHazard === flags.forceHazard)) {
       const ids = effect.parent.effects.filter((other) => flagsOf(other).tool === `ffgHazard-${flags.forceHazard}`).map((other) => other.id);
       if (ids.length) await effect.parent.deleteEmbeddedDocuments("ActiveEffect", ids);
@@ -1102,7 +1125,6 @@ export default class ForceEffects {
   /* -------------------------------------------- */
 
   static _acted = new Map();
-  static _ticked = new Map();
 
   /** The actor takes an action: strain for the effects that ask it. */
   static async onAction(actor, message = null) {
@@ -1123,12 +1145,7 @@ export default class ForceEffects {
   }
 
   /** The start of a turn (active GM). */
-  static async _turnStart(combat) {
-    const actor = currentCombatant(combat)?.actor;
-    if (!actor) return;
-    const key = turnKey(combat);
-    if (this._ticked.get(actor.uuid) === key) return;
-    this._ticked.set(actor.uuid, key);
+  static async _turnStart(actor) {
     const own = tokenOf(actor);
     const lines = [];
     for (const effect of holding(actor, "forceTick")) {
@@ -1177,6 +1194,20 @@ export default class ForceEffects {
     Hooks.on("deleteActiveEffect", (effect) => {
       if (game.users.activeGM?.isSelf) guard(this._onDeleted(effect));
     });
+    Hooks.on("deleteToken", (token) => {
+      if (!game.users.activeGM?.isSelf) return;
+      if (!token.actorLink) return guard(this._onGone(token.actor));
+      if (!game.scenes.some((scene) => scene.tokens.some((other) => other.actorLink && other.actorId === token.actorId && other.id !== token.id))) guard(this._outOfTheFight(token.actor));
+    });
+    Hooks.on("createActiveEffect", (effect) => {
+      if (game.users.activeGM?.isSelf && effect.parent instanceof Actor && effect.statuses?.has(CONFIG.specialStatusEffects.DEFEATED)) guard(this._outOfTheFight(effect.parent));
+    });
+    Hooks.on("deleteActor", (actor) => {
+      if (game.users.activeGM?.isSelf && !actor.token) guard(this._onGone(actor));
+    });
+    Hooks.on("deleteScene", (scene) => {
+      if (game.users.activeGM?.isSelf) for (const token of scene.tokens) if (!token.actorLink && token.delta?.effects?.size) guard(this._onGone(token.actor));
+    });
     // Automated Animations finds who attacks by the weapon's id, which a power's attack does not have
     Hooks.on("aa.getRequiredData", (data) => {
       const uuid = data?.item?.flags?.starwarsffg?.forceActor;
@@ -1209,9 +1240,11 @@ export default class ForceEffects {
         if (effects.length) guard(this._itemGone(actor, effects));
       }
     });
+    const turns = new TurnWatch();
     Hooks.on("updateCombat", (combat) => {
+      const actor = turns.begins(combat);
       if (!game.users.activeGM?.isSelf || !combat?.started || combat !== activeCombat()) return;
-      guard(this._turnStart(combat));
+      if (actor) guard(atTurnStart(() => this._turnStart(actor)));
       guard(this._sweepFirstRound(combat));
     });
   }

@@ -2365,3 +2365,153 @@ test("Force powers: a conjuring card is drawn again once the item's marker is th
     ui.chat.updateMessage = draw;
   }
 });
+
+/** An encounter of linked tokens, the first of them acting; `join` adds another unit with an initiative of its own. */
+async function skirmish(t, ...sides) {
+  const actors = [];
+  for (const side of sides) actors.push(await t.actor(side > 0 ? "character" : "nemesis", { ...HERO, prototypeToken: { disposition: side, actorLink: true } }));
+  const late = await t.actor("character", { ...HERO, prototypeToken: { disposition: 1, actorLink: true } });
+  const tokens = await t.tokens(...actors, late);
+  const combat = await t.make(Combat.implementation, { scene: canvas.scene.id, active: true });
+  const join = async (token, initiative) => (await combat.createEmbeddedDocuments("Combatant", [{ tokenId: token.id, sceneId: canvas.scene.id, actorId: token.actorId, initiative }]))[0];
+  const units = [];
+  for (const [index, token] of tokens.slice(0, -1).entries()) units.push(await join(token, 9 - 2 * index));
+  const claim = (unit) => combat.claimSlot(combat.round, combat.turns[combat.turn].id, unit.id);
+  return { combat, actors, units, claim, reinforce: () => join(tokens.at(-1), 12) };
+}
+
+test("combat: reinforcements do not begin the acting unit's turn again (6.0.46)", async (t) => {
+  const { turnKey } = await load("helpers/combat-turns.js");
+  const { applyStatusLocal } = await load("helpers/status-effects.js");
+  const { default: Hazards } = await load("helpers/hazards.js");
+  const { combat, actors, units, claim, reinforce } = await skirmish(t, 1, -1);
+  const [hero] = actors;
+  const wounds = () => hero.system.stats.wounds.value;
+  await Hazards.apply(hero, { kind: "fire", rating: 2 });
+  await combat.startCombat();
+  await claim(units[0]);
+  await until(() => wounds() === 2, "the fire's first round");
+  const key = turnKey(combat);
+  await applyStatusLocal(hero, { key: "talent-test-turn", name: "This turn", untilEndOfTurn: true });
+  const marked = () => hero.effects.some((effect) => effect.flags?.starwarsffg?.tool === "talent-test-turn");
+  const turn = combat.turn;
+  await reinforce();
+  await combat.setFlag("starwarsffg", "test", 1);
+  await sleep(200);
+  t.ok(combat.turn !== turn, "the slot did not move");
+  t.equal([turnKey(combat), wounds(), marked()], [key, 2, true], "the same turn");
+  await combat.nextTurn();
+  await until(() => !marked(), "the effect to end with the turn");
+});
+
+test("combat: a slot that replaces a removed unit's goes on with the turn being taken in it (6.0.46)", async (t) => {
+  const { turnKey } = await load("helpers/combat-turns.js");
+  const { combat, units, claim } = await skirmish(t, 1, 1, -1);
+  await combat.startCombat();
+  // the second character acts in the first one's slot, and the first is taken out of the fight
+  await claim(units[1]);
+  const key = turnKey(combat);
+  await combat.removeCombatantOnly(units[0].id);
+  await sleep(200);
+  t.ok(!combat.combatants.has(units[0].id), "the unit is still there");
+  t.equal(turnKey(combat), key, "the turn");
+});
+
+test("conditions: a turn nobody claims still ends what waits for it (6.0.46)", async (t) => {
+  const { applyStatusLocal, MARKER } = await load("helpers/status-effects.js");
+  const { combat, actors } = await skirmish(t, 1, -1);
+  const [hero, foe] = actors;
+  await combat.startCombat();
+  await applyStatusLocal(foe, { statusId: MARKER.staggered, untilEndOfNextTurn: true });
+  await applyStatusLocal(foe, { key: "talent-test-long", name: "Two turns", untilEndOfNextTurn: true, extraTurns: 1 });
+  await applyStatusLocal(hero, { key: "talent-test-start", name: "Until the foe acts", untilNextTurnStart: true, turnOf: foe.uuid });
+  const held = () => [foe, hero].map((actor) => actor.effects.filter((effect) => effect.flags?.starwarsffg?.expiry).map((effect) => effect.name));
+  const toRound = async (round) => {
+    while (combat.round < round) await combat.nextTurn();
+    await sleep(200);
+  };
+  const all = held();
+  await toRound(2);
+  t.equal(held(), all, "in the round its turn is due");
+  await toRound(3);
+  t.equal(held(), [["Two turns"], []], "after that round");
+  await toRound(4);
+  t.equal(held(), [[], []], "a round later");
+});
+
+test("combat: a turn is begun once, also for a client that has just loaded (6.0.46)", async (t) => {
+  const { TurnWatch } = await load("helpers/combat-turns.js");
+  const { combat, actors, units, claim } = await skirmish(t, 1, -1);
+  const watch = new TurnWatch();
+  t.equal(watch.begins(combat), null, "before the fight");
+  await combat.startCombat();
+  t.equal(watch.begins(combat), null, "a slot nobody has claimed");
+  await claim(units[0]);
+  t.equal(watch.begins(combat)?.uuid, actors[0].uuid, "the claimed slot");
+  t.equal(watch.begins(combat), null, "the same turn again");
+  t.equal(new TurnWatch().begins(combat), null, "after a reload");
+  await combat.nextTurn();
+  await claim(units[1]);
+  t.equal(watch.begins(combat)?.uuid, actors[1].uuid, "the next turn");
+  await combat.previousTurn();
+  t.equal(watch.begins(combat), null, "a turn stepped back to");
+});
+
+test("spend results: dice for the next ally follow a slot that has moved (6.0.46)", async (t) => {
+  const { default: SpendResults } = await load("helpers/spend-results.js");
+  const { combat, actors, units, claim, reinforce } = await skirmish(t, 1, 1, -1);
+  await combat.startCombat();
+  await claim(units[0]);
+  await combat.setFlag("starwarsffg", "pendingNextCheck", [{ id: "test", kind: "boost", slotId: units[1].id, round: 1, index: 1, side: 1, by: actors[0].uuid }]);
+  await reinforce();
+  t.equal(SpendResults._handOverEntries(combat, actors[1]).length, 0, "while the first one acts");
+  await combat.nextTurn();
+  t.equal([combat.turns[combat.turn].id, SpendResults._handOverEntries(combat, actors[1]).length], [units[1].id, 1], "once its slot is up");
+});
+
+test("Force powers: what somebody keeps up ends when they are taken off the scene or defeated (6.0.46)", async (t) => {
+  const hero = await t.actor("character", HERO);
+  const casters = [];
+  for (const type of ["nemesis", "nemesis", "nemesis", "character"]) casters.push(await t.actor(type, { prototypeToken: { actorLink: true }, system: { stats: { forcePool: { value: 1, max: 2 } } } }));
+  const tokens = await t.tokens(...casters);
+  await tokens[0].update({ actorLink: false });
+  for (const [index, token] of tokens.entries()) {
+    const tool = `talent-fp-test${index}`;
+    await token.actor.createEmbeddedDocuments("ActiveEffect", [{ name: "Committed 1", flags: { starwarsffg: { tool, dice: 1, forcePower: { item: "x", key: "x" } } } }]);
+    await hero.createEmbeddedDocuments("ActiveEffect", [{ name: `Held ${index}`, flags: { starwarsffg: { tool: `talent-fx-test${index}`, forceSustain: tool, forceFx: { user: token.actor.uuid, item: "x", power: "Bind" } } } }]);
+  }
+  const held = (what) => until(() => hero.effects.map((effect) => effect.name.slice(-1)).sort().join("") === what, `"${what}" to be left`);
+  await tokens[0].delete();
+  await held("123");
+  await tokens[1].delete();
+  await held("23");
+  await until(() => casters[1].system.stats.forcePool.value === 0, "its dice to come back");
+  await casters[2].toggleStatusEffect(CONFIG.specialStatusEffects.DEFEATED, { active: true });
+  await held("3");
+  // a player character's token only goes to another scene
+  await tokens[3].delete();
+  await sleep(200);
+  await held("3");
+});
+
+test("actors: token settings given with a new actor are kept beside the defaults (6.0.46)", async (t) => {
+  const actor = await t.actor("nemesis", { prototypeToken: { actorLink: false, name: "Somebody" } });
+  const { actorLink, name, bar2 } = actor.prototypeToken;
+  t.equal([actorLink, name, bar2.attribute], [false, "Somebody", "stats.strain"], "link, name and second bar");
+});
+
+test("combat: everything that hurts at the start of a turn is counted (6.0.46)", async (t) => {
+  const { default: Hazards } = await load("helpers/hazards.js");
+  const { combat, actors, units, claim } = await skirmish(t, 1, -1);
+  const [hero] = actors;
+  const wounds = () => hero.system.stats.wounds.value;
+  await Hazards.apply(hero, { kind: "fire", rating: 2 });
+  await hero.createEmbeddedDocuments("ActiveEffect", [{ name: "Poison", flags: { starwarsffg: { tool: "talent-drug-test", substance: { name: "Poison" }, substanceTicks: [{ wounds: 3, strain: 0 }, { wounds: 3, strain: 0 }] } } }]);
+  await hero.createEmbeddedDocuments("Item", [{ name: "Bleeding Out", type: "criticalinjury" }]);
+  const before = wounds();
+  await combat.startCombat();
+  await claim(units[0]);
+  await until(() => wounds() >= before + 6, "fire 2, poison 3 and bleeding 1");
+  await sleep(300);
+  t.equal(wounds(), before + 6, "wounds");
+});

@@ -70,6 +70,8 @@ import CheckOutcome from "../dice/check-outcome.js";
 const { DialogV2 } = foundry.applications.api;
 
 const FLAG = "talentAction";
+/** The part of a check's result its Apply button makes (dice/check-outcome.js). */
+const APPLIED = "talentAction.applied";
 const COUNTER = "recoveryEncounter";
 const ITEM_QUERY = "starwarsffg.talentItem";
 const SOCIAL = ["charm", "coercion", "deception", "leadership", "negotiation"];
@@ -458,7 +460,7 @@ export default class TalentActions {
       const result = await this._applyAction(message, flag, actor, ffgOf(message) ?? {});
       if (result) await postLines(result.lines, { speaker: ChatMessage.getSpeaker({ actor }), whisperLike: message });
       return result;
-    });
+    }, APPLIED, { follows: true });
     if (done && message.isOwner) await message.update({ [`flags.starwarsffg.${FLAG}.done`]: true, ...(done.flags ?? {}) });
   }
 
@@ -913,6 +915,13 @@ export default class TalentActions {
 
   /** Hooks, the card buttons' page-wide listener and the GM query. Call once at ready. */
   static register() {
+    // symbols changed on the card after Apply: what it did is taken back by then, and the button is offered again
+    CheckOutcome.define(APPLIED, async (_data, { message, rerolled }) => {
+      if (!rerolled || !message.isOwner || !message.flags?.starwarsffg?.[FLAG]?.done) return;
+      const update = {};
+      for (const key of ["done", "itemUuid"]) markDeleted(update, key);
+      await message.update({ flags: { starwarsffg: { [FLAG]: update } } });
+    });
     if (CONFIG.queries) {
       CONFIG.queries[ITEM_QUERY] = async (request = {}, { user } = {}) => {
         // only Master of Arms by a character the asking player owns

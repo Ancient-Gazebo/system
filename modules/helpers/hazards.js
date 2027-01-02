@@ -21,7 +21,7 @@
 import DiceHelpers from "./dice-helpers.js";
 import RollBuilderFFG from "../dice/roll-builder.js";
 import { strainTrack } from "./status-effects.js";
-import { currentCombatant, turnKey } from "./combat-turns.js";
+import { atTurnStart, TurnWatch, turnKey } from "./combat-turns.js";
 import { escapeHTML, loc } from "./html.js";
 import ItemRules from "./item-rules.js";
 import TalentVeterans from "./talent-veterans.js";
@@ -442,6 +442,7 @@ export default class Hazards extends ApplicationV2 {
   /** Every write lands on the GM's client or an owner's. `downBonus`: a fall's bonus to the Critical Injury of going down. */
   static async _write(actor, { update = null, effects = null, deleteEffect = null, downBonus = 0 }) {
     if (!actor.isOwner) {
+      if (!game.users.activeGM) return void ui.notifications.warn(game.i18n.localize("SWFFG.GMBridge.NoGM"));
       game.socket.emit("system.starwarsffg", { event: "ffgHazardWrite", actorUuid: actor.uuid, update, effects, deleteEffect, downBonus });
       return;
     }
@@ -500,18 +501,13 @@ export default class Hazards extends ApplicationV2 {
     });
     document.addEventListener("click", (event) => this._onClick(event), { capture: true });
     Hooks.on("openDetachedWindow", (_id, win) => win?.document?.addEventListener("click", (event) => this._onClick(event), { capture: true }));
-    // actor uuid -> the turn last handled. Two combat updates in quick succession (a slot claim and a
-    // flag) would otherwise both see the turn as new before the first one's marker update lands.
-    const handled = new Map();
+    const turns = new TurnWatch();
     Hooks.on("updateCombat", async (combat) => {
-      if (!this.enabled || !game.users.activeGM?.isSelf || !combat?.started) return;
-      const actor = currentCombatant(combat)?.actor;
-      if (!actor || !this.markers(actor).length) return;
-      const key = turnKey(combat);
-      if (handled.get(actor.uuid) === key) return;
-      handled.set(actor.uuid, key);
+      const actor = turns.begins(combat);
+      if (!actor || !this.enabled || !game.users.activeGM?.isSelf || !this.markers(actor).length) return;
       try {
-        await this.tick(actor, { key });
+        const key = turnKey(combat);
+        await atTurnStart(() => this.tick(actor, { key }));
       } catch (err) {
         console.warn("Star Wars FFG | Hazard turn effects failed", err);
       }

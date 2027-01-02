@@ -32,7 +32,7 @@ import { involuntaryStrain } from "./talent-upgrades.js";
 import { postReactions } from "./talent-reactions.js";
 import { applyToTargetActor } from "./gm-bridge.js";
 import { MARKER, STATUS, strainTrack } from "./status-effects.js";
-import { currentCombatant, turnKey } from "./combat-turns.js";
+import { atTurnStart, TurnWatch } from "./combat-turns.js";
 import { escapeHTML } from "./html.js";
 import { criticalInjuryData } from "./crit-tables.js";
 import CheckOutcome from "../dice/check-outcome.js";
@@ -924,16 +924,12 @@ export default class Substances {
       if (own.length) await this._asOwner(actor, { ignore: own });
       return true;
     };
-    const handled = new Map();
+    const turns = new TurnWatch();
     Hooks.on("updateCombat", async (combat) => {
-      if (!this.enabled || !game.users.activeGM?.isSelf || !combat?.started) return;
-      const actor = currentCombatant(combat)?.actor;
-      if (!actor || !flagsOf(actor).length) return;
-      const key = turnKey(combat);
-      if (handled.get(actor.uuid) === key) return;
-      handled.set(actor.uuid, key);
+      const actor = turns.begins(combat);
+      if (!actor || !this.enabled || !game.users.activeGM?.isSelf || !flagsOf(actor).length) return;
       try {
-        await this.tick(actor);
+        await atTurnStart(() => this.tick(actor));
       } catch (err) {
         console.warn("Star Wars FFG | Poison and drug turn effects failed", err);
       }

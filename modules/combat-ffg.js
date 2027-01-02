@@ -10,6 +10,7 @@ import { slotRestriction } from "./helpers/crit-automation.js";
 import TalentAutomation from "./helpers/talent-automation.js";
 import TalentReactions from "./helpers/talent-reactions.js";
 import { strainTrack } from "./helpers/status-effects.js";
+import { slotKey } from "./helpers/combat-turns.js";
 import { promptDispositionChange } from "./helpers/token-disposition.js";
 import { applyToTargetActor } from "./helpers/gm-bridge.js";
 import BoostCap from "./helpers/boost-cap.js";
@@ -42,9 +43,10 @@ export class CombatFFG extends Combat {
    * @param round - INT - the round to add the slot to
    * @param disposition - INT - the disposition of the slot
    * @param initiative - FLOAT - the initiative value of the slot
+   * @param slotOf - STRING - the place it takes over, as slotKey (helpers/combat-turns.js) names it: a turn being taken there goes on
    * @returns {Promise<void>}
    */
-  async addExtraSlot(round, disposition, initiative) {
+  async addExtraSlot(round, disposition, initiative, slotOf = null) {
     const data = {
       name: "__GENERIC_SLOT__",
       disposition: disposition,
@@ -57,7 +59,7 @@ export class CombatFFG extends Combat {
       // pass meanwhile logged "caught disposition issue" and the carousel drew the slot as neutral.
       // (Un-namespaced flag keys were sent as well; V14 turns those into empty objects.)
       flags: {
-        starwarsffg: {fake: true, disposition},
+        starwarsffg: {fake: true, disposition, ...(slotOf ? {slotOf} : {})},
       },
     };
 
@@ -72,9 +74,10 @@ export class CombatFFG extends Combat {
    * @param tokenId - the ID of the existing token to assign to the combatant
    * @param sceneId - the ID of the existing scene to assign to the combatant
    * @param claimantName - the name of the claimant to assign to the combatant
+   * @param slotOf - the place it takes over (see addExtraSlot)
    * @returns {Promise<void>}
    */
-  async addIDedExtraSlot(disposition, initiative, actorId, tokenId, sceneId, claimantName) {
+  async addIDedExtraSlot(disposition, initiative, actorId, tokenId, sceneId, claimantName, slotOf = null) {
     const data = {
       name: claimantName,
       disposition: disposition,
@@ -84,6 +87,7 @@ export class CombatFFG extends Combat {
       hidden: false,
       visible: true,
       initiative: initiative,
+      ...(slotOf ? {flags: {starwarsffg: {slotOf}}} : {}),
     };
 
     const createdSlotId = (await this.createEmbeddedDocuments("Combatant", [data]))[0].id;
@@ -796,7 +800,7 @@ export class CombatFFG extends Combat {
     let replacementTurnId;
     if (combatant.combat.started) {
       CONFIG.logger.debug("Re-creating the slot with the same disposition and initiative");
-      replacementTurnId = await this.addExtraSlot(round, disposition, initiative);
+      replacementTurnId = await this.addExtraSlot(round, disposition, initiative, slotKey(combatant));
     }
 
     // if there was a claim on the slot replaced, add it back
@@ -903,8 +907,9 @@ export class CombatFFG extends Combat {
               lastSlotTokenId,
               lastSlotSceneId,
               lastSlotName,
+              slotKey(removedCombatant),
             )
-          : await this.addExtraSlot(round, removedDisposition, removedInitiative);
+          : await this.addExtraSlot(round, removedDisposition, removedInitiative, slotKey(removedCombatant));
 
         // Step 8 - Delete the last slot
         await this.combatants.get(lastSlotCombatantId).delete();
@@ -956,6 +961,10 @@ export class CombatFFG extends Combat {
    */
   async claimSlot(round, slot_id, combatantId) {
     if (!game.user.isGM) {
+      if (!game.users.activeGM) {
+        ui.notifications.warn(game.i18n.localize("SWFFG.Notifications.Combat.Claim.ClaimNeedsGM"));
+        return;
+      }
       const data = {
         combatId: this.id,
         round: round,
